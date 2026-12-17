@@ -40,6 +40,8 @@ WindowsではPowerShell 7を優先します。SDKは既存環境を利用し、`
 .\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
+Linux x64とDev Containerでは、ターミナルで `bash scripts/dev-setup.sh` を実行し、Android SDKの使用条件を確認します。完了後に `source build/dev-tools/env.sh` でツールを読み込みます。`bash scripts/dev-setup.sh --check` はインストール済みの構成を確認します。
+
 macOS/Linuxの開発チェックには同梱 `gradlew` と `scripts/doctor.sh` を使えます。Windows固有の音声・ダイアログ・パッケージ起動はWindowsで確認します。検証コマンドと層の違いは [TESTING](docs/TESTING.md) を参照してください。
 
 iPadOS用の [UIKitアプリ](apple/README.md) は、対応するMac・Xcodeとarm64 Simulatorを使い、取込、再生、保存、再起動と復元を確かめます。所有端末では別途署名と実機確認を行います。

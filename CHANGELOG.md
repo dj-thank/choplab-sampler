@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased — 0.18.0 build 35
+## Unreleased — 0.18.0
+
+The current build number and compatibility floor are in [gradle.properties](gradle.properties).
 
 - Validate Mac bundle identity and deployment target before installation. Review the December Homebrew libraries and pin the Mac and Windows media helper.
 - Reduce duplicate PCM accounting for up to 1,152 assets. Test rollback, reversed reservations and the steady-state render allocation budget.
-- Check the newest valid autosave first. Preserve new edits when temporarily unavailable audio returns and report competing writes before closing.
+- Check the newest valid autosave first. Preserve new edits through successive audio outages and guard competing writes with generation checks and a process lock.
+- Complete superseded stop requests without detaching the audio device. Preserve keyboard focus after deleting clips and support PAD audition during count-in.
 - Maintain the stereo limiter peak in a fixed tree. Check both output channels against the direct window calculation, including resets and peak expiry.
 - Preserve the preferred BEAT split across window sizes and support the focused divider's arrow keys.
 - Check iPad Simulator process identity, audio consumption, stereo exports, memory limits and recovery after a write error.

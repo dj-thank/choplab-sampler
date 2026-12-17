@@ -30,7 +30,7 @@ Macの取込対象はWAV、FLAC、MP3、M4A（AAC/ALAC）、AAC、Ogg、Opus、A
 
 | 環境 | 入り口 |
 | --- | --- |
-| macOS / Windows | [デスクトップの起動とパッケージ](desktop/README.md)。WindowsはEXEと `app`・`runtime` を同じ配布フォルダに保ちます。 |
+| macOS / Windows | [デスクトップの起動とパッケージ](desktop/README.md)。WindowsはEXEと `app`・`runtime`・`tools` を含むフォルダ一式を保ちます。 |
 | Android 10以降 | [ビルドと署名の手順](docs/RELEASE.md)。検証用の未署名APKは配布対象外です。 |
 | iPadOS 18以降・arm64 | [Appleホスト](apple/README.md)。Simulatorで制作・保存・再起動を検査できます。所有端末への導入は署名が必要で、TestFlight配布は未実施です。 |
 

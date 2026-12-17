@@ -1,6 +1,8 @@
 # ChopLab Desktop — Windows / Mac
 
-現行0.18.0は `shared` のCompose画面と `jvm-core` の保存/取込/分離処理を使い、共通desktop controllerがJava Sound、ファイルdialog、録音、provider UIをつなぎます。再構築の計画と実装範囲は [ROADMAP](../docs/ROADMAP.md) が正本です。
+Macで4工程の **ChopLab NEXT** を試す場合は [Macでの起動と取り込み](#macでの起動と取り込み) から始めてください。配布用アプリの作成は [Macの4工程NEXT](#macの4工程next) にあります。
+
+NEXTは `ui` の編集画面、`core` の編集・保存規則、`engine` の音声処理、`jvm` の入出力を使います。従来版は `shared` の画面と `jvm-core` の保存・取込・分離処理を使います。対応状況は [ROADMAP](../docs/ROADMAP.md) を参照してください。
 
 ## 起動・package
 
@@ -12,7 +14,7 @@ repository rootから、checkoutに合うJDKで実行します。
 .\gradlew.bat :desktop:packageWindows
 ```
 
-app-imageは `desktop/build/windows-app-image/ChopLab/ChopLab.exe`。`app` / `runtime` 等の隣接ファイルを含めて保持します。EXE単体やpackage成功だけで音声出力を確認したとは扱いません。
+app-imageは `desktop/build/windows-app-image/ChopLab/ChopLab.exe`。音声取込に使う `tools`、`app`、`runtime` を含むフォルダ一式を保持します。EXE単体やpackage成功だけで音声出力を確認したとは扱いません。
 
 現行launcherは最初の引数に `.wav` / `.choplab` を受け取ります。表示中の4×4PADは `1234 / QWER / ASDF / ZXCV` で演奏でき、keyupは元のPADを解放します。録音・loading・source再生中や修飾shortcutとの競合では所有を守ります。native menuからopen/save/export、Undo/Redo、transportへ到達します。
 
@@ -26,7 +28,7 @@ NEXTのSpotify窓は同じmetadata一覧を使い、従来どおり情報の閲�
 
 ## Macでの起動と取り込み
 
-JDK21とXcode Command Line Toolsを用意し、repository rootで `./scripts/run_mac_next.sh` を実行すると、最新の4工程NEXTをソースから起動します。従来画面は `./gradlew :desktop:run` です。`run`、`runLinkedPreview`、`installDist` はMacでScreenCaptureKit helperをbuildします。圧縮音声・YouTube取込にはffmpeg、ffprobe、yt-dlp、nodeが必要です。同梱directory、PATH、Homebrewの順で解決します。Homebrewを使う場合は `brew install ffmpeg yt-dlp node`、既存版がある場合は互換性を確認して使います。
+JDK21とXcode Command Line Toolsを用意し、repository rootで `./scripts/run_mac_next.sh` を実行すると、最新の4工程NEXTをソースから起動します。従来画面は `./gradlew :desktop:run` です。`run`、`runLinkedPreview`、`installDist` はMacでScreenCaptureKit helperをbuildします。圧縮音声・YouTube取込にはffmpeg、ffprobe、yt-dlp、nodeが必要です。同梱directory、PATH、Homebrewの順で解決します。Homebrewを使う場合は `brew install ffmpeg yt-dlp node@24`、既存版がある場合は互換性を確認して使います。
 
 開発起動の制作・ライブラリ・モデルはcheckout内の `work/desktop-development/data/ChopLab Preview`、録音等の一時領域は同じ開発rootの `tmp` に保存します。インストール済みNEXTの制作と分離し、`gradlew clean` でも開発制作を消しません。通常終了で保存した制作は次の開発起動で復元します。Gradleから直接起動する場合も `:desktop:runLinkedPreview` が同じ境界を使います。別の隔離rootは `-PchoplabDevelopmentRoot=<directory>` で選べます。
 
@@ -48,7 +50,7 @@ NEXTのウィンドウへ音源または `.choplab` 制作ファイルを1つド
 
 ## Mac同梱Preview
 
-`./gradlew :desktop:packageMacPreview` は `desktop/build/mac-preview-app-image/ChopLab Preview.app` を生成します。Java、録音helper、取得/decodeツール、分離モデルを含み、起動folderやHomebrew PATHに依存しません。Previewの保存先は正式版と分離します。初回準備はHomebrewのffmpeg/nodeとXcode CLI、Python3.11以降が必要です。yt-dlpはupstreamの固定version/hashで取得し、native依存の一覧変更は `config/mac-media-tool-files.txt` のreviewが必要です。検証用Ogg fixtureには `brew install vorbis-tools` を使います。
+`./gradlew :desktop:packageMacPreview` は `desktop/build/mac-preview-app-image/ChopLab Preview.app` を生成します。Java、録音helper、取得/decodeツール、分離モデルを含み、起動folderやHomebrew PATHに依存しません。Previewの保存先は正式版と分離します。初回準備はHomebrewのffmpegとnode@24とXcode CLI、Python3.11以降が必要です。yt-dlpはupstreamの固定version/hashで取得し、同梱ファイルの一覧は [Macの依存定義](../scripts/mac_tool_policy.py) にあります。検証用Ogg fixtureには `brew install vorbis-tools` を使います。
 
 このtargetは**ローカルad-hoc署名**です。Developer ID署名を求める場合は `CHOPLAB_MAC_SIGNING_IDENTITY` にKeychainの証明書名を設定し、`:desktop:packageMacSignedPreview` を使います。未設定/無効な証明書で自動的にad-hocへ切り替えません。署名・公証・再配布条件の実確認は別の受入です。product versionとMac buildは同じ `gradle.properties` のversion/buildNumberから生成します。
 
@@ -64,7 +66,7 @@ python3 scripts/run_mac_acceptance.py \
 
 ## Macの4工程NEXT
 
-`./gradlew :desktop:packageMacLinkedPreview` で `desktop/build/mac-linked-preview-app-image/ChopLab NEXT.app` を作成します。Java、録音helper、取得/decodeツール、ドラム分離モデルを含み、単体で起動できます。初回ビルドはHomebrewのffmpeg/node、Python3.11以降とXcode CLIが必要です。同梱ツールとnative依存は `config/mac-media-tool-files.txt` / `config/mac-media-tool-files-20261006.txt` / `config/mac-media-tool-files-20261013.txt` / `config/mac-media-tool-files-20261015.txt` の確認済み完全集合で固定し、実行時はHomebrewやPATHを使いません。元の4工程・大きなPAD・右側の曲配置を使う新しい編集入口です。既存Previewと別のapp identityを持ち、制作はPreview領域の `next-v10` に分離します。ローカルad-hoc署名で、公証済みの一般配布とは別です。
+`./gradlew :desktop:packageMacLinkedPreview` で `desktop/build/mac-linked-preview-app-image/ChopLab NEXT.app` を作成します。Java、録音helper、取得/decodeツール、ドラム分離モデルを含み、単体で起動できます。初回ビルドはHomebrewのffmpegとnode@24、Python3.11以降とXcode CLIが必要です。[Macの依存定義](../scripts/mac_tool_policy.py) に登録した組合せだけを同梱します。現在の [40ファイル](../config/mac-media-tool-files-20261217.txt) と、[音声専用の21ファイル](../config/mac-audio-tool-files-20261217.txt) は別々に検証します。元の4工程・大きなPAD・右側の曲配置を使う新しい編集入口です。既存Previewと別のapp identityを持ち、制作はPreview領域の `next-v10` に分離します。ローカルad-hoc署名で、公証済みの一般配布とは別です。
 
 WAV・FLAC・MP3・M4A（AAC/ALAC）・AAC・Ogg・Opus・AIFF/AIF・MP4・WebMの取込、チョップ、PAD、合成ドラム、曲への配置、原曲用のマイク録音、曲に合わせた声の録音、スクラッチ、保存/再開、WAV書出しを接続しています。オンライン候補からの明示取込、Mac端末音録音、音源ライブラリ、ドラム分離もNEXTへ接続済みです。NEXTのSpotify窓では曲情報を検索し、音源のダウンロードはPreviewで選択して行います。ライブラリはアーティスト→アルバム→曲の順に絞り込めます。起動と保存復元の再現手順は [TESTING](../docs/TESTING.md)、全制作機能と長尺音源の受入は [ROADMAP](../docs/ROADMAP.md) で管理します。
 
@@ -95,7 +97,7 @@ NEXTの「Spotify情報」は曲名・artist・お気に入り・検索結果を
 
 公開Client IDは `CHOPLAB_SPOTIFY_CLIENT_ID` でMac NEXTのビルドへ渡すか、窓内でその起動中だけ設定します。Client Secret・token・秘密鍵は指定・同梱しません。Spotifyの登録先[Redirect URI](https://developer.spotify.com/documentation/web-api/concepts/redirect_uri)は `http://127.0.0.1/callback`（ポートなし）。実際の認証では空いている動的ポートを使い、token交換にも同じURIを渡します。`localhost` は使いません。[Development mode](https://developer.spotify.com/documentation/web-api/concepts/quota-modes)ではアプリ所有者のPremiumと最大5人の許可ユーザー登録が前提です。OAuth画面を通っても未許可ユーザーのAPIは403になるため、接続表示をAPI成功としません。
 
-2026-09-28に[Developer Policy](https://developer.spotify.com/policy)を照合しました。リンク付きmetadata閲覧を独立させていますが、他サービスのcontentとの統合禁止、mix禁止、帰属表示などの製品全体の条件を満たしたとの判定は未了です。実accountのOAuth/API、native窓の操作、一般配布の適合確認は独立した受入としてROADMAPに残し、未解決の連携を一般配布へ有効化しません。旧Previewの自動取込は移行対象であり、NEXTでの受入証拠ではありません。
+2026-09-28に[Developer Policy](https://developer.spotify.com/policy)を照合しました。リンク付きmetadata閲覧を独立させていますが、他サービスのcontentとの統合禁止、mix禁止、帰属表示などの製品全体の条件を満たしたとの判定は未了です。実accountのOAuth/API、native窓の操作、一般配布の適合確認は独立した受入としてROADMAPに残し、未解決の連携を一般配布へ有効化しません。従来のPreviewで選んだ曲を取り込む操作と、NEXTの曲情報を閲覧する操作は分けて検証します。
 
 Windows配布物はWindowsで起動・応答・停止、native dialog、音声routeを試し、対象revisionと全app-image bytesを結果に結び付けます。詳しくは [TESTING](../docs/TESTING.md)、[RELEASE](../docs/RELEASE.md)、[PRIVACY](../PRIVACY.md) を参照してください。
 

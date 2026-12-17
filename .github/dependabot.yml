@@ -7,9 +7,6 @@ updates:
       time: "03:00"
       timezone: Asia/Tokyo
     open-pull-requests-limit: 3
-    labels:
-      - dependencies
-      - gradle
     ignore:
       # Compose Multiplatform 1.12 ships runtime jars named like the AndroidX jars it depends on
       # (runtime-saveable-desktop-1.12.x.jar), so desktop installDist stops on a duplicate entry.
@@ -33,9 +30,6 @@ updates:
       time: "03:30"
       timezone: Asia/Tokyo
     open-pull-requests-limit: 3
-    labels:
-      - dependencies
-      - github-actions
     groups:
       actions:
         patterns: ["*"]

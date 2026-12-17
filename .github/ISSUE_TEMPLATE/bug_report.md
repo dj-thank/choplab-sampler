@@ -18,10 +18,11 @@ assignees: ""
 
 ## 環境
 
-- ChopLab バージョン:
-- APK の入手元:
-- 端末 / Android バージョン:
-- 入力方法（ファイル / マイク / 端末音声）:
+- ChopLabのバージョン、ビルド番号、またはコミット
+- 入手元と種類（Mac NEXT、Windows、Android、iPadなど）
+- OSのバージョンとCPU（Apple Silicon、Intelなど）
+- 入力方法（ファイル、マイク、端末音声など）
+- 音声の問題なら、出力先（内蔵、USB、Bluetoothなど）と接続を変えたタイミング
 
 ## 追加情報
 
