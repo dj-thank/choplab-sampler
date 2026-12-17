@@ -40,7 +40,7 @@ JDK21とXcode Command Line Toolsを用意し、repository rootで `./scripts/run
 
 Macの配布・OS/CPU別の受入と、開発起動の成功は区別します。最新結果はROADMAPで確認してください。
 
-NEXTもMacの「ファイル」「編集」「再生」メニューから操作できます。Command-Nで新しい制作、Command-Iで音源、Command-Oでライブラリ、Command-Shift-Oで制作を開き、Command-Sで保存、Command-EでWAV書き出し、Command-Z / Command-Shift-Zで制作のUndo / Redo、Command-.で全停止します。新しい制作へ進む前に、保存・破棄・取消を選べます。録音中や処理中は、対応する編集・保存操作を無効にします。補助窓でも全停止を使え、Escapeで閉じられます。Windowsは既存と同じControlキー、RedoはControl-Yです。
+NEXTもMacの「ファイル」「編集」「再生」メニューから操作できます。Command-Nで新しい制作、Command-Iで音源、Command-Oでライブラリ、Command-Shift-Oで制作を開き、Command-Sで保存、Command-EでWAV書き出し、Command-Z / Command-Shift-Zで制作のUndo / Redo、Command-.で全停止します。全停止後も、確定したプロジェクト保存とWAV・ステム書き出しは続きます。書き出しだけを止める場合は保存画面で「書き出しを中止」を選びます。新しい制作へ進む前に、保存・破棄・取消を選べます。録音中や処理中は、対応する編集・保存操作を無効にします。補助窓でも全停止を使え、Escapeで閉じられます。Windowsは既存と同じControlキー、RedoはControl-Yです。
 
 「表示 → 文字サイズ」で100%・130%・200%を選ぶとその場で反映し、次回起動にも引き継ぎます。「表示 → 言語」はOS既定・日本語・英語を保存し、編集中の入力を保つため次回起動から適用します。ライブチョップや演奏録音中のPADはTabで選び、Space/Enterで押す・離す操作ができます。原曲波形は左右キーで移動、Home/Endで先頭・末尾へ移動し、HANDの円盤も左右キーで操作できます。
 

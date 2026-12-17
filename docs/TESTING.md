@@ -130,6 +130,9 @@ Androidの今回の受入条件はlargeHeapを使わない既定heap192MiB・eng
 
 ## 必須の振る舞い
 
+- `NextEditorDeviceTest` はデバッグ用のキャッシュにテストごとの保存先を作成する。通常の保存先では編集を開始しない。WAV取込後にCHOPの両端を変更し、2回のUndoで画面と文書の両方が戻ることを確認する。
+- Macで保存先の選択中と書き出し中に全停止し、確定したファイルが完成することを確認する。書き出しの中止は指定の処理にのみ適用する。PAD演奏の追加に失敗した場合は終了を取り消し、再試行で1回だけ追加されることを確認する。
+
 - editing: 純reducer、plan/effect/commit/cancel、revision、Undo/Redo、busy/no-op、対象を固定した確認、stale job拒否。
 - persistence: roundtrip、hash/channel/frame、未知schema/重複/path/ZIP bomb/上限、atomic publish、中断/容量不足、復旧3世代とUndo資産保全。
 - audio: [AUDIO](AUDIO.md) の固定fixture、command frame、block一致、左右、quantize/tail、停止/steal/loopと負経路。
