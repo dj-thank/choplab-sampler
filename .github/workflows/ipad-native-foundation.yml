@@ -28,6 +28,7 @@ on:
       - 'ui/src/commonMain/**'
       - 'ui/src/commonTest/**'
       - 'ui/src/iosMain/**'
+      - 'ui/src/nonAndroidMain/**'
       - 'ui/src/iosTest/**'
       - 'apple/**'
   workflow_dispatch:
@@ -72,6 +73,7 @@ jobs:
         run: python3 scripts/check_repo.py
 
       - name: Check package receipt failure guards
+        id: package_guards
         run: python3 -m unittest discover -s apple/scripts -p test_package_guards.py
 
       - name: Set up JDK 21
@@ -239,6 +241,7 @@ jobs:
             2>&1 | tee dist/ipad-native-foundation-evidence/xcode-app.log
 
       - name: Shut down only the selected CI simulator
+        id: simulator_cleanup
         if: ${{ !cancelled() && steps.apple_results.outcome == 'success' }}
         timeout-minutes: 3
         env:
@@ -268,6 +271,9 @@ jobs:
         if: ${{ always() && !cancelled() }}
         shell: bash
         env:
+          PACKAGE_GUARDS_OUTCOME: ${{ steps.package_guards.outcome }}
+          APPLE_HOST_OUTCOME: ${{ steps.apple_host.outcome }}
+          SIMULATOR_CLEANUP_OUTCOME: ${{ steps.simulator_cleanup.outcome }}
           FOUNDATION_BUILD_OUTCOME: ${{ steps.apple_build.outcome }}
           FOUNDATION_RESULTS_OUTCOME: ${{ steps.apple_results.outcome }}
           SIMULATOR_APP_OUTCOME: ${{ steps.simulator_app.outcome }}
@@ -294,6 +300,9 @@ jobs:
               'scope': 'native-test-runner-audio-capability', 'observations': audio,
               'physicalSoundVerified': False}, indent=2) + '\n')
           outcomes = {'scope': 'native-host-simulator-and-unsigned-device-app',
+                      'packageGuards': os.environ['PACKAGE_GUARDS_OUTCOME'] or 'not_run',
+                      'appleHost': os.environ['APPLE_HOST_OUTCOME'] or 'not_run',
+                      'simulatorCleanup': os.environ['SIMULATOR_CLEANUP_OUTCOME'] or 'not_run',
                       'buildAndTests': os.environ['FOUNDATION_BUILD_OUTCOME'] or 'not_run',
                       'verifiedResults': os.environ['FOUNDATION_RESULTS_OUTCOME'] or 'not_run',
                       'simulatorApp': os.environ['SIMULATOR_APP_OUTCOME'] or 'not_run',

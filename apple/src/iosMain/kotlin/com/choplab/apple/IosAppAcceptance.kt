@@ -43,6 +43,13 @@ internal fun createAppBackend(): IosBackend {
                             put("token", mode.token); put("phase", mode.phase)
                             put("stage", stage); put("errorType", error::class.simpleName ?: "Unknown")
                             put("failure", "studio-acceptance-failed")
+                            owned?.let { host ->
+                                val status = host.engine.status.value
+                                put("driverPhase", status.phase.name)
+                                put("driverFault", status.fault.name)
+                                host.engine.lastOutputCapability()?.let { put("audioStage", it.stage.name) }
+                                put("pcmPeakBytes", host.pcm.memory.peakBytes)
+                            }
                         }.toString().encodeToByteArray())
                     } finally { owned?.let { host -> withTimeout(15_000) { host.shutdown() } } }
                 }
@@ -82,8 +89,10 @@ private suspend fun runAppAcceptance(host: IosBackend, mode: AppAcceptanceMode, 
         check(studio.document.value.project.title == "App acceptance fixture")
         check(!studio.document.value.canUndo)
         val restored = studio.document.value.project
+        stage("reopen")
         completeAppOperation(studio, Action.Open(host.files.register(HostFile(savedPath, "fixture.choplab"))), Operation.OPEN)
         check(studio.document.value.project == restored)
+        stage("undo-redo")
         check(studio.dispatch(Action.Edit(Intent.Rename("New edit after app restart"))).accepted)
         check(studio.dispatch(Action.Undo).accepted && studio.document.value.project == restored)
         check(studio.dispatch(Action.Redo).accepted && studio.document.value.project.title == "New edit after app restart")

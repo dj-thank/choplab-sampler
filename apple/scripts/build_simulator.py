@@ -12,6 +12,8 @@ from pathlib import Path
 import platform
 import plistlib
 import re
+import select
+import shutil
 import subprocess
 import tempfile
 import time
@@ -149,6 +151,108 @@ def check_display(device: str) -> None:
     print(json.dumps({"displayReadySeconds": round(time.monotonic() - start, 2)}), flush=True)
 
 
+def host_pressure() -> int | None:
+    try:
+        value = subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
+                                        stderr=subprocess.DEVNULL, timeout=4, text=True).strip()
+        return int(value) if value in {"1", "2", "4"} else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def settle_before_launch() -> None:
+    # Simulator migration and Xcode on the same hosted Mac can still be paging.
+    # Only wait before the first launch, never restart a failed process or extend its deadline.
+    deadline = time.monotonic() + 60
+    consecutive = 0
+    while True:
+        pressure = host_pressure()
+        print(json.dumps({"phase": "preflight", "memoryPressure": pressure,
+                          "freeMiB": shutil.disk_usage(ROOT).free // (1024 * 1024),
+                          "load1m": round(os.getloadavg()[0], 2)}), flush=True)
+        consecutive = (consecutive + 1) if pressure == 1 else 0
+        if pressure is None or consecutive == 2:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Hosted Mac remained under memory pressure before app launch")
+        time.sleep(2)
+
+
+# Darwin sys/event.h. A signal alone does not establish memory pressure.
+EXIT_STATUS, EXIT_DETAIL = 0x04000000, 0x02000000
+EXIT_MEMORY, EXIT_CSERROR = 0x00020000, 0x00040000
+
+
+def exit_details(flags: int, data: int) -> dict:
+    details = {}
+    if flags & EXIT_STATUS:
+        try:
+            details["exitCodeOrNegativeSignal"] = os.waitstatus_to_exitcode(data & 0xffff)
+        except (AttributeError, ValueError):
+            pass
+    if flags & EXIT_DETAIL:
+        details.update(memoryKill=bool(data & EXIT_MEMORY), codeSigningKill=bool(data & EXIT_CSERROR))
+    return details
+
+
+def capture_editor(device: str, pid: int, screenshot: Path) -> None:
+    """One screenshot attempt. Detect a process disappearing while simctl is still busy."""
+    start = time.monotonic()
+    observe_process(pid, "before-editor-screenshot")
+    watcher = None
+    try:
+        if hasattr(select, "kqueue"):
+            try:
+                watcher = select.kqueue()
+                event = select.kevent(pid, filter=select.KQ_FILTER_PROC,
+                    flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                    fflags=select.KQ_NOTE_EXIT | EXIT_STATUS | EXIT_DETAIL)
+                watcher.control([event], 0, 0)
+            except (AttributeError, OSError, ValueError):
+                if watcher is not None:
+                    watcher.close()
+                watcher = None
+        with subprocess.Popen(["xcrun", "simctl", "io", device, "screenshot", str(screenshot)], cwd=ROOT) as shot:
+            try:
+                next_sample = start + 3
+                while shot.poll() is None:
+                    require_running(pid, "editor-screenshot")
+                    now = time.monotonic()
+                    if now - start >= 120:
+                        raise RuntimeError("Simulator editor screenshot timed out")
+                    if now >= next_sample:
+                        observe_process(pid, "editor-screenshot")
+                        next_sample = now + 3
+                    try:
+                        shot.wait(timeout=0.5)
+                    except subprocess.TimeoutExpired:
+                        pass
+                if shot.returncode:
+                    raise RuntimeError("Simulator rejected the editor screenshot")
+            finally:
+                if shot.poll() is None:
+                    shot.kill()
+        with screenshot.open("rb") as stream:
+            if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                raise RuntimeError("Missing restored editor screenshot")
+        observe_process(pid, "after-editor-screenshot")
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        details = {}
+        if watcher is not None:
+            try:
+                events = watcher.control(None, 1, 0.5)
+                if events:
+                    details = exit_details(events[0].fflags, events[0].data)
+            except (OSError, ValueError):
+                pass
+        print(json.dumps({"phase": "editor-screenshot", "elapsedSeconds": round(time.monotonic() - start, 2),
+                          "memoryPressure": host_pressure(), "termination": termination_summary(pid), **details}), flush=True)
+        raise
+    finally:
+        if watcher is not None:
+            watcher.close()
+
+
 def require_running(pid: int, phase: str) -> None:
     try:
         os.kill(pid, 0)  # Probe existence only. simctl owns the process lifecycle.
@@ -173,14 +277,36 @@ def terminate_and_wait(device: str, pid: int, phase: str) -> None:
     raise RuntimeError("Simulator did not release the previous app process")
 
 
+STAGES = ("backend", "output", "import", "archive", "restore", "reopen", "undo-redo",
+          "original-bytes", "playback", "export", "autosave", "compose")
+
+
+def failure_evidence(failed: dict, phase: str) -> dict:
+    # An app-controlled receipt is not a general-purpose public log.
+    stage = failed.get("stage")
+    result = {"phase": phase, "stage": stage if stage in STAGES else "unknown", "failure": "studio-acceptance-failed"}
+    for key, choices in {
+        "driverPhase": ("STARTING", "ATTACHED", "EDITING_ONLY", "CLOSED"),
+        "driverFault": ("NONE", "NO_OUTPUT", "WRITE_FAILED", "ACK_TIMEOUT", "ACK_CANCELLED", "EVENT_LOSS"),
+        "audioStage": ("SESSION_CATEGORY", "SESSION_ACTIVATE", "OUTPUT_FORMAT", "ENGINE_START", "READY",
+                       "UNEXPECTED_FAILURE", "DISABLED"),
+        "errorType": ("IllegalStateException", "IllegalArgumentException", "TimeoutCancellationException",
+                      "CancellationException", "IOException", "OutOfMemoryError"),
+    }.items():
+        if failed.get(key) in choices:
+            result[key] = failed[key]
+    peak = failed.get("pcmPeakBytes")
+    if type(peak) is int and 0 <= peak <= 128 * 1024 * 1024:
+        result["pcmPeakBytes"] = peak
+    return result
+
+
 def studio_progress(container: Path, token: str) -> str:
     path = container / "Documents" / ".simulator-progress.json"
     try:
         if not path.is_symlink() and path.stat().st_size <= 1024:
             record = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(record, dict) and record.get("token") == token and record.get("stage") in (
-                    "backend", "output", "import", "archive", "restore", "original-bytes",
-                    "playback", "export", "autosave", "compose"):
+            if isinstance(record, dict) and record.get("token") == token and record.get("stage") in STAGES:
                 return record["stage"]
     except (OSError, ValueError):
         pass
@@ -197,9 +323,14 @@ def launch(device: str, container: Path, profile: str, phase: str,
         terminate_and_wait(device, previous, "pre-relaunch")
     start = time.monotonic()
     flags = ["--terminate-running-process"] if previous is None else []
-    launched = run("xcrun", "simctl", "launch", *flags, device, BUNDLE,
-                   env=env, stdout=subprocess.PIPE, timeout=90)
-    pid = launch_pid(launched.stdout, previous)
+    try:
+        launched = run("xcrun", "simctl", "launch", *flags, device, BUNDLE,
+                       env=env, stdout=subprocess.PIPE, timeout=90)
+        pid = launch_pid(launched.stdout, previous)
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        print(json.dumps({"phase": phase, "operation": "launch", "lastStage": studio_progress(container, token),
+                          "elapsedSeconds": round(time.monotonic() - start, 2)}), flush=True)
+        raise
     print(json.dumps({"phase": phase, "launchSeconds": round(time.monotonic() - start, 2)}), flush=True)
     receipt = container / "Documents" / ".simulator-smoke.json"
     # The host has a 60 s production check and up to 15 s for failure cleanup and its receipt.
@@ -209,7 +340,7 @@ def launch(device: str, container: Path, profile: str, phase: str,
         if failure.is_file():
             failed = json.loads(failure.read_text(encoding="utf-8"))
             if failed.get("token") == token:
-                failed.pop("token", None)
+                failed = failure_evidence(failed, phase)
                 (ROOT / "dist/ipad-native-foundation-evidence/app-studio-failure.json").write_text(
                     json.dumps(failed, indent=2) + "\n", encoding="utf-8")
                 raise RuntimeError("Production app studio acceptance failed during " + phase + ": " + failed.get("stage", "unknown"))
@@ -222,13 +353,14 @@ def launch(device: str, container: Path, profile: str, phase: str,
         if receipt.is_file():
             value = json.loads(receipt.read_text(encoding="utf-8"))
             if value.get("token") == token:
-                if value.get("padCount") != 128 or value.get("stage") != "CAPTURE":
+                if (value.get("padCount") != 128 or value.get("stage") != "CAPTURE"
+                        or value.get("editorLaidOut") is not True):
                     raise RuntimeError("Unexpected composed editor state")
                 capability = value.get("audioCapability")
                 if not isinstance(capability, dict) or not capability.get("stage"):
                     raise RuntimeError("The app did not record its actual audio capability")
                 print(json.dumps({"phase": phase, "readySeconds": round(time.monotonic() - start, 2)}), flush=True)
-                return {key: value[key] for key in ("padCount", "stage", "outputAttached", "schemaVersion",
+                return {key: value[key] for key in ("padCount", "stage", "editorLaidOut", "outputAttached", "schemaVersion",
                         "driverPhase", "driverFault", "audioCapability", "livePlayback", "physicalSoundVerified", "studioAcceptance")}, pid
         time.sleep(0.5)
     raise RuntimeError("The app did not compose a ready editor within its deadline at " + studio_progress(container, token))
@@ -282,11 +414,12 @@ def main() -> None:
     device = next(item for values in states.values() for item in values if item["udid"] == args.device)
     if device["state"] != "Booted":
         run("xcrun", "simctl", "boot", args.device)
-    run("xcrun", "simctl", "bootstatus", args.device, "-b")
+    run("xcrun", "simctl", "bootstatus", args.device, "-b", timeout=300)
+    run("xcrun", "simctl", "install", args.device, str(app), timeout=180)
+    container = Path(read("xcrun", "simctl", "get_app_container", args.device, BUNDLE, "data"))
     if args.check_display:
         check_display(args.device)
-    run("xcrun", "simctl", "install", args.device, str(app))
-    container = Path(read("xcrun", "simctl", "get_app_container", args.device, BUNDLE, "data"))
+        settle_before_launch()
     profile = uuid.uuid4().hex
     report["firstLaunch"], first_pid = launch(args.device, container, profile, "first")
     (evidence / "app-capabilities.json").write_text(json.dumps({"firstLaunch": report["firstLaunch"]}, indent=2) + "\n", encoding="utf-8")
@@ -301,13 +434,8 @@ def main() -> None:
     if report["firstLaunch"]["studioAcceptance"]["originalHash"] != report["relaunch"]["studioAcceptance"]["originalHash"]:
         raise RuntimeError("Original bytes changed across actual app restart")
     # Capture the restored editor, after both real playback and persistence reports have passed.
-    observe_process(second_pid, "before-editor-screenshot")
     screenshot = evidence / "ipad-editor.png"
-    run("xcrun", "simctl", "io", args.device, "screenshot", str(screenshot), timeout=120)
-    with screenshot.open("rb") as stream:
-        if stream.read(8) != b"\x89PNG\r\n\x1a\n":
-            raise RuntimeError("Missing restored editor screenshot")
-    observe_process(second_pid, "after-editor-screenshot")
+    capture_editor(args.device, second_pid, screenshot)
     terminate_and_wait(args.device, second_pid, "post-relaunch")
     report["editorScreenshot"] = {"phase": "relaunch", "sha256": digest(screenshot)}
     package = ROOT / "dist/ChopLab-iPad-Simulator.zip"

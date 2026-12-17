@@ -82,6 +82,59 @@ class StudioGuards(unittest.TestCase):
                 progress.write_text(json.dumps({"token": token, "stage": stage}), encoding="utf-8")
                 self.assertEqual(expected, package.studio_progress(Path(root), "new"))
 
+    def test_only_known_failure_codes_and_current_phase_leave_the_simulator(self):
+        failed = {"phase": "first", "stage": "output", "token": "nonce", "user": "private",
+                  "errorType": "IllegalStateException", "driverPhase": "EDITING_ONLY", "driverFault": "NO_OUTPUT",
+                  "audioStage": "SESSION_ACTIVATE", "pcmPeakBytes": 1234}
+        self.assertEqual({"stage": "output", "phase": "relaunch", "failure": "studio-acceptance-failed",
+                          "errorType": "IllegalStateException", "driverPhase": "EDITING_ONLY", "driverFault": "NO_OUTPUT",
+                          "audioStage": "SESSION_ACTIVATE", "pcmPeakBytes": 1234}, package.failure_evidence(failed, "relaunch"))
+        self.assertEqual({"stage": "unknown", "phase": "first", "failure": "studio-acceptance-failed"},
+                         package.failure_evidence({"stage": "private", "driverFault": "private", "pcmPeakBytes": True}, "first"))
+
+    def test_exit_signal_alone_is_not_a_memory_kill(self):
+        self.assertEqual({}, package.exit_details(0, 9))
+        self.assertEqual({"exitCodeOrNegativeSignal": -9}, package.exit_details(package.EXIT_STATUS, 9))
+        details = package.exit_details(package.EXIT_STATUS | package.EXIT_DETAIL, package.EXIT_MEMORY | 9)
+        self.assertTrue(details["memoryKill"])
+        self.assertFalse(details["codeSigningKill"])
+        self.assertEqual(-9, details["exitCodeOrNegativeSignal"])
+
+    def test_launch_timeout_reports_only_its_own_stage_and_fails(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(package.uuid, "uuid4", return_value="nonce"), \
+                patch.object(package, "run", side_effect=package.subprocess.TimeoutExpired("launch", 90)), \
+                patch("builtins.print") as output:
+            folder = Path(root) / "Documents"
+            folder.mkdir()
+            (folder / ".simulator-progress.json").write_text('{"token":"nonce","stage":"reopen"}', encoding="utf-8")
+            with self.assertRaises(package.subprocess.TimeoutExpired):
+                package.launch("sim", Path(root), "fixture", "relaunch")
+            report = json.loads(output.call_args.args[0])
+            self.assertEqual(("relaunch", "launch", "reopen"), (report["phase"], report["operation"], report["lastStage"]))
+
+    def test_pid_loss_while_capturing_a_screenshot_fails_without_a_second_attempt(self):
+        with patch.object(package, "observe_process"), patch.object(package, "host_pressure", return_value=None), \
+                patch.object(package.os, "kill", side_effect=ProcessLookupError), \
+                patch.object(package.select, "kqueue", create=True, side_effect=OSError), \
+                patch.object(package, "termination_summary", return_value={}), patch.object(package.subprocess, "Popen") as popen:
+            shot = popen.return_value.__enter__.return_value
+            shot.poll.return_value = None
+            with self.assertRaisesRegex(RuntimeError, "exited during editor-screenshot"):
+                package.capture_editor("sim", 123, Path("unused"))
+            popen.assert_called_once()
+            shot.kill.assert_called_once()
+
+    def test_receipt_requires_a_laid_out_editor(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(package.uuid, "uuid4", return_value="nonce"), \
+                patch.object(package, "run") as run, patch.object(package.os, "kill"):
+            run.return_value.stdout = package.BUNDLE + ": 123\n"
+            folder = Path(root) / "Documents"
+            folder.mkdir()
+            receipt = {"token": "nonce", "stage": "CAPTURE", "padCount": 128, "editorLaidOut": 1}
+            (folder / ".simulator-smoke.json").write_text(json.dumps(receipt), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "composed editor"):
+                package.launch("sim", Path(root), "fixture", "first")
+
     def test_display_probe_checks_its_png_and_discards_it(self):
         paths = []
 

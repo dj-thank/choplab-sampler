@@ -53,7 +53,7 @@ python3 apple/scripts/build_device.py
 このアプリの unsigned Simulator build、install、画面構成後の起動/再起動 readback、
 ARM64/iOS Simulator identity と Compose リソース、package bytes/hash を検査します。
 `dist/ipad-native-foundation-evidence/outcomes.json` と `app-results.json` を両方確認します。
-CIの初回画面確認はアプリ起動前に行い、画像を残しません。初回の制作と原音を確認し、起動したアプリの終了を待ってから同じ保存先で再起動します。復元した編集画面の取得前後と終了直前にもプロセスの生存を確認します。応答のないプロセスや前回の起動結果を再起動の成功として扱いません。失敗時は `xcode-app.log` の段階と経過時間を参照します。取得できた場合に限り、メモリ使用量と終了理由の分類を記録します。未署名の実機用ビルドは別に検査します。
+CIではアプリのインストール後、起動前にシミュレーターの表示とメモリ負荷を確認します。事前確認の画像は残しません。アプリの起動記録には、編集領域の幅・高さが正になり、次のフレームが進んだことを含めます。初回の制作と原音を確認し、起動したアプリの終了を待ってから同じ保存先で再起動します。復元した編集画面の取得前後と終了直前にもプロセスの生存を確認します。起動ごとの確認結果が書き出されない場合、プロセスが途中で消えた場合、前回の結果が残っているだけの場合は失敗します。画像の取得とプロセスの存在だけでは、画面内容や操作への応答は確認できません。失敗時は `xcode-app.log` の段階と経過時間を参照します。取得できた場合に限り、メモリ使用量と終了理由の分類を記録します。未署名の実機用ビルドは別に検査します。
 `AppleStorageTest` は合成左右音源の取込→chop→PAD→曲→24-bit WAV→保存→再開→新編集 Undo/Redo と
 破損・unknown schema・ZIP 不整合・quota・無出力・PCM 予算拒否を実行します。
 `AppleStudioFlowTest` は production の `IosBackend` と `Studio` actor を起動し、
