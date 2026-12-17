@@ -100,6 +100,129 @@ class StudioTest {
         studio.dispatch(Action.Close)
     }
 
+    @Test fun sourceBoundsAndMarkersKeepThePlayingProgramUntilAPadChanges() = runTest {
+        val engine = Engine()
+        val studio = Studio(this, services(engine, object : ImportPort { override suspend fun import(location: Location) = asset }),
+            preparationDispatcher = StandardTestDispatcher(testScheduler))
+        try {
+            assertTrue(studio.dispatch(Action.Edit(Intent.ImportAsset(asset))).accepted)
+            assertTrue(studio.dispatch(Action.Play).accepted)
+            val playing = engine.snapshot()
+            engine.commands.clear()
+            engine.failPrepare = true
+            assertTrue(studio.dispatch(Action.Edit(Intent.EqualChop(3))).accepted)
+            assertTrue(studio.dispatch(Action.Edit(Intent.SetSourceRange(FrameRange(2, 6)))).accepted)
+            assertEquals(listOf(4L), studio.document.value.project.source!!.markers)
+            assertTrue(studio.dispatch(Action.Undo).accepted)
+            assertEquals(listOf(2L, 4L), studio.document.value.project.source!!.markers)
+            assertTrue(studio.dispatch(Action.Redo).accepted)
+            assertTrue(studio.dispatch(Action.Edit(Intent.MoveMarker(0, 5))).accepted)
+            assertEquals(6L, studio.document.value.revision)
+            assertEquals(playing, engine.snapshot())
+            assertTrue(engine.commands.isEmpty())
+            assertNull(studio.work.value.preparationId)
+            val selected = studio.document.value
+            assertFalse(studio.dispatch(Action.Edit(Intent.AssignSlice(0, 0))).accepted)
+            assertFalse(studio.dispatch(Action.Edit(Intent.SetSourcePitch(1.0))).accepted)
+            assertEquals(selected, studio.document.value)
+            engine.failPrepare = false
+            assertTrue(studio.dispatch(Action.Edit(Intent.AssignSlice(0, 0))).accepted)
+            assertEquals(FrameRange(2, 5), studio.document.value.project.pads[0].range)
+            assertEquals(7L, engine.snapshot().programRevision)
+            assertIs<EngineCommand.SwapProgram>(engine.commands.single())
+        } finally { studio.dispatch(Action.Close) }
+    }
+
+    private fun restoredSong() = Project(assets = frozenListOf(asset), source = Source(asset.hash, FrameRange(0, 7)),
+        pads = (0..127).map { id ->
+            if (id == 0) com.choplab.core.model.Pad(id, asset.hash, FrameRange(0, 7)) else com.choplab.core.model.Pad(id)
+        }.frozen())
+
+    @Test fun restoringPadsPreparesOnceBeforeTheFirstTriggerWithoutStartingPlaybackOrEditing() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val engine = Engine().apply { prepareGate = gate }
+        val project = restoredSong()
+        val studio = Studio(this, services(engine, object : ImportPort { override suspend fun import(location: Location) = asset }),
+            project, 42, StandardTestDispatcher(testScheduler), restorePadAudio = true)
+        try {
+            assertNotNull(studio.work.value.preparationId)
+            assertTrue(studio.document.value.padAudioPending)
+            val result = studio.dispatch(Action.Trigger(0))
+            assertEquals(Rejection.BUSY, assertIs<Notice.Rejected>(result.notice).reason)
+            assertTrue(engine.commands.isEmpty())
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertNull(studio.work.value.preparationId)
+            assertFalse(studio.document.value.padAudioPending)
+            assertEquals(project, studio.document.value.project)
+            assertEquals(42L, studio.document.value.revision)
+            assertFalse(studio.document.value.canUndo)
+            assertFalse(engine.snapshot().playing)
+            assertEquals(42L, assertIs<EngineCommand.SwapProgram>(engine.commands.single()).program.revision)
+            assertTrue(studio.dispatch(Action.Trigger(0)).accepted)
+            assertIs<EngineCommand.Trigger>(engine.commands.last())
+        } finally { gate.complete(Unit); studio.dispatch(Action.Close) }
+    }
+
+    @Test fun stoppingOrReplacingARestoredProjectCannotInstallItsLatePadProgram() = runTest {
+        for (replace in listOf(false, true)) {
+            val gate = CompletableDeferred<Unit>()
+            val engine = Engine().apply { prepareGate = gate; ignorePrepareCancellation = true }
+            val project = restoredSong()
+            val studio = Studio(this, services(engine, object : ImportPort { override suspend fun import(location: Location) = asset }),
+                project, 42, StandardTestDispatcher(testScheduler), restorePadAudio = true)
+            try {
+                runCurrent()
+                assertNotNull(studio.work.value.preparationId)
+                engine.prepareGate = null
+                val action = if (replace) Action.New(Project(id = "other")) else Action.Stop
+                assertTrue(withTimeout(100) { studio.dispatch(action) }.accepted)
+                assertEquals(WorkState(), studio.work.value)
+                gate.complete(Unit)
+                advanceUntilIdle()
+                assertFalse(engine.snapshot().playing)
+                val swaps = engine.commands.filterIsInstance<EngineCommand.SwapProgram>()
+                if (replace) {
+                    assertEquals("other", studio.document.value.project.id)
+                    assertEquals(43L, swaps.single().program.revision)
+                    assertFalse(studio.document.value.padAudioPending)
+                } else {
+                    assertTrue(swaps.isEmpty())
+                    assertTrue(studio.document.value.padAudioPending)
+                    assertFalse(studio.dispatch(Action.Play).accepted)
+                    assertEquals(project, studio.document.value.project)
+                    assertEquals(42L, studio.document.value.revision)
+                }
+            } finally { gate.complete(Unit); studio.dispatch(Action.Close) }
+        }
+    }
+
+    @Test fun failedPadRestoreLeavesTheDocumentAvailableAndCanReloadAfterASelectionChange() = runTest {
+        val engine = Engine().apply { failPrepare = true }
+        val project = restoredSong()
+        val studio = Studio(this, services(engine, object : ImportPort { override suspend fun import(location: Location) = asset }),
+            project, 42, StandardTestDispatcher(testScheduler), restorePadAudio = true)
+        try {
+            advanceUntilIdle()
+            assertTrue(studio.document.value.padAudioPending)
+            assertEquals(project, studio.document.value.project)
+            assertFalse(studio.document.value.canUndo)
+            assertNull(studio.work.value.jobId)
+            assertTrue(studio.dispatch(Action.Edit(Intent.SetSourceRange(FrameRange(1, 5)))).accepted)
+            assertTrue(studio.document.value.padAudioPending)
+            assertFalse(studio.dispatch(Action.Trigger(0)).accepted)
+            assertFalse(studio.dispatch(Action.StartNoteRepeat(0, 240)).accepted)
+            assertTrue(engine.commands.isEmpty())
+            engine.failPrepare = false
+            assertTrue(studio.dispatch(Action.SelectPlaybackTarget(studio.selection.value.playbackTarget)).accepted)
+            assertFalse(studio.document.value.padAudioPending)
+            assertEquals(43L, engine.snapshot().programRevision)
+            assertTrue(studio.dispatch(Action.Trigger(0)).accepted)
+            assertTrue(studio.dispatch(Action.Undo).accepted)
+            assertEquals(project, studio.document.value.project)
+        } finally { studio.dispatch(Action.Close) }
+    }
+
     @Test fun lyricsOnlyEditsUndoAndRedoLeaveAudioRevisionAloneUntilTheNextAudioEdit() = runTest {
         val engine = Engine()
         val initial = Project(assets = frozenListOf(asset), pads = (0..127).map {
@@ -283,6 +406,71 @@ class StudioTest {
         assertEquals(studio.document.value.revision, studio.document.value.savedRevision)
         assertEquals(listOf<Notice>(Notice.Completed(Operation.OPEN)), notices)
         studio.dispatch(Action.Close)
+    }
+
+    @Test fun editorRepliesDoNotEchoOverLaterResultsButHostAndFileNoticesRemainVisible() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val engine = Engine().apply { prepareGate = gate }
+        val studio = Studio(this, services(engine, object : ImportPort { override suspend fun import(location: Location) = asset }),
+            preparationDispatcher = StandardTestDispatcher(testScheduler))
+        val diagnostics = mutableListOf<Notice>()
+        val announcements = mutableListOf<Notice>()
+        backgroundScope.launch { studio.notices.collect { diagnostics += it } }
+        backgroundScope.launch { studio.announcements.collect { announcements += it } }
+        try {
+            val editing = async { studio.dispatchForResult(Action.Edit(Intent.Rename("Interrupted"))) }
+            runCurrent()
+            assertNotNull(studio.work.value.preparationId)
+            assertTrue(studio.dispatch(Action.CancelWork).accepted)
+            assertEquals(Notice.Cancelled(Operation.EDIT), editing.await().notice)
+            engine.prepareGate = null
+            gate.complete(Unit)
+            assertTrue(studio.dispatchForResult(Action.Edit(Intent.Rename("Kept"))).accepted)
+            // Repeated equal notices cannot be matched by a bounded list, identity or timing.
+            repeat(40) {
+                assertEquals(Notice.Rejected(Rejection.INVALID_INPUT), studio.dispatchForResult(Action.SelectPad(-1)).notice)
+            }
+            runCurrent()
+            assertEquals(41, diagnostics.size)
+            assertEquals(Notice.Cancelled(Operation.EDIT), diagnostics.first())
+            assertTrue(announcements.isEmpty())
+            assertFalse(studio.dispatch(Action.SelectPad(-1)).accepted)
+            assertTrue(studio.dispatchForResult(Action.Save(Location("project"))).accepted)
+            advanceUntilIdle(); runCurrent()
+            assertEquals(listOf<Notice>(Notice.Rejected(Rejection.INVALID_INPUT), Notice.Completed(Operation.SAVE)), announcements)
+            assertEquals(announcements, diagnostics.takeLast(2))
+            assertEquals("Kept", studio.document.value.project.title)
+        } finally { gate.complete(Unit); studio.dispatch(Action.Close) }
+    }
+
+    @Test fun filePreparationReportsOneTerminalNoticeForTheRequestedOperation() = runTest {
+        val engine = Engine().apply { failPrepare = true }
+        val studio = Studio(this, services(engine, object : ImportPort { override suspend fun import(location: Location) = asset }),
+            preparationDispatcher = StandardTestDispatcher(testScheduler))
+        val announcements = mutableListOf<Notice>()
+        backgroundScope.launch { studio.announcements.collect { announcements += it } }
+        try {
+            for ((operation, action) in listOf(Operation.OPEN to Action.Open(Location("project")),
+                    Operation.IMPORT to Action.Import(Location("source")))) {
+                engine.failPrepare = true
+                engine.prepareGate = null
+                assertTrue(studio.dispatchForResult(action).accepted)
+                advanceUntilIdle(); runCurrent()
+                assertEquals(listOf<Notice>(Notice.Failed(operation)), announcements)
+                announcements.clear()
+                engine.failPrepare = false
+                engine.prepareGate = CompletableDeferred()
+                assertTrue(studio.dispatchForResult(action).accepted)
+                runCurrent()
+                assertNotNull(studio.work.value.preparationId)
+                assertTrue(studio.dispatch(Action.CancelWork).accepted)
+                runCurrent()
+                assertEquals(listOf<Notice>(Notice.Cancelled(operation)), announcements)
+                announcements.clear()
+                assertEquals(WorkState(), studio.work.value)
+                assertEquals(0L, studio.document.value.revision)
+            }
+        } finally { engine.prepareGate?.complete(Unit); studio.dispatch(Action.Close) }
     }
 
     @Test fun cancellingAnEditBeingPreparedPostsOneNotice() = runTest {

@@ -286,8 +286,17 @@ object Reducer {
 
     internal fun reduction(before: Project, after: Project, key: String? = null): Reduction {
         if (before == after) return Reduction(before, Mutation.NONE, frozenListOf())
-        // Tapping lyric timing during playback edits the document without interrupting its voices.
-        if (before.copy(lyrics = after.lyrics, lyricStructure = after.lyricStructure) == after) return Reduction(after, Mutation.PROJECT, frozenListOf(), key)
+        // The sampler compiles PAD and clip bounds, never the selection or markers on the
+        // original. Keep playback, PCM leases and held voices intact while trimming, undoing
+        // or tapping lyric timing. Assigning a slice or changing the asset still publishes.
+        val previous = before.source
+        val next = after.source
+        val documentOnly = if (previous != next) {
+            previous != null && next != null && before.assets == after.assets &&
+                previous.copy(range = next.range, markers = next.markers) == next &&
+                before.copy(source = next) == after
+        } else before.copy(lyrics = after.lyrics, lyricStructure = after.lyricStructure) == after
+        if (documentOnly) return Reduction(after, Mutation.PROJECT, frozenListOf(), key)
         val mixChanged = before.mix != after.mix || before.tracks != after.tracks ||
             before.banks.map { it.trackId } != after.banks.map { it.trackId }
         val stopped = before.pads.indices.filter {
