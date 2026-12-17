@@ -170,7 +170,7 @@ jobs:
             exit 1
           }
           python3 scripts/verify_sbom.py \
-            --sbom "$sbom" \
+            --sbom "$sbom" --require-windows-skiko \
             --group com.choplab \
             --name ChopLab \
             --version "$RELEASE_VERSION"
@@ -325,12 +325,16 @@ jobs:
         shell: bash
         env:
           RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
         run: |
           python3 scripts/check_public_surface.py \
             --archive "dist/ChopLab-${RELEASE_TAG}-android-release.apk" \
             --archive "dist/ChopLab-${RELEASE_TAG}-windows-app-image.zip" \
             --archive "dist/ChopLab-${RELEASE_TAG}-source-notices.zip" \
             --text-file "dist/ChopLab-${RELEASE_TAG}-sbom.cdx.json"
+          python3 scripts/verify_sbom.py --group com.choplab --name ChopLab --version "$RELEASE_VERSION" \
+            --sbom "dist/ChopLab-${RELEASE_TAG}-sbom.cdx.json" \
+            --windows-zip "dist/ChopLab-${RELEASE_TAG}-windows-app-image.zip"
 
       - name: Scan every release asset
         shell: bash

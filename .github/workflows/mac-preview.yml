@@ -140,6 +140,9 @@ jobs:
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPassEndedByTheSong*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopPreservesTheWholePass*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopping*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.handOwnershipEndsOnce*' \
+              --tests com.choplab.ui.vocal.VocalPitchControllerTest --tests com.choplab.ui.vocal.VocalPitchPresenterTest \
+              --tests com.choplab.ui.stretch.BeatStretchControllerTest \
               --tests 'com.choplab.ui.ContinuousEditorTest.adjustingOneThumb*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.changingBothRangeThumbs*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.changingSourcesWithTheSameLength*' \
@@ -155,6 +158,8 @@ jobs:
               --tests com.choplab.desktop.next.NextEmptyRecordingTest --tests com.choplab.desktop.next.NextNoteRepeatTest \
               --tests 'com.choplab.desktop.next.NextLoopOverdubTest.nextPassAudio*' \
               --tests 'com.choplab.desktop.next.NextLoopOverdubTest.twoMixedBanks*' \
+              --tests 'com.choplab.desktop.next.AutoChopHostTest.temporaryReadoutContention*' \
+              --tests 'com.choplab.desktop.next.VocalPitchHostIntegrationTest.normalVocalEntry*' \
             --tests com.choplab.desktop.next.JavaSoundMicInputTest \
             --tests com.choplab.desktop.next.NextMacAudioTest \
             --tests com.choplab.desktop.next.NextStartupTest \

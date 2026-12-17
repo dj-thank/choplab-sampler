@@ -32,7 +32,9 @@ checkoutのJDK/SDKを設定してrepository rootから実行します。Windows�
 .\gradlew.bat :desktop:packageWindows
 ```
 
-独立版のCIは `:desktop:installDist` の成果物を開き、Composeの `Composer` と `Saver` が実装入りのJARから読めることと、検証環境のOS・CPUに合うSkikoのネイティブライブラリが1組だけ入ることを確認します。MacとWindowsは各OSでアプリの梱包・検査・起動も行います。
+`:desktop:installDist` は、Composeの `Composer` と `Saver` が指定版の実装入りJARに1組だけあり、OS・CPUに合うSkikoのライブラリと同梱のSHA-256が一致することを確認します。MacとWindowsでは梱包用JDKとGradleのCPUを照合してからアプリを作り、起動を検査します。Windowsでは配布ZIP内の描画用JARをCycloneDXの記録と照合します。
+
+試聴の検査では、切り抜き後に以前の処理中通知が届く場合も、現在の録音・保存状態をもとにピッチとストレッチの試聴を判定します。同じ原音で試聴を入れ替え、前の終了通知を遅らせたときの継続と、停止時の位置・音量の復元を確認します。LiveChopでは合成出力を1ブロックずつ進め、遅延の読み取りが3回連続で競合しても同じ出力先の手動補正が保持されることを検査します。
 
 ループをまたぐ録音だけを再検査するには `./gradlew :desktop:test --tests 'com.choplab.desktop.next.NextLoopOverdubTest.nextPassAudio*' --rerun` を使います。合成出力が44,000フレームに届いた最初のブロックで止まり、PADの押下と解放をエンジンが受理するごとに進めます。先頭と末尾のPCM、次周の再生、1回のUndoとRedo、原音の保存、再起動前後の24bit WAVの一致を確認します。失敗時はデスクトップ試験のログで、該当する判定とスタックを確認できます。
 
