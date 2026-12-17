@@ -27,7 +27,7 @@ OMIT = {
     "scripts/tests/test_clean_repository.py",
 }
 REWRITE = {
-    "README.md": 2,
+    "README.md": 3,
     ".github/ISSUE_TEMPLATE/config.yml": 1,
     ".github/workflows/ci.yml": 1,
     "scripts/prepare_source_notices.py": 1,
@@ -50,6 +50,15 @@ def migrate(name: str, original: bytes, target: str) -> bytes:
     text = original.decode("utf-8")
     if text.count(SOURCE) != REWRITE[name]:
         raise ValueError(f"Review operational repository references in {name}")
+    if name == "README.md":
+        # Only the source has an exporter and a workflow for building the standalone copy.
+        section = "### 履歴を分けて開発する\n"
+        end = "## English\n"
+        if text.count(section) != 1 or text.count(end) != 1 or text.index(section) >= text.index(end):
+            raise ValueError("Review the source-only setup instructions")
+        text = text[:text.index(section)] + text[text.index(end):]
+        if text.count(SOURCE) != 2 or "export_clean_repository.py" in text or "clean-repository.yml" in text:
+            raise ValueError("Check the standalone README links")
     if name == ".github/workflows/ci.yml":
         condition = f"github.repository == '{SOURCE}'"
         if text.count(condition) != 1:

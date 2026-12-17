@@ -49,6 +49,12 @@ MacにJDK 21とXcode Command Line Toolsを用意し、リポジトリ直下で�
 - [設計とデータ保護](docs/ARCHITECTURE.md) · [音声](docs/AUDIO.md) · [画面](docs/DESIGN.md) · [AI](docs/AI.md) · [用語](docs/GLOSSARY.md)
 - [変更履歴](CHANGELOG.md) · [安全上の報告](SECURITY.md) · [ライセンス](LICENSE) · [第三者表示](NOTICE.md)
 
+### 履歴を分けて開発する
+
+[独立版の検証](https://github.com/dj-thank/choplab-sampler/actions/workflows/clean-repository.yml) で `main` の成功した実行を開き、`ChopLab-clean-main` をダウンロードします。展開後の `README-ja.txt` に沿ってハッシュを照合し、`bash create-choplab.sh` を実行すると、履歴が1コミットの `ChopLab` フォルダができます。旧版の履歴・タグ・制作データは含みません。
+
+成果物の保存期間は90日です。期間後は、このリポジトリを取得して `python3 scripts/export_clean_repository.py --out ../ChopLab-export` で同じ構成を再生成できます。対象は現在のコミットで、作業中の変更は含みません。既存の出力先は上書きしません。
+
 ## English
 
 ChopLab is a sampler for building a beat from recordings or imported audio. The Mac NEXT preview targets Apple Silicon. Android and Windows builds and the iPadOS simulator host share the four-stage editor. See the [roadmap](docs/ROADMAP.md) for verification status and the [desktop guide](desktop/README.md) for local builds.

@@ -39,6 +39,8 @@ class CleanRepositoryTest(unittest.TestCase):
             clean.migrate("README.md", b"no destination here", clean.TARGET)
         with self.assertRaises(ValueError):
             clean.migrate(".github/workflows/ci.yml", clean.SOURCE.encode(), clean.TARGET)
+        with self.assertRaises(ValueError):
+            clean.migrate("README.md", (clean.SOURCE + "\n").encode() * 3, clean.TARGET)
 
     @unittest.skipUnless(os.name == "posix", "Mac setup uses bash")
     def test_private_setup_fails_closed_and_can_resume_without_a_second_create_or_push(self):
@@ -237,6 +239,11 @@ print(json.dumps(result))
                 self.assertFalse((clone / name).exists())
             for name in clean.REWRITE:
                 self.assertIn(target, (clone / name).read_text(encoding="utf-8"))
+            readme = (clone / "README.md").read_text(encoding="utf-8")
+            self.assertNotIn("clean-repository.yml", readme)
+            self.assertNotIn("create-choplab.sh", readme)
+            self.assertNotIn(clean.SOURCE, readme)
+            self.assertIn("## English", readme)
             self.assertIn("vars.CHOPLAB_PREVIEW_SIGNING_ENABLED == 'true'",
                           (clone / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
             for line in (out / "SHA256SUMS").read_text().splitlines():
