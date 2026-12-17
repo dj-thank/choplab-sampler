@@ -45,7 +45,7 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         self.assertIn("--require-windows-skiko", android)
         self.assertIn("--require-windows-skiko", DESKTOP_WORKFLOW)
         self.assertIn(":desktop:cyclonedxDirectBom", DESKTOP_WORKFLOW)
-        self.assertIn("--windows-zip $zip", DESKTOP_WORKFLOW)
+        self.assertIn("--windows-zip $zip --installed-libs desktop/build/install/desktop/lib", DESKTOP_WORKFLOW)
         publish = WORKFLOW.split("  publish-release:", 1)[1]
         check = publish.index('--windows-zip "dist/ChopLab-${RELEASE_TAG}-windows-app-image.zip"')
         self.assertLess(publish.index('--sbom "dist/ChopLab-${RELEASE_TAG}-sbom.cdx.json"'), check)

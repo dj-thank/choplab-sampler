@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import zipfile
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -55,7 +56,8 @@ def verify_installed_libraries(root: dict[str, Any], components: list[dict[str, 
     # Project outputs are recorded by Gradle path, not by a binary hash. Match
     # both the project identity and its versioned file name before excluding it.
     projects = set()
-    digests = set()
+    digests: Counter[str] = Counter()
+    installed = {jar.name for jar in jars}
     listed_natives = []
     native_hashes = []
     for item in [root, *components]:
@@ -63,14 +65,20 @@ def verify_installed_libraries(root: dict[str, Any], components: list[dict[str, 
         if group == "com.choplab" and version == root["version"] and item.get("purl") == (
             f"pkg:maven/com.choplab/{name}@{version}?project_path=%3A{name}"
         ):
-            projects.update((f"{name}-{version}.jar", f"{name}-desktop-{version}.jar"))
+            outputs = installed & {f"{name}-{version}.jar", f"{name}-desktop-{version}.jar"}
+            if len(outputs) != 1:
+                raise ValueError(f"Expected one installed project jar for {name}")
+            projects.update(outputs)
+            continue
         hashes = [h["content"].lower() for h in item.get("hashes", []) if h.get("alg") == "SHA-256"]
         if group == "org.jetbrains.skiko" and name.startswith("skiko-awt-runtime-"):
             filename = f"{name}-{version}.jar"
             listed_natives.append(filename)
             if filename == natives[0].name:
                 native_hashes.extend(hashes)
-        else:
+        elif hashes or "type=jar" in item.get("purl", ""):
+            if len(hashes) != 1:
+                raise ValueError(f"Expected one SHA-256 for {name}")
             digests.update(hashes)
 
     windows, _ = verify_windows_runtime(components, None)
@@ -87,9 +95,16 @@ def verify_installed_libraries(root: dict[str, Any], components: list[dict[str, 
         if jar == natives[0]:
             if native_hashes != [digest.hexdigest()]:
                 raise ValueError(f"Installed Skiko SHA-256 mismatch for {jar.name}")
-        elif digest.hexdigest() not in digests:
-            raise ValueError(f"Missing installed library SHA-256 in desktop SBOM: {jar.name}")
+        else:
+            # A Maven component's published file name can differ from its module name.
+            # Consume each recorded hash once so a duplicate cannot replace a missing jar.
+            value = digest.hexdigest()
+            if not digests[value]:
+                raise ValueError(f"Unexpected installed library SHA-256 or duplicate: {jar.name}")
+            digests[value] -= 1
         checked += 1
+    if any(digests.values()):
+        raise ValueError(f"Missing installed libraries from desktop SBOM: {sum(digests.values())}")
     return checked
 
 

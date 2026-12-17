@@ -90,6 +90,23 @@ class VerifySbomTest(unittest.TestCase):
                 check(core, dict(linux, version="0.144.6"))
             with self.assertRaisesRegex(ValueError, "core-desktop"):
                 check(dict(core, purl="pkg:maven/com.choplab/core@0.17.0"))
+            jar = libs / "library-desktop.jar"
+            external = {"name": "components-resources", "hashes": [
+                {"alg": "SHA-256", "content": hashlib.sha256(b"resources").hexdigest()}]}
+            with self.assertRaisesRegex(ValueError, "Missing installed libraries"):
+                check(core, external)
+            jar.write_bytes(b"resources")
+            self.assertEqual(check(core, external)["installed_count"], 2)
+            duplicate = libs / "other.jar"
+            duplicate.write_bytes(jar.read_bytes())
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                check(core, external)
+            duplicate.unlink()
+            jar.unlink()
+            with self.assertRaisesRegex(ValueError, "installed project jar"):
+                check(core, dict(core, name="ui", purl="pkg:maven/com.choplab/ui@0.17.0?project_path=%3Aui"))
+            with self.assertRaisesRegex(ValueError, "one SHA-256"):
+                check(core, dict(external, purl="pkg:maven/example/components-resources@1?type=jar", hashes=[]))
             extra = libs / "loose.jar"
             extra.write_bytes(b"unlisted")
             with self.assertRaisesRegex(ValueError, "loose.jar"):

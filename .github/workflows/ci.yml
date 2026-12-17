@@ -281,7 +281,7 @@ jobs:
           python scripts/check_public_surface.py --archive $zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/verify_sbom.py --sbom desktop/build/reports/cyclonedx-direct/bom.json `
-            --group com.choplab --name desktop --version $env:RELEASE_VERSION --windows-zip $zip
+            --group com.choplab --name desktop --version $env:RELEASE_VERSION --windows-zip $zip --installed-libs desktop/build/install/desktop/lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + (Split-Path -Leaf $zip) |
             Set-Content -Encoding utf8 "$zip.sha256"

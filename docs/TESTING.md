@@ -32,7 +32,7 @@ checkoutのJDK/SDKを設定してrepository rootから実行します。Windows�
 .\gradlew.bat :desktop:packageWindows
 ```
 
-`:desktop:installDist` は、Composeの `Composer` と `Saver` が指定版の実装入りJARに1組だけあり、OS・CPUに合うSkikoのライブラリと同梱のSHA-256が一致することを確認します。MacとWindowsでは梱包用JDKとGradleのCPUを照合してからアプリを作り、起動を検査します。デスクトップのCycloneDX依存一覧には実行用とWindows配布用の構成を指定し、開発専用のホットリロード環境を除きます。独立版のCIでは同梱する外部JARをすべてSHA-256で照合し、別の描画ランタイムが一覧に混ざっても失敗させます。Windowsでは配布ZIP内の描画用JARをCycloneDXの記録と照合します。
+`:desktop:installDist` は、Composeの `Composer` と `Saver` が指定版の実装入りJARに1組だけあり、OS・CPUに合うSkikoのライブラリと同梱のSHA-256が一致することを確認します。MacとWindowsでは梱包用JDKとGradleのCPUを照合してからアプリを作り、起動を検査します。デスクトップのCycloneDX依存一覧には実行用とWindows配布用の構成を指定し、開発専用のホットリロード環境を除きます。独立版とWindowsのCIでは梱包前の外部JARと依存一覧をSHA-256と個数で双方向に照合し、欠落・重複・別の描画ランタイムの混入を検出します。Windows版ではONNX RuntimeをWindows用に絞り込む前のJARをこの検査に使い、配布ZIP内の描画用JARも別途照合します。
 
 試聴の検査では、切り抜き後に以前の処理中通知が届く場合も、現在の録音・保存状態をもとにピッチとストレッチの試聴を判定します。同じ原音で試聴を入れ替え、前の終了通知を遅らせたときの継続と、停止時の位置・音量の復元を確認します。LiveChopでは合成出力を1ブロックずつ進め、遅延の読み取りが3回連続で競合しても同じ出力先の手動補正が保持されることを検査します。
 
