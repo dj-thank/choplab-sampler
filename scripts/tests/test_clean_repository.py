@@ -126,6 +126,7 @@ print(json.dumps(result))
 
             work = out / "ChopLab"
             guide = (out / "README-ja.txt").read_text(encoding="utf-8")
+            self.assertIn("cd ChopLab && ./scripts/run_mac_next.sh", guide)
             self.assertIn("gh auth login -h github.com -p https -s workflow", guide)
             self.assertIn("git ls-remote --heads origin main", guide)
             self.assertIn("ChopLab/.git/choplab-destination.json", guide)
@@ -246,6 +247,9 @@ print(json.dumps(result))
             self.assertNotIn("create-choplab.sh", readme)
             self.assertNotIn(clean.SOURCE, readme)
             self.assertIn("## English", readme)
+            self.assertLess(readme.index("GitHubへの登録は不要"), readme.index("[Mac用ビルド]"))
+            self.assertIn("./scripts/run_mac_next.sh", readme)
+            self.assertIn("work/desktop-development/data/ChopLab Preview", readme)
             self.assertIn("vars.CHOPLAB_PREVIEW_SIGNING_ENABLED == 'true'",
                           (clone / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
             for line in (out / "SHA256SUMS").read_text().splitlines():
