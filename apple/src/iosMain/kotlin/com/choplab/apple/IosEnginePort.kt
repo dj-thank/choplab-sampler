@@ -3,6 +3,7 @@ package com.choplab.apple
 import com.choplab.core.*
 import com.choplab.core.model.Project
 import com.choplab.engine.*
+import kotlinx.cinterop.autoreleasepool
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -380,7 +381,9 @@ internal class IosEnginePort(
                 val block = renderedBlocks
                 renderNanos[(block % RENDER_WINDOW).toInt()] = (monotonicNanos() - started).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                 renderedBlocks = block + 1
-                if (!route.write(floats, count)) { resetToEditingOnly(DriverFault.WRITE_FAILED); continue }
+                // This long-lived NSThread has no UIKit run loop to drain temporary
+                // Objective-C objects created while scheduling AVAudioPlayerNode buffers.
+                if (!autoreleasepool { route.write(floats, count) }) { resetToEditingOnly(DriverFault.WRITE_FAILED); continue }
                 writtenFrame = requireNotNull(engineView).offset + activeEngine.frame
             }
         } catch (_: Throwable) {

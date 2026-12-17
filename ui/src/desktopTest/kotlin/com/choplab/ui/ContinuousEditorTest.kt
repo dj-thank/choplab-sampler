@@ -187,6 +187,20 @@ class ContinuousEditorTest {
 
     private val output = File(System.getProperty("choplab.ui.evidenceDir")).resolve("linked-ui").apply { mkdirs() }
 
+    @Test fun residentPcmHostsDoNotRequestFramesOrReadStreamingCounters() = runBlocking<Unit> {
+        var reads = 0
+        val scene = ImageComposeScene(width = 390, height = 120, density = Density(1f), coroutineContext = coroutineContext) {
+            CEPcmHealth(ContinuousEditorFixture.state(), {}, { reads++; ContinuousEditorFixture.readout() },
+                refreshKey = 0, monitorPcmPages = false) {}
+        }
+        try {
+            scene.settle()
+            delay(120)
+            scene.settle()
+            assertEquals(0, reads)
+        } finally { scene.close() }
+    }
+
     @Test fun pcmMissReadoutPreservesTheInstrumentAndExposesReloadStopAndCloseAtLargeText() = runBlocking<Unit> {
         val previous = Locale.getDefault()
         try {

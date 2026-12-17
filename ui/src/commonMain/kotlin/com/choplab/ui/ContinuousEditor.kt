@@ -69,6 +69,8 @@ import kotlin.math.roundToLong
     autoChop: AutoChopController? = null,
     beatStretch: com.choplab.ui.stretch.BeatStretchController? = null,
     inception: com.choplab.ui.inception.InceptionController? = null,
+    /** Only streaming hosts publish page availability and missed-read counters. */
+    monitorPcmPages: Boolean = true,
 ) {
     LaunchedEffect(inception, state.documentRevision, state.stage, state.recordingVoice, state.recordingSource, state.recordingSystemAudio) {
         inception?.hostChanged()
@@ -80,7 +82,7 @@ import kotlin.math.roundToLong
             // entire viewport. Keep Stop fixed and put the measurements in the existing scroll area.
             val scrollRecordingStatus = compact && state.stage == ContinuousStage.BEAT && maxHeight < 480.dp
             Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CEHeader(state, onAction, compact, readout, refreshKey, inception)
+                CEHeader(state, onAction, compact, readout, refreshKey, inception, monitorPcmPages)
                 if (state.closing) Row(Modifier.fillMaxWidth().testTag("ce-closing-project")
                     .semantics { liveRegion = LiveRegionMode.Polite }, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -414,7 +416,8 @@ import kotlin.math.roundToLong
 }
 
 @Composable private fun CEHeader(state: ContinuousEditorState, onAction: (ContinuousEditorAction) -> Unit, compact: Boolean,
-    readout: () -> ContinuousEditorReadout, refreshKey: Long, inception: com.choplab.ui.inception.InceptionController?) {
+    readout: () -> ContinuousEditorReadout, refreshKey: Long, inception: com.choplab.ui.inception.InceptionController?,
+    monitorPcmPages: Boolean) {
     @Composable fun Idea() { inception?.let { com.choplab.ui.inception.InceptionEntry(it, !state.closing && state.permits(ContinuousCapability.LYRICS_EDIT)) } }
     @Composable fun Brand() { Column {
         Text(stringResource(Res.string.ce_brand), color = CEColor.Cream, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 22.sp)
@@ -436,7 +439,7 @@ import kotlin.math.roundToLong
         if (compact) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Box(Modifier.weight(1f)) {
-                    CEPcmHealth(state, onAction, readout, refreshKey) {
+                    CEPcmHealth(state, onAction, readout, refreshKey, monitorPcmPages) {
                         Text(stringResource(Res.string.ce_brand), color = CEColor.Cream, fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
                     }
@@ -459,7 +462,7 @@ import kotlin.math.roundToLong
                 Box(Modifier.horizontalScroll(scroll)) { Stages(Modifier.width(width)) }
             }
         } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(160.dp)) { CEPcmHealth(state, onAction, readout, refreshKey) { Brand() } }
+            Box(Modifier.width(160.dp)) { CEPcmHealth(state, onAction, readout, refreshKey, monitorPcmPages) { Brand() } }
             Stages(Modifier.weight(1f))
             Idea()
             Text("${stringResource(Res.string.ce_bpm)} ${ceTempoText(state.milliBpm)}", color = CEColor.Green, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
@@ -676,9 +679,9 @@ import kotlin.math.roundToLong
         val startInteraction = remember { MutableInteractionSource() }
         val endInteraction = remember { MutableInteractionSource() }
         val rangeColors = SliderDefaults.colors(thumbColor = CEColor.Orange, activeTrackColor = CEColor.Orange, inactiveTrackColor = CEColor.Tan)
-        val rangeState = stringResource(Res.string.ce_range, ceTime(start, original?.sampleRate ?: 48_000, true), ceTime(end, original?.sampleRate ?: 48_000, true))
-        Text(stringResource(Res.string.ce_range, ceTime(start, original?.sampleRate ?: 48_000, true), ceTime(end, original?.sampleRate ?: 48_000, true)), fontSize = 12.sp)
-        RangeSlider(pending ?: (start.toFloat() / frames)..(end.toFloat() / frames), { pending = it },
+        val rangeState = stringResource(Res.string.ce_range, startTime, endTime)
+        Text(rangeState, fontSize = 12.sp)
+        EditorRangeSlider(pending ?: (start.toFloat() / frames)..(end.toFloat() / frames), { pending = it },
             Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ce-source-range").semantics { contentDescription = rangeLabel; stateDescription = rangeState }, enabled = rangeEnabled,
             onValueChangeFinished = { pending?.let(::framesOf)?.let { (a, b) -> onAction(ContinuousEditorAction.SetSourceRange(a, b)) } },
             colors = rangeColors, startInteractionSource = startInteraction, endInteractionSource = endInteraction,
