@@ -190,6 +190,46 @@ class ContinuousEditorPresenterTest {
         } finally { failAck = false; releaseAcknowledgement.complete(Unit); h.close() }
     }
 
+    @Test fun closeDuringTransportResetNeverOpensAnInputAfterCancellation() = runBlocking<Unit> {
+        for (action in listOf(ContinuousEditorAction.RecordSource, ContinuousEditorAction.RecordSystemSource,
+            ContinuousEditorAction.RecordVoice)) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var systemStarts = 0
+            val system = object : SystemAudioCapture by FakeSystemCapture() {
+                override suspend fun start(maxSeconds: Int): SystemAudioCapture.Start {
+                    systemStarts++
+                    return SystemAudioCapture.Start.UNAVAILABLE
+                }
+            }
+            val h = Harness(voice = true, system = system, decoratePorts = { base -> object : ContinuousEditorPorts by base {
+                override suspend fun resetOriginal(): Boolean {
+                    entered.complete(Unit)
+                    release.await()
+                    return base.resetOriginal()
+                }
+            } })
+            try {
+                val before = h.studio.document.value
+                val opening = async { h.presenter.dispatch(action) }
+                withTimeout(5_000) { entered.await() }
+                val closing = async(start = CoroutineStart.UNDISPATCHED) { h.presenter.prepareForQuit() }
+                release.complete(Unit)
+                assertFalse(withTimeout(5_000) { opening.await() })
+                assertEquals(ContinuousEditorPresenter.QuitReadiness.READY, withTimeout(5_000) { closing.await() })
+                assertTrue(h.ports.voiceStarts.isEmpty(), "No microphone permission request after quit")
+                assertEquals(0, systemStarts)
+                assertEquals(before, h.studio.document.value)
+                h.until { it.closing && !it.startingVoiceRecording && !it.startingSourceRecording &&
+                    !it.recordingSource && !it.recordingVoice }
+                h.presenter.cancelClose()
+                assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordSource), "An aborted quit can retry")
+                assertEquals(1, h.ports.voiceStarts.size)
+                assertTrue(h.presenter.dispatch(ContinuousEditorAction.DiscardSourceRecording))
+            } finally { release.complete(Unit); h.close() }
+        }
+    }
+
     @Test fun closeCancelsAnInputOpeningWithoutWaitingForTheChooserOrMutex() = runBlocking<Unit> {
         val entered = CompletableDeferred<Unit>(); val answer = CompletableDeferred<VoiceStart>()
         var cancellations = 0
@@ -328,6 +368,31 @@ class ContinuousEditorPresenterTest {
             assertEquals(1, h.ports.plays)
             assertFalse(h.engine.commands.any { it is EngineCommand.Resume }, "SOURCE start never starts song")
         } finally { h.close() }
+    }
+
+    @Test fun quitLeavesAnAcceptedSaveOrExportRunningUntilItsReceiptArrives() = runBlocking<Unit> {
+        for (export in listOf(false, true)) {
+            val h = Harness()
+            val gate = CompletableDeferred<Unit>()
+            try {
+                assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlacePad(0, null, 0)))
+                if (export) h.exportGate = gate else h.saveGate = gate
+                val operation = if (export) Operation.EXPORT else Operation.SAVE
+                val action = if (export) ContinuousEditorAction.ExportWav else ContinuousEditorAction.SaveProject
+                assertTrue(h.presenter.dispatch(action))
+                val job = assertNotNull(h.studio.work.value.jobId)
+                assertEquals(operation, h.studio.work.value.operation)
+                assertEquals(ContinuousEditorPresenter.QuitReadiness.WRITING_FILE,
+                    withTimeout(5_000) { h.presenter.prepareForQuit() })
+                assertEquals(job, h.studio.work.value.jobId)
+                assertFalse(gate.isCancelled)
+                h.presenter.cancelClose()
+                gate.complete(Unit)
+                h.until { !it.closing && it.status == (if (export) ContinuousStatus.EXPORTED else ContinuousStatus.SAVED) }
+                assertNull(h.studio.work.value.jobId)
+                assertEquals(ContinuousEditorPresenter.QuitReadiness.READY, h.presenter.prepareForQuit())
+            } finally { gate.complete(Unit); h.close() }
+        }
     }
 
     @Test fun busyFileEntriesDoNotOpenDialogsOrCancelSavingAndSaveHasSpecificStatus() = runBlocking<Unit> {
@@ -1529,7 +1594,8 @@ class ContinuousEditorPresenterTest {
             assertEquals(before, h.studio.document.value.project)
             h.ports.storeFails = true
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordSource))
-            assertFalse(h.presenter.finishRecording(), "The host must not report a successful final save")
+            assertEquals(ContinuousEditorPresenter.QuitReadiness.RECORDING_UNSAVED, h.presenter.prepareForQuit())
+            h.presenter.cancelClose()
             h.until { !it.recordingSource && it.status == ContinuousStatus.VOICE_NOT_SAVED }
             assertEquals(before, h.studio.document.value.project)
             h.ports.storeFails = false
@@ -3325,6 +3391,7 @@ class ContinuousEditorPresenterTest {
         @Volatile var exportTarget: PlaybackTarget? = null
         @Volatile var saveFails = false
         @Volatile var saveGate: CompletableDeferred<Unit>? = null
+        @Volatile var exportGate: CompletableDeferred<Unit>? = null
         @Volatile var saveCount = 0
         val studio = Studio(scope, Services(object : AssetStore {
             override suspend fun containsVerified(asset: Asset) = true
@@ -3340,6 +3407,7 @@ class ContinuousEditorPresenterTest {
                 override suspend fun export(project: Project, patternId: String, request: ExportRequest): ExportReceipt = error("Must select arrangement explicitly")
                 override suspend fun export(project: Project, target: PlaybackTarget, request: ExportRequest): ExportReceipt {
                     exportTarget = target
+                    exportGate?.await()
                     return ExportReceipt(request.frames.toLong(), 48_000, 2, request.bits)
                 }
             }, engine), initial)

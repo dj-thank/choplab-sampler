@@ -73,10 +73,16 @@ fun main() {
                     scope.launch {
                         val closed = try {
                             inception.stop()
-                            presenter.prepareToClose()
-                            closeAfterAutosave({ check(presenter.finishRecording()); backend.flushAutosave() },
-                                { ports.confirmCloseWithoutAutosave().also { if (it) closedWithoutAutosave.set(true) } }) {
-                                presenter.close(); exitApplication()
+                            val readiness = presenter.prepareForQuit()
+                            if (readiness == ContinuousEditorPresenter.QuitReadiness.WRITING_FILE) {
+                                ports.showOutputInProgress()
+                                false
+                            } else {
+                                val recordingPending = readiness == ContinuousEditorPresenter.QuitReadiness.RECORDING_UNSAVED
+                                closeAfterAutosave({ check(!recordingPending); backend.flushAutosave() },
+                                    { ports.confirmCloseWithoutAutosave(recordingPending).also { if (it) closedWithoutAutosave.set(true) } }) {
+                                    presenter.close(); exitApplication()
+                                }
                             }
                         } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
                         if (!closed) { presenter.cancelClose(); closing = false }

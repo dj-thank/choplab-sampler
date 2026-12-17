@@ -22,6 +22,7 @@ import com.choplab.ui.ai.LyricProposalPort
 import com.choplab.ui.ai.SessionLyricProposalPort
 import com.choplab.ui.ai.VocalGuidePort
 import com.choplab.ui.resources.*
+import org.jetbrains.compose.resources.getString
 import kotlinx.coroutines.*
 import java.awt.FileDialog
 import java.awt.Frame
@@ -237,14 +238,29 @@ internal class DesktopEditorPorts(
         val path = choose(true, listOf("wav"), if (japanese) "WAVを書き出す" else "Export WAV", suggestedName("wav")) ?: return null
         return ExportRequest(backend.files.register(path), Math.toIntExact(frames), bits = 24)
     }
-    suspend fun confirmCloseWithoutAutosave(): Boolean = suspendCancellableCoroutine { answer ->
-        SwingUtilities.invokeLater {
-            if (!answer.isActive) return@invokeLater
-            val choice = JOptionPane.showConfirmDialog(parent(),
-                if (japanese) "自動保存できませんでした。このまま閉じると、最後に自動保存できた後の変更は失われます。閉じますか？"
-                else "Autosave failed. Closing now loses the changes made after the last successful autosave. Close anyway?",
-                if (japanese) "おとひろい NEXT" else "Earth Song NEXT", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
-            if (answer.isActive) answer.resume(choice == JOptionPane.YES_OPTION)
+    suspend fun showOutputInProgress() {
+        val message = getString(Res.string.next_quit_writing_file)
+        val title = getString(Res.string.next_quit_title)
+        suspendCancellableCoroutine<Unit> { answer ->
+            SwingUtilities.invokeLater {
+                if (!answer.isActive) return@invokeLater
+                try { JOptionPane.showMessageDialog(parent(), message, title, JOptionPane.INFORMATION_MESSAGE) }
+                finally { if (answer.isActive) answer.resume(Unit) }
+            }
+        }
+    }
+    suspend fun confirmCloseWithoutAutosave(recordingPending: Boolean): Boolean {
+        val message = getString(if (recordingPending) Res.string.next_quit_recording else Res.string.next_quit_autosave)
+        val title = getString(Res.string.next_quit_title)
+        return suspendCancellableCoroutine { answer ->
+            SwingUtilities.invokeLater {
+                if (!answer.isActive) return@invokeLater
+                var confirmed = false
+                try {
+                    confirmed = JOptionPane.showConfirmDialog(parent(), message, title, JOptionPane.YES_NO_OPTION,
+                        JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION
+                } finally { if (answer.isActive) answer.resume(confirmed) }
+            }
         }
     }
     private fun suggestedName(extension: String) = nextSuggestedFilename(backend.studio.document.value.project.title, extension, japanese)
