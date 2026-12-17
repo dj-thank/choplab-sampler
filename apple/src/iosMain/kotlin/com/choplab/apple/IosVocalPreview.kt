@@ -28,6 +28,7 @@ internal class IosVocalPreview(private val studio: Studio, private val engine: I
     // Access the claim and restore the saved SOURCE only under controls.
     private var ownedRevision: Long? = null
     private var ownedFaults = 0L
+    private var playingSession: Any? = null
 
     init {
         jobs.launch {
@@ -65,7 +66,12 @@ internal class IosVocalPreview(private val studio: Studio, private val engine: I
                     ?: state.first { it.phase == VocalPreviewPhase.PLAYING }
                 when (val readout = engine.originalPlaybackProbe()) {
                     is OriginalPlaybackProbe.Ready -> if (!readout.playback.playing) controls.withLock {
-                        if (state.value === playing && ownedRevision == studio.document.value.revision) restoreLocked(null)
+                        if (state.value !== playing || ownedRevision != studio.document.value.revision) return@withLock
+                        // A fast release/reattach can conflate both status events. The replacement
+                        // engine's silent first block is never a natural end on the original route.
+                        val route = engine.sourceOutputSession() ?: return@withLock
+                        val interrupted = playingSession !== route || ownedFaults != engine.status.value.faults
+                        restoreLocked(if (interrupted) TtsFailure(TtsProblem.FAILED) else null)
                     }
                     // Neither contention nor driver loss proves that the preview completed.
                     OriginalPlaybackProbe.Contended, OriginalPlaybackProbe.Unavailable -> Unit
@@ -109,17 +115,24 @@ internal class IosVocalPreview(private val studio: Studio, private val engine: I
         ownedFaults = engine.status.value.faults
         mutable.value = VocalPreviewState(VocalPreviewPhase.LOADING, true, asset.hash, originalFrame = requireNotNull(saved).frame, owner = owner)
         loading = jobs.launch {
+            var session: Any? = null
             val ready = try {
                 studio.dispatch(Action.Silence).accepted && current(token, expectedRevision) && audition.pause() &&
                     current(token, expectedRevision) && audition.pitch(0f) && audition.originalGain(1f) &&
                     current(token, expectedRevision) && audition.seek(asset, range?.start ?: 0, loop, range) &&
-                    current(token, expectedRevision) && audition.play(asset, loop, range)
+                    current(token, expectedRevision) && engine.sourceOutputSession()?.let { route ->
+                        session = route
+                        audition.play(asset, loop, range)
+                    } == true
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { false }
             controls.withLock {
                 if (current(token, expectedRevision)) {
-                    if (ready) mutable.value = mutable.value.copy(phase = VocalPreviewPhase.PLAYING)
-                    else restoreLocked(TtsFailure(TtsProblem.FAILED))
+                    val route = engine.sourceOutputSession()
+                    if (ready && route != null && route === session && ownedFaults == engine.status.value.faults) {
+                        playingSession = route
+                        mutable.value = mutable.value.copy(phase = VocalPreviewPhase.PLAYING)
+                    } else restoreLocked(TtsFailure(TtsProblem.FAILED))
                 }
             }
         }
@@ -158,6 +171,7 @@ internal class IosVocalPreview(private val studio: Studio, private val engine: I
 
     private suspend fun restoreLocked(reason: TtsFailure?): TtsResult<Unit> {
         val original = saved ?: return TtsResult.Success(Unit)
+        playingSession = null
         mutable.value = mutable.value.copy(phase = VocalPreviewPhase.RESTORING)
         val document = studio.document.value
         ownedRevision = document.revision

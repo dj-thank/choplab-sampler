@@ -76,7 +76,7 @@ class VocalPitchControllerTest {
             current = VocalAvailability.RECORDING
             f.availability.value = VocalAvailability.EDITABLE
             assertEquals(PitchAudition.NONE, f.controller.state.value.audition)
-            assertEquals(PitchProblem.RECORDING, f.controller.state.value.problem)
+            assertEquals(PitchEditorProblem.RECORDING, f.controller.state.value.problem)
             assertFalse(f.controller.dispatch(PitchAction.PreviewCorrected))
             assertEquals(0, f.session.undoCount)
         } finally { f.close() }

@@ -163,6 +163,44 @@ class SourceVocalPreviewTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun aFastReattachBeforeTheNextPollCannotLookLikeSuccessfulCompletion() = runBlocking<Unit> {
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
+        val previewScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val f = Fixture(previewScope)
+        try {
+            f.open()
+            val before = f.studio.document.value
+            for (fault in listOf(false, true)) {
+                assertIs<TtsResult.Success<Unit>>(f.preview.start(f.guide, before.revision))
+                waitUntil {
+                    dispatcher.scheduler.runCurrent()
+                    f.preview.state.value.phase == VocalPreviewPhase.PLAYING
+                }
+                val route = assertNotNull(f.engine.sourceOutputSession())
+                // Leave the next poll queued ahead of the driver's notifications.
+                dispatcher.scheduler.advanceTimeBy(25)
+                if (fault) f.lost.set(true) else assertTrue(f.engine.releaseOutput())
+                waitUntil { f.engine.status.value.phase == DriverPhase.EDITING_ONLY }
+                f.lost.set(false)
+                assertTrue(f.engine.reattach())
+                waitUntil { f.engine.status.value.phase == DriverPhase.ATTACHED }
+                assertNotSame(route, f.engine.sourceOutputSession())
+                assertEquals(VocalPreviewPhase.PLAYING, f.preview.state.value.phase)
+                waitUntil {
+                    dispatcher.scheduler.runCurrent()
+                    if (f.preview.state.value.phase == VocalPreviewPhase.PLAYING) dispatcher.scheduler.advanceTimeBy(25)
+                    !f.preview.state.value.ownsSource
+                }
+                assertEquals(TtsProblem.FAILED, f.preview.state.value.failure?.problem)
+                assertFalse(f.engine.originalPlayback().playing)
+                assertEquals(5_000L, f.audition.nativeFrame())
+                assertEquals(.25f, f.engine.originalPlayback().gain)
+                assertEquals(before, f.studio.document.value)
+            }
+        } finally { f.lost.set(false); f.close(); previewScope.cancel(); dispatcher.scheduler.runCurrent() }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun delayedNaturalEndCannotRestoreOverAnIdenticalReplacement() = runBlocking<Unit> {
         val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
         val previewScope = CoroutineScope(SupervisorJob() + dispatcher)
