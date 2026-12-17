@@ -4,16 +4,15 @@ on:
   pull_request:
     paths:
       - '.github/workflows/clean-repository.yml'
+      - '.github/workflows/ci.yml'
+      - '.github/ISSUE_TEMPLATE/config.yml'
+      - 'README.md'
+      - 'scripts/prepare_source_notices.py'
       - 'scripts/export_clean_repository.py'
       - 'scripts/create_choplab.sh'
       - 'scripts/tests/test_clean_repository.py'
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/clean-repository.yml'
-      - 'scripts/export_clean_repository.py'
-      - 'scripts/create_choplab.sh'
-      - 'scripts/tests/test_clean_repository.py'
   workflow_dispatch:
 
 permissions:
@@ -27,7 +26,7 @@ jobs:
   verify:
     name: Restore and verify a single main from the Git bundle
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,6 +64,32 @@ jobs:
             --out "$RUNNER_TEMP/notices" --archive "$RUNNER_TEMP/notices.zip"
           python3 -m unittest discover -s scripts/tests -p 'test_*.py'
           python3 -m unittest discover -s apple/scripts -p 'test_*.py'
+          test -z "$(git status --porcelain)"
+      - name: Set up JDK 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up the Android SDK for the multiplatform build
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+      - name: Install the selected compile platform
+        run: sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+      - name: Compile the restored desktop app and test audio, editing and recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/new-choplab/ChopLab"
+          ./gradlew --no-daemon --stacktrace --max-workers=2 \
+            :engine:desktopTest --tests com.choplab.engine.EngineContractTest --tests com.choplab.engine.DspContractTest \
+            :jvm:test --tests com.choplab.jvm.PersistenceTest --tests com.choplab.jvm.EditorBackendTest \
+            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousEditorTest \
+            :desktop:installDist
           test -z "$(git status --porcelain)"
       - name: Upload the verified Git bundle and source snapshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

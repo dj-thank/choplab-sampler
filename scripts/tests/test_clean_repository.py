@@ -1,6 +1,9 @@
 """Test a history-free export against a local fixture, without GitHub credentials or network."""
 import hashlib
+import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -22,6 +25,119 @@ class CleanRepositoryTest(unittest.TestCase):
             clean.migrate("README.md", b"no destination here", clean.TARGET)
         with self.assertRaises(ValueError):
             clean.migrate(".github/workflows/ci.yml", clean.SOURCE.encode(), clean.TARGET)
+
+    @unittest.skipUnless(os.name == "posix", "Mac setup uses bash")
+    def test_private_setup_fails_closed_and_can_resume_without_a_second_create_or_push(self):
+        with tempfile.TemporaryDirectory() as folder:
+            parent = Path(folder).resolve()
+            repo = parent / "source"
+            out = parent / "distribution"
+            remote = parent / "remote.git"
+            commands = parent / "commands"
+            repo.mkdir()
+            commands.mkdir()
+            clean.git(repo, "init", "--quiet", "--initial-branch=main")
+            for name in clean.OMIT | clean.REWRITE.keys() | {"LICENSE", "NOTICE.md", "gradlew", "gradle/wrapper/gradle-wrapper.jar"}:
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((clean.ROOT / name).read_bytes())
+            clean.git(repo, "add", "-Af", ".")
+            clean.git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                      "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture")
+            record = clean.export(repo, out, "dj-thank/example")
+            clean.git(parent, "init", "-q", "--bare", "--initial-branch=main", str(remote))
+            # No credentials or network. Only the remote transport is redirected to a local bare Git repository.
+            def stub(name, code):
+                path = commands / name
+                path.write_text("#!/usr/bin/env python3\n" + code, encoding="utf-8")
+                path.chmod(0o755)
+
+            stub("git", r"""
+import os, sys
+from pathlib import Path
+args = sys.argv[1:]
+if "push" in args or "ls-remote" in args or "fetch" in args:
+    if "push" in args:
+        assert args[args.index("push"):] == ["push", "--no-follow-tags", "--set-upstream", "origin", "refs/heads/main:refs/heads/main"]
+        with Path("pushes").open("a") as log:
+            print("push", file=log)
+        if os.environ.get("FAIL_PUSH"):
+            raise SystemExit(1)
+    args[:0] = ["-c", "url." + os.environ["OFFLINE_REMOTE"] + ".insteadOf=https://github.com/dj-thank/example.git"]
+os.execv(os.environ["REAL_GIT"], ["git", *args])
+""")
+            stub("gh", r"""
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+assert args[:3] == ["api", "--hostname", "github.com"]
+endpoint = args[3]
+created = Path("created")
+if endpoint == "user":
+    result = {"login": os.environ.get("LOGIN", "dj-thank")}
+else:
+    if endpoint == "user/repos":
+        assert args[4:6] == ["--method", "POST"]
+        for field in ["private=true", "auto_init=false", "name=example", "delete_branch_on_merge=true"]:
+            assert field in args
+        if os.environ.get("ALREADY_EXISTS") or created.exists():
+            raise SystemExit(1)
+        created.touch()
+    else:
+        assert endpoint == "repos/dj-thank/example" and created.exists()
+        if os.environ.get("FAIL_READBACK") and Path("pushes").exists():
+            raise SystemExit(1)
+    result = {"owner": {"login": "dj-thank"}, "id": int(os.environ.get("REPO_ID", "42")),
+              "full_name": "dj-thank/example", "private": True, "archived": False, "fork": False,
+              "visibility": os.environ.get("VISIBILITY", "private"), "default_branch": "main"}
+print(json.dumps(result))
+""")
+            env = {"PATH": str(commands) + os.pathsep + os.environ["PATH"], "HOME": str(parent),
+                   "REAL_GIT": shutil.which("git"), "GIT_CONFIG_NOSYSTEM": "1",
+                   "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ALLOW_PROTOCOL": "file",
+                   "OFFLINE_REMOTE": str(remote), "PYTHONDONTWRITEBYTECODE": "1"}
+
+            def setup(*args, ok=False, **settings):
+                result = subprocess.run(["bash", str(out / "create-choplab.sh"), *args], cwd=parent,
+                                        env={**env, **settings}, text=True, capture_output=True, timeout=60)
+                self.assertEqual(ok, result.returncode == 0, result.stdout + result.stderr)
+
+            work = out / "ChopLab"
+            setup("--github", LOGIN="someone-else")
+            self.assertFalse(work.exists())
+            sums = (out / "SHA256SUMS").read_bytes()
+            (out / "SHA256SUMS").write_bytes(sums.split(b"\n", 1)[1])
+            setup()
+            self.assertFalse(work.exists())
+            (out / "SHA256SUMS").write_bytes(sums)
+            setup(ok=True)
+            setup()
+            setup("--github", ALREADY_EXISTS="1")
+            self.assertFalse((out / "created").exists())
+            (work / "local").write_text("local")
+            setup("--github")
+            self.assertFalse((out / "created").exists())
+            (work / "local").unlink()
+            setup("--github", FAIL_PUSH="1")
+            record_path = work / ".git" / "choplab-destination.json"
+            self.assertEqual(42, json.loads(record_path.read_text())["id"])
+            self.assertEqual(b"", clean.git(remote, "for-each-ref"))
+            setup("--github", REPO_ID="73")
+            setup("--github", VISIBILITY="public")
+            clean.git(work, "remote", "set-url", "--push", "--add", "origin", "https://github.com/dj-thank/example.git")
+            clean.git(work, "remote", "set-url", "--push", "--add", "origin", "https://example.invalid/wrong")
+            setup("--github")
+            clean.git(work, "config", "--unset-all", "remote.origin.pushurl")
+            self.assertEqual(["push"], (out / "pushes").read_text().splitlines())
+            setup("--github", FAIL_READBACK="1")
+            self.assertEqual(record["commit"].encode(), clean.git(remote, "rev-parse", "main").strip())
+            setup("--github", ok=True)
+            self.assertEqual(["push", "push"], (out / "pushes").read_text().splitlines())
+            self.assertEqual(b"refs/heads/main", clean.git(remote, "for-each-ref", "--format=%(refname)").strip())
+            self.assertEqual(b"origin/main", clean.git(work, "rev-parse", "--abbrev-ref", "@{upstream}").strip())
+            clean.git(remote, "update-ref", "refs/heads/unrelated", record["commit"])
+            setup("--github")
+            self.assertEqual(["push", "push"], (out / "pushes").read_text().splitlines())
 
     def test_history_dirty_files_and_old_tags_stay_out_and_executable_modes_survive(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -64,7 +180,9 @@ class CleanRepositoryTest(unittest.TestCase):
             self.assertEqual(b"dirty", (root / "unchanged.txt").read_bytes())
             clone = parent / "new repo"
             clean.git(parent, "clone", "-q", str(out / "ChopLab.bundle"), str(clone))
-            self.assertEqual(b"committed\n", (clone / "unchanged.txt").read_bytes())
+            # Git for Windows may expand LF to CRLF when checking out text. Compare the stored bytes.
+            self.assertEqual(b"committed\n", clean.git(clone, "show", "HEAD:unchanged.txt"))
+            self.assertEqual("committed\n", (clone / "unchanged.txt").read_text(encoding="utf-8"))
             self.assertFalse((clone / "local.txt").exists())
             self.assertFalse((clone / "old").exists())
             self.assertEqual(b"", clean.git(clone, "tag"))

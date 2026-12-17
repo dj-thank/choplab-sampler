@@ -82,7 +82,7 @@ def build(root: Path, temporary: Path, output: Path, target: str) -> dict:
     expected = {name: info for name, info in source.items() if name not in OMIT}
     scratch = temporary / "index"
     scratch.mkdir()
-    git(scratch, "init", "--quiet", "--initial-branch=main")
+    git(scratch, "init", "--quiet", "--initial-branch=main", "--object-format=sha1")
     date = git(root, "show", "-s", "--format=%cI", revision).decode().strip()
     objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects").decode().strip()
     env = dict(os.environ, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects,
@@ -110,11 +110,14 @@ def build(root: Path, temporary: Path, output: Path, target: str) -> dict:
 
     # Clone without the alternate object database or a copy of the previous history.
     restored = temporary / "restored"
-    git(temporary, "clone", "--quiet", str(bundle), str(restored))
+    git(temporary, "clone", "--quiet", "--no-tags", "--origin", "origin", "--branch", "main", str(bundle), str(restored))
     git(restored, "remote", "remove", "origin")
     git(restored, "bundle", "verify", str(bundle))
     git(restored, "fsck", "--strict", "--full")
-    if (git(restored, "symbolic-ref", "HEAD").strip() != b"refs/heads/main"
+    objects_in_bundle = set(git(restored, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").splitlines())
+    reachable = {line.split(b" ", 1)[0] for line in git(restored, "rev-list", "--objects", "--all").splitlines()}
+    if (objects_in_bundle != reachable
+            or git(restored, "symbolic-ref", "HEAD").strip() != b"refs/heads/main"
             or git(restored, "for-each-ref", "--format=%(refname)").splitlines() != [b"refs/heads/main"]
             or git(restored, "rev-list", "--parents", "--all").splitlines() != [commit.encode()]
             or git(restored, "status", "--porcelain")
@@ -153,10 +156,17 @@ def export(root: Path, output: Path, target: str = TARGET) -> dict:
         (staged / "create-choplab.sh").write_bytes(helper.encode())
         (staged / "README-ja.txt").write_text(
             "ChopLab を始める\n\n"
-            "このフォルダをターミナルで開き、shasum -a 256 -c SHA256SUMS で内容を照合します。\n"
+            "Mac で Git と Python 3.9 以降を使います。GitHub への移行には GitHub CLI (gh) も必要です。\n"
+            "ダウンロードした ZIP の SHA-256 を GitHub Actions の表示と照合してから展開します。\n"
+            "展開したフォルダをターミナルで開き、shasum -a 256 -c SHA256SUMS で内容を照合します。\n"
             "手元だけに作る場合は bash create-choplab.sh を実行します。\n"
             "GitHub にも新規作成する場合は gh で dj-thank にログインし、bash create-choplab.sh --github を実行します。\n"
             f"作成先は非公開の {target} です。既存リポジトリや作業ファイルは上書きしません。\n"
+            "手元に復元した直後も --github で移行できます。編集は移行完了後に始めてください。\n"
+            "送信中に中断したら、通信状況と gh auth status を確認し、同じ場所で同じコマンドを再実行します。\n"
+            "ワークフローの送信権限が不足した場合は gh auth refresh -h github.com -s workflow で追加します。\n"
+            "この手順で作成済みの ID が確認できる非公開リポジトリだけで再開します。既存の別リポジトリは変更しません。\n"
+            "GitHub Actions の結果は作成先の Actions タブで確認します。\n"
             "直接使う場合は git clone ChopLab.bundle ChopLab で復元できます。\n"
             "開発手順は復元した README.md にあります。ChopLab-source.zip は閲覧用です。\n"
             "配布用の署名鍵、端末上の制作データ、旧履歴は含みません。\n", encoding="utf-8")
