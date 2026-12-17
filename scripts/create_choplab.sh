@@ -96,15 +96,21 @@ def verify_destination(repo, known_id=None):
 
 def publish_main(commit):
     require(not RECEIPT.is_symlink(), "移行記録がシンボリックリンクです。")
-    def check_url(*config):
-        require(git(*config, "remote", "get-url", "--all", "origin") == URL
-                and git(*config, "remote", "get-url", "--push", "--all", "origin") == URL,
+    def check_url():
+        require(git("remote", "get-url", "--all", "origin") == URL
+                and git("remote", "get-url", "--push", "--all", "origin") == URL,
                 "Git の送信先が書き換えられています。送信しません。")
 
+    # Git may ignore a command-line-only remote in get-url. Inspect a real, local remote
+    # and remove just that entry before the API call, so creation can be retried safely.
     if git("remote"):
         check_url()
     else:
-        check_url("-c", "remote.origin.url=" + URL)
+        git("remote", "add", "origin", URL)
+        try:
+            check_url()
+        finally:
+            git("remote", "remove", "origin")
     if RECEIPT.exists():
         receipt = json.loads(RECEIPT.read_text(encoding="utf-8"))
         require(receipt["target"] == TARGET and receipt["commit"] == commit
