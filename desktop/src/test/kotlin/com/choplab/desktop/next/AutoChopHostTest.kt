@@ -322,18 +322,24 @@ class AutoChopHostTest {
                         presenter.state.value.original?.markers == before.project.source!!.markers && presenter.state.value.canRedo &&
                             scene.semanticsOwners.size == 1 && sliceText() == null
                     }
-                    assertTrue(presenter.dispatch(ContinuousEditorAction.Redo)); assertEquals(chopped.project, backend.studio.document.value.project)
+                    assertTrue(presenter.dispatch(ContinuousEditorAction.Redo))
+                    val restored = backend.studio.document.value
+                    assertEquals(chopped.project, restored.project)
+                    assertEquals(chopped.revision + 2, restored.revision)
                     awaitChopUi("Redo displays the first saved slice") {
                         val shown = presenter.state.value
-                        shown.original?.markers == cuts && !shown.canRedo && shown.selectedPadId == 0 &&
+                        shown.documentRevision == restored.revision && shown.original?.markers == cuts &&
+                            !shown.canRedo && shown.selectedPadId == 0 &&
                             shown.permits(ContinuousCapability.ASSIGN_SOURCE_RANGE) &&
                             sliceText() == expectedSlice(1, "0:00.25", "0:00.50")
                     }
                     scene.pointer("ce-chop-slice-next")
                     awaitChopUi("Next displays the second saved slice") { sliceText() == expectedSlice(2, "0:00.50", "0:01.50") }
                     scene.pointer("ce-chop-assign-slice")
-                    assertEquals(listOf(ContinuousEditorAction.AssignSourceSlice(1, 0, chopped.project.source!!.assetHash, 24_000, 72_000)),
-                        assignments, "$locale ${width}x$height: the single Assign click must submit the displayed native range")
+                    val expected = ContinuousEditorAction.AssignSourceSlice(1, 0, restored.project.source!!.assetHash,
+                        24_000, 72_000, expectedRevision = restored.revision)
+                    assertEquals(listOf(expected), assignments,
+                        "$locale ${width}x$height: a single Assign click must bind the displayed range and the post-Redo revision")
                     awaitChopUi("Assign stores the displayed second slice on PAD A1") {
                         backend.studio.document.value.project.pads[0].range == FrameRange(24_000, 72_000)
                     }

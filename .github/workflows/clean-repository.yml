@@ -133,7 +133,7 @@ jobs:
               --tests com.choplab.desktop.next.NextEmptyRecordingTest --tests com.choplab.desktop.next.NextNoteRepeatTest \
               --tests 'com.choplab.desktop.next.NextLoopOverdubTest.nextPassAudio*' \
               --tests 'com.choplab.desktop.next.NextLoopOverdubTest.twoMixedBanks*' \
-              --tests 'com.choplab.desktop.next.AutoChopHostTest.temporaryReadoutContention*' \
+              --tests com.choplab.desktop.next.AutoChopHostTest \
               --tests com.choplab.desktop.next.LiveChopCompletionHostTest \
               --tests com.choplab.desktop.next.NextDisplaySettingsTest \
               --tests 'com.choplab.desktop.next.VocalPitchHostIntegrationTest.normalVocalEntry*' \
