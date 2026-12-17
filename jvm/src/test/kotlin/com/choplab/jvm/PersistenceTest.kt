@@ -293,6 +293,39 @@ class PersistenceTest {
         assertEquals(1L, autosave.recover()!!.revision)
     }
 
+    @Test fun rotatingPastAnOfflineSongKeepsItsExactDocumentEvenAcrossRestarts() {
+        for (restoreEarly in listOf(true, false)) {
+            val root = directory()
+            try {
+                val assets = FileAssetStore(root.resolve("assets"))
+                val directory = root.resolve("documents")
+                val bytes = Fixtures.wav()
+                val asset = Fixtures.asset(bytes)
+                val saves = AutosaveStore(directory, assets)
+                assertTrue(saves.save(Project(title = "Earlier"), 2))
+                assertTrue(saves.save(Fixtures.project(asset), 100, mapOf(asset.hash to bytes)))
+                val envelope = Files.readAllBytes(directory.resolve("autosave.1.json"))
+                val path = assets.verifiedPath(asset)
+                val held = Files.move(path, root.resolve("offline.wav"))
+                for (revision in 3L..5L) {
+                    val restarted = AutosaveStore(directory, assets)
+                    assertEquals(revision - 1, restarted.recover()?.revision)
+                    if (restoreEarly && revision == 5L) Files.move(held, path)
+                    assertTrue(restarted.save(Project(title = "Edit $revision"), revision))
+                }
+                val retained = Files.list(directory).use { stream ->
+                    stream.filter { it.fileName.toString().startsWith("retained-unreadable-") }.toList()
+                }
+                if (restoreEarly) assertTrue(retained.isEmpty()) else {
+                    assertContentEquals(envelope, Files.readAllBytes(retained.single()))
+                    Files.move(held, path)
+                }
+                assertEquals(Recovery(Project(title = "Edit 5"), 5, 4), AutosaveStore(directory, assets).recover())
+                assertContentEquals(bytes, Files.readAllBytes(path))
+            } finally { root.toFile().deleteRecursively() }
+        }
+    }
+
     @Test fun editingAfterFallbackSurvivesTemporaryAssetLossAndRestoration() {
         for (restoreBeforeSave in listOf(false, true)) {
             val root = directory()

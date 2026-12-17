@@ -87,10 +87,11 @@ class AutosaveStore(directory: Path, private val assets: FileAssetStore, private
             val target = directory.resolve("autosave.$index.json")
             if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
                 require(Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS))
-                if (byIndex[index] == null) {
-                    // A newer format or a damaged document may still be recoverable.
-                    // If the slot became readable again, restart from a fresh recovery.
-                    check(readDocument(target) == null) { "Autosave changed during recovery" }
+                val previous = byIndex[index]
+                if (previous == null || missingAudioOnRotation(previous, project)) {
+                    // Preserve the exact envelope when its audio is offline, even across app restarts.
+                    // A newer format or damaged document may also be recoverable.
+                    check(readDocument(target) == previous) { "Autosave changed during recovery" }
                     Files.move(target, directory.resolve("retained-unreadable-${UUID.randomUUID()}.json"),
                         StandardCopyOption.ATOMIC_MOVE)
                 }
@@ -117,6 +118,17 @@ class AutosaveStore(directory: Path, private val assets: FileAssetStore, private
     private fun hasRequiredAssets(candidate: Recovery): Boolean = try {
         candidate.project.assets.all { !it.required || assets.verified(it) }
     } catch (_: Exception) { false }
+
+    // The pending document's required assets were just verified. Only inspect audio
+    // unique to the outgoing slot, never decode the other two generations on a write.
+    private fun missingAudioOnRotation(previous: Recovery, verified: Project): Boolean {
+        val outgoing = previous.project.assets
+        if (outgoing == verified.assets) return false
+        val checked = verified.assets.filter { it.required }.toHashSet()
+        return try {
+            outgoing.any { it.required && it !in checked && !assets.verified(it) }
+        } catch (_: Exception) { true }
+    }
 
     internal companion object {
         const val LOCK_NAME = ".autosave-v1.lock"

@@ -48,7 +48,7 @@
 - 単音voiceのピッチ補正はclip ID、元資産hashとnative範囲、補正資産hash、key/scale/amount/retune/vibratoとalgorithm versionを保持する。準備・A/B試聴は文書を変えず、明示適用と保存済み原音/補正の切替はそれぞれ1Undo。再補正は保存した原音から行い、元take・配置時刻・左右・長さを保持する。原音と補正資産をarchive/autosave/Undoの参照から保護し、低信頼・無声・補正量0で変更がない候補は派生資産を確定しない。
 - `.choplab`: 先頭 `project.json`、`assets/<sha256>.<許可拡張子>`。元圧縮素材、編集/録音/生成float32 WAV、再生成可能PCM cacheを区別する。manifestから必須/派生/再生成可能を判断し、含まれるbytesをhash検証する。
 - AssetStore: 短いPADはresident、長い伴奏/歌はworkerのprefetch＋paged PCM。共有128MiB ledgerへcache・program/SOURCEのlease・作業copy/窓/ringを先予約し、非active LRUのみ解放。予約失敗はtyped拒否。page missはrenderでI/Oせず無音/typed通知、READY/FAILEDとReloadをhostへ返す。Reloadは文書revision/Undoを変えず自動再生しない。native30,000,000frame・1GiBの資産/disk scratch制限、managed PCMとOS/推論RAMの区別は[AUDIO](AUDIO.md)に従う。
-- Autosave: 資産をtempへ書込み→flush/検証→atomic publish→参照する小さなdocumentを3世代で確定。文書だけが先に残らない順序にする。
+- 自動保存は音源を一時ファイルに書き、同期・検証して確定してから、参照する文書を3世代で更新する。世代を入れ替える際、文書が読めない場合や必須音源が欠けている場合は、元の文書を同じフォルダの `retained-unreadable-*.json` に退避する。退避した文書は自動で開かない。復旧時は音源と文書をまとめて保全し、別の作業場所で確認する。
 - Asset lifetime: Undo/Redo、autosave全世代、実行中jobが参照する資産を保持。GCはrender外で、参照保護・中断復旧の検証後に導入する。
 - NEXTの元資産の許可拡張子はWAV/MP3/FLAC/Ogg/Opus/M4A/AAC/AIFF/AIF/MP4/WebM。コンテナ内の音声を検証し、元bytesを保持する。追加形式を含む制作は、その形式に対応したNEXTで開く（古いNEXT readerは未知の拡張子を拒否する）。
 - Import validation: 未知schema、path traversal、case衝突、重複ID/entry、不整合hash、ZIP bomb、過大size/frame、非有限値を拒否。拡張子・metadataだけを信頼しない。
