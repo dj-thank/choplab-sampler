@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 package com.choplab.ui.inception
 
+import com.choplab.ui.runSceneTest
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.semantics.*
@@ -15,7 +16,7 @@ import java.util.Locale
 import kotlin.test.*
 
 class InceptionPanelTest {
-    @Test fun unavailableProviderKeepsManualWorkspaceAndHidesKeyInputs() = runBlocking<Unit> {
+    @Test fun unavailableProviderKeepsManualWorkspaceAndHidesKeyInputs() = runSceneTest {
         val fixture = InceptionFixture(this)
         val controller = InceptionController(MemoryInceptionStore(), this, { fixture.current }, { _, _ -> false }, GoogleLyricSession { 100L })
         controller.open(); controller.create("Manual notebook")
@@ -28,9 +29,9 @@ class InceptionPanelTest {
             scene.type("inception-material-input", "A local idea")
             scene.click("inception-add-material"); scene.settle()
             assertEquals("A local idea", controller.state.value.workspace!!.materials.single().original)
-        } finally { scene.close(); controller.close(); fixture.controller.close() }
+        } finally { try { scene.close() } finally { controller.close(); fixture.controller.close() } }
     }
-    @Test fun actualPanelTextEvidenceAdoptionSaveAndProductionApply() = runBlocking<Unit> {
+    @Test fun actualPanelTextEvidenceAdoptionSaveAndProductionApply() = runSceneTest {
         val f = InceptionFixture(this)
         f.controller.open()
         val scene = ImageComposeScene(width = 1280, height = 1000, coroutineContext = coroutineContext) { MaterialTheme { InceptionPanel(f.controller) } }
@@ -55,9 +56,9 @@ class InceptionPanelTest {
             f.commit(f.production.planUndo()!!); assertTrue(f.production.project.lyrics.isEmpty())
             scene.click("inception-close"); scene.settle(); assertNull(scene.tag("inception-panel"))
             f.controller.open(); scene.settle(); assertTrue(f.controller.state.value.workspace!!.adopted(concept))
-        } finally { scene.close(); f.controller.close() }
+        } finally { try { scene.close() } finally { f.controller.close() } }
     }
-    @Test fun narrowLargeJapaneseAndEnglishLongTextKeepStopAndCloseReachable() = runBlocking<Unit> {
+    @Test fun narrowLargeJapaneseAndEnglishLongTextKeepStopAndCloseReachable() = runSceneTest {
         val original = Locale.getDefault()
         try {
             for (language in listOf("ja", "en")) {
@@ -75,11 +76,11 @@ class InceptionPanelTest {
                     scene.render(System.nanoTime()).use { image -> image.encodeToData()!!.use { File(output, "inception-$language-390-font200.png").writeBytes(it.bytes) } }
                     scene.click("inception-close"); scene.settle()
                     assertTrue(f.controller.state.value.open, "Unsaved text needs explicit discard")
-                } finally { scene.close(); f.controller.close() }
+                } finally { try { scene.close() } finally { f.controller.close() } }
             }
         } finally { Locale.setDefault(original) }
     }
-    @Test fun fourStagesExposeTheSameExplicitEntry() = runBlocking<Unit> {
+    @Test fun fourStagesExposeTheSameExplicitEntry() = runSceneTest {
         val f = InceptionFixture(this)
         for (stage in ContinuousStage.entries) {
             val scene = ImageComposeScene(width = 1280, height = 1000, coroutineContext = coroutineContext) {
@@ -92,7 +93,7 @@ class InceptionPanelTest {
         }
         f.controller.close()
     }
-    @Test fun compactInstrumentKeepsEntryAndGlobalStopVisibleAtLargeText() = runBlocking<Unit> {
+    @Test fun compactInstrumentKeepsEntryAndGlobalStopVisibleAtLargeText() = runSceneTest {
         val f = InceptionFixture(this)
         val scene = ImageComposeScene(width = 390, height = 820, density = Density(1f, 2f), coroutineContext = coroutineContext) {
             ContinuousEditor(ContinuousEditorState(stage = ContinuousStage.BEAT, capabilities = ContinuousCapability.entries.toSet()), {}, inception = f.controller)
@@ -105,7 +106,7 @@ class InceptionPanelTest {
                 assertTrue(bounds.left >= 0 && bounds.right <= 390 && bounds.top >= 0 && bounds.bottom <= 820)
             }
             assertTrue(scene.tag("ce-beat-viewport")!!.boundsInRoot.height > 0)
-        } finally { scene.close(); f.controller.close() }
+        } finally { try { scene.close() } finally { f.controller.close() } }
     }
     private fun ImageComposeScene.nodes(): List<SemanticsNode> = buildList {
         fun visit(node: SemanticsNode) { add(node); node.children.forEach(::visit) }

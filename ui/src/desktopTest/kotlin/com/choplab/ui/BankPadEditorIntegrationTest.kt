@@ -26,7 +26,7 @@ import kotlin.test.*
 class BankPadEditorIntegrationTest {
     private val output = File(System.getProperty("choplab.ui.evidenceDir")).resolve("bank-pad-integration").apply { mkdirs() }
 
-    @Test fun ordinaryBeatEditsCancelApplyUndoAndReopenThroughTheProductionArchiveAtWideAndFontTwo() = runBlocking {
+    @Test fun ordinaryBeatEditsCancelApplyUndoAndReopenThroughTheProductionArchiveAtWideAndFontTwo() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPANESE)
         try {
@@ -152,8 +152,8 @@ class BankPadEditorIntegrationTest {
                         repeat(3) { reopenedScene.settle() }
                         reopenedScene.capture("pad-${width}x$height-reopened.png")
                         reopenedScene.click("ce-bank-pad-cancel")
-                    } finally { reopenedScene.close(); fresh.close() }
-                } finally { scene.close(); h.close(); directory.toFile().deleteRecursively() }
+                    } finally { try { reopenedScene.close() } finally { fresh.close() } }
+                } finally { try { scene.close() } finally { h.close(); directory.toFile().deleteRecursively() } }
             }
         } finally { Locale.setDefault(previous) }
     }

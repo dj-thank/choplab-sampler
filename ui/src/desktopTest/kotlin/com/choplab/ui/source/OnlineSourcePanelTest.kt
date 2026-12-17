@@ -2,6 +2,7 @@
 
 package com.choplab.ui.source
 
+import com.choplab.ui.runSceneTest
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.input.pointer.*
@@ -15,7 +16,7 @@ import java.util.Locale
 import kotlin.test.*
 
 class OnlineSourcePanelTest {
-    @Test fun jaAndEnCompactPanelsConfirmFormatThenSaveWithoutApplyingAndKeepStopCloseReachable() = runBlocking<Unit> {
+    @Test fun jaAndEnCompactPanelsConfirmFormatThenSaveWithoutApplyingAndKeepStopCloseReachable() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(Triple(780, 800, 1f), Triple(390, 844, 2f))) {
@@ -144,13 +145,13 @@ class OnlineSourcePanelTest {
                     applying.complete(Unit); scene.until { controller.state.value.applied && tag("online-close")?.config?.contains(SemanticsProperties.Disabled) == false }
                     scene.click("online-close"); scene.until { dismissed }
                     assertEquals(1, closes)
-                } finally { applying.complete(Unit); scene.close(); controller.close() }
+                } finally { applying.complete(Unit); try { scene.close() } finally { controller.close() } }
                 assertEquals(1, closes)
             }
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun unknownProgressAndFailedStagesStayVisibleInBothLanguagesAtLargeText() = runBlocking<Unit> {
+    @Test fun unknownProgressAndFailedStagesStayVisibleInBothLanguagesAtLargeText() = runSceneTest {
         val previous = Locale.getDefault()
         try { for (locale in listOf(Locale.JAPAN, Locale.US)) {
             Locale.setDefault(locale)
@@ -187,7 +188,7 @@ class OnlineSourcePanelTest {
                 }
                 port.state.value = OnlineWorkerState(OnlinePhase.CANCELLED, problem = OnlineProblem.CANCELLED)
                 scene.until { tag("online-status")?.config?.getOrNull(SemanticsProperties.Text)?.any { it.text.contains(if (locale.language == "ja") "取り消" else "Cancelled") } == true }
-            } finally { scene.close(); controller.close() }
+            } finally { try { scene.close() } finally { controller.close() } }
         } } finally { Locale.setDefault(previous) }
     }
 
@@ -203,7 +204,7 @@ class OnlineSourcePanelTest {
         assertNull(decodeOnlineArtwork(largeBytes))
     }
 
-    @Test fun cancellingAWorkerStillKeepsOutputStopAndCloseImmediatelyReachable() = runBlocking<Unit> {
+    @Test fun cancellingAWorkerStillKeepsOutputStopAndCloseImmediatelyReachable() = runSceneTest {
         var cancels = 0; var stops = 0; var closes = 0; var dismissed = false
         val port = object : OnlineSourcePort {
             override val state = MutableStateFlow(OnlineWorkerState(OnlinePhase.DOWNLOADING, busy = true, progress = 42))
@@ -227,7 +228,7 @@ class OnlineSourcePanelTest {
             scene.click("online-stop"); scene.until { stops == 1 }
             scene.click("online-close"); scene.until { dismissed }
             assertEquals(1, closes)
-        } finally { scene.close(); controller.close() }
+        } finally { try { scene.close() } finally { controller.close() } }
     }
 
     private fun ImageComposeScene.nodes(): List<SemanticsNode> = buildList {

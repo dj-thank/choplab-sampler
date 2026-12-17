@@ -2,6 +2,7 @@
 
 package com.choplab.ui.vocal
 
+import com.choplab.ui.runSceneTest
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.MotionDurationScale
@@ -46,7 +47,7 @@ class VocalTakeProductionTest {
             assertTrue(current.project.vocalComps.isEmpty())
         } finally { release.complete(Unit); fixture.close() }
     }
-    @Test fun jaEnWideAndFontTwoPanelsKeepChoicesOriginalsUndoAndRestoredArchive() = runBlocking<Unit> {
+    @Test fun jaEnWideAndFontTwoPanelsKeepChoicesOriginalsUndoAndRestoredArchive() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(Triple(1440, 838, 1f), Triple(390, 844, 2f))) {

@@ -2,6 +2,7 @@
 
 package com.choplab.ui.mixer
 
+import com.choplab.ui.runSceneTest
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.ImageComposeScene
@@ -15,7 +16,6 @@ import com.choplab.ui.BankPadEditorHarness
 import com.choplab.ui.CETheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.Locale
 import kotlin.test.*
@@ -23,7 +23,7 @@ import kotlin.test.*
 class ContinuousMixerPanelTest {
     private val output = File(System.getProperty("choplab.ui.evidenceDir")).resolve("mixer").apply { mkdirs() }
 
-    @Test fun realInputsAndFixedStopCancelApplyRemainReachableInBothLanguagesAndLargeText() = runBlocking {
+    @Test fun realInputsAndFixedStopCancelApplyRemainReachableInBothLanguagesAndLargeText() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPANESE, Locale.ENGLISH)) for ((width, height, scale) in listOf(
@@ -79,12 +79,12 @@ class ContinuousMixerPanelTest {
                     assertNull(controller.view.value.draft)
                     assertEquals(1, h.studio.document.value.revision)
                     assertFalse(h.studio.document.value.project.mix.delay.enabled)
-                } finally { scene.close(); h.close() }
+                } finally { try { scene.close() } finally { h.close() } }
             }
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun invalidDraftAndDocumentChangeCannotApplyButCanAlwaysCloseOrStop() = runBlocking {
+    @Test fun invalidDraftAndDocumentChangeCannotApplyButCanAlwaysCloseOrStop() = runSceneTest {
         val h = BankPadEditorHarness()
         val controller = MixerEditorController(h.studio) { intent, revision -> h.studio.dispatch(Action.Edit(intent, revision)).accepted }
         var stops = 0
@@ -106,7 +106,7 @@ class ContinuousMixerPanelTest {
             assertNull(controller.view.value.draft)
             assertEquals(h.initial.mix, h.studio.document.value.project.mix)
             assertNull(h.studio.document.value.project.banks[0].trackId)
-        } finally { scene.close(); h.close() }
+        } finally { try { scene.close() } finally { h.close() } }
     }
 
     private fun ImageComposeScene.nodes(): List<SemanticsNode> = buildList {

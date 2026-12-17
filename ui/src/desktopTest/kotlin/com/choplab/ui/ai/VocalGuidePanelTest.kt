@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 package com.choplab.ui.ai
 
+import com.choplab.ui.runSceneTest
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
@@ -28,7 +29,7 @@ import kotlin.test.*
 
 class VocalGuidePanelTest {
     private var observation: () -> String = { "" }
-    @Test fun scrollWaitFinishesTheAnimationEvenWhenItsRoundedDestinationIsTransient() = runBlocking<Unit> {
+    @Test fun scrollWaitFinishesTheAnimationEvenWhenItsRoundedDestinationIsTransient() = runSceneTest {
         val state = ScrollState(0)
         val motion = object : MotionDurationScale { override val scaleFactor = 4f }
         val scene = ImageComposeScene(200, 200, coroutineContext = coroutineContext + motion) {
@@ -48,7 +49,7 @@ class VocalGuidePanelTest {
         } finally { scene.close() }
     }
 
-    @Test fun jaAndEnCompactDialogsKeepStopAndCloseFixedAndReachLinePreviewRegenerateAndApply() = runBlocking<Unit> {
+    @Test fun jaAndEnCompactDialogsKeepStopAndCloseFixedAndReachLinePreviewRegenerateAndApply() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(Triple(900, 900, 1f), Triple(390, 844, 2f))) {
@@ -114,7 +115,7 @@ class VocalGuidePanelTest {
                     scene.click("ce-vocal-guide-stop"); assertEquals(1, stopped)
                     scene.click("ce-vocal-guide-close"); scene.until("close") { !open && scene.semanticsOwners.size == 1 }
                     assertEquals(1, closes)
-                } finally { scene.close(); controller.close() }
+                } finally { try { scene.close() } finally { controller.close() } }
             }
         } finally { Locale.setDefault(previous) }
     }

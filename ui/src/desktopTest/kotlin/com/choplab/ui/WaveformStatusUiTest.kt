@@ -10,7 +10,7 @@ import java.util.Locale
 import kotlin.test.*
 
 class WaveformStatusUiTest {
-    @Test fun namedFailureCanRetryWithoutTreatingReadySilenceAsFailure() = runBlocking<Unit> {
+    @Test fun namedFailureCanRetryWithoutTreatingReadySilenceAsFailure() = runSceneTest {
         val old = Locale.getDefault()
         try { for (locale in listOf(Locale.JAPANESE, Locale.ENGLISH)) {
             Locale.setDefault(locale)

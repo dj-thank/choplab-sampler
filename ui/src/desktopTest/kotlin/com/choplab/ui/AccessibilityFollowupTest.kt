@@ -23,7 +23,7 @@ import javax.imageio.ImageIO
 import kotlin.test.*
 
 class AccessibilityFollowupTest {
-    @Test fun keyboardAndNamedTrackActionsPreserveAnOffGridStart() = runBlocking<Unit> {
+    @Test fun keyboardAndNamedTrackActionsPreserveAnOffGridStart() = runSceneTest {
         val base = ContinuousEditorFixture.state()
         val clip = base.selectedClip!!.copy(timelineStartFrame = 288_001)
         val state = base.copy(clips = listOf(clip))
@@ -48,7 +48,7 @@ class AccessibilityFollowupTest {
         } finally { scene.close() }
     }
 
-    @Test fun dividerFollowsWindowWidthAndKeepsThePreferredSplitUntilEdited() = runBlocking<Unit> {
+    @Test fun dividerFollowsWindowWidthAndKeepsThePreferredSplitUntilEdited() = runSceneTest {
         val width = mutableStateOf(1800.dp)
         val state = mutableStateOf(ContinuousEditorFixture.state().copy(paneFraction = .8f))
         val actions = mutableListOf<ContinuousEditorAction>()
@@ -98,7 +98,7 @@ class AccessibilityFollowupTest {
         } finally { scene.close() }
     }
 
-    @Test fun focusedClipKeepsItsKeyboardActionsWhenAnEarlierClipDisappears() = runBlocking<Unit> {
+    @Test fun focusedClipKeepsItsKeyboardActionsWhenAnEarlierClipDisappears() = runSceneTest {
         val state = mutableStateOf(ContinuousEditorFixture.state())
         val actions = mutableListOf<ContinuousEditorAction>()
         val scene = ImageComposeScene(1440, 1024, Density(1f), coroutineContext = coroutineContext) {
@@ -119,7 +119,7 @@ class AccessibilityFollowupTest {
         } finally { scene.close() }
     }
 
-    @Test fun focusedClipAndDividerPaintVisibleRingsWithoutChangingSelection() = runBlocking<Unit> {
+    @Test fun focusedClipAndDividerPaintVisibleRingsWithoutChangingSelection() = runSceneTest {
         val state = ContinuousEditorFixture.state()
         val scene = ImageComposeScene(1440, 1024, Density(1f), coroutineContext = coroutineContext) {
             ContinuousEditor(state, {}, ContinuousEditorFixture::readout)
@@ -146,7 +146,7 @@ class AccessibilityFollowupTest {
         } finally { scene.close() }
     }
 
-    @Test fun choicesExposeSelectionWithoutMarkingPrimaryActionsSelected() = runBlocking<Unit> {
+    @Test fun choicesExposeSelectionWithoutMarkingPrimaryActionsSelected() = runSceneTest {
         val base = ContinuousEditorFixture.state()
         val scene = ImageComposeScene(390, 844, Density(1f), coroutineContext = coroutineContext) {
             ContinuousEditor(base, {}, ContinuousEditorFixture::readout)
@@ -160,7 +160,7 @@ class AccessibilityFollowupTest {
         } finally { scene.close() }
     }
 
-    @Test fun legalHighGainsStayMonotonicAndTheirLimitsDisableTheCorrectButton() = runBlocking<Unit> {
+    @Test fun legalHighGainsStayMonotonicAndTheirLimitsDisableTheCorrectButton() = runSceneTest {
         val state = ContinuousEditorFixture.state()
         val value = mutableStateOf(4f)
         val changes = mutableListOf<Float>()
@@ -185,7 +185,7 @@ class AccessibilityFollowupTest {
         } finally { scene.close() }
     }
 
-    @Test fun chopEmergencyStopIsFullyVisibleWithoutScrollingInBothLanguagesAndOrientations() = runBlocking<Unit> {
+    @Test fun chopEmergencyStopIsFullyVisibleWithoutScrollingInBothLanguagesAndOrientations() = runSceneTest {
         val previous = Locale.getDefault()
         val asset = Asset("a".repeat(64), "wav", 100, 48_000, 2, 48_000, "source")
         val document = MutableStateFlow(DocumentState(Project(assets = frozenListOf(asset), source = Source(asset.hash, FrameRange(0, 48_000))), 7))

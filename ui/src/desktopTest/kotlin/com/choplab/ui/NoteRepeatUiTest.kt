@@ -14,7 +14,7 @@ import java.util.Locale
 import kotlin.test.*
 
 class NoteRepeatUiTest {
-    @Test fun normalBeatEntryReachesAllRatesAndKeepsStopAndCloseFixedInJaEnWideAndLargeText() = runBlocking<Unit> {
+    @Test fun normalBeatEntryReachesAllRatesAndKeepsStopAndCloseFixedInJaEnWideAndLargeText() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(
@@ -54,7 +54,7 @@ class NoteRepeatUiTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun heldPointerReleasesOnFingerUpAndDisposalAndKeyboardAndAccessibilitySendOneFiniteClick() = runBlocking<Unit> {
+    @Test fun heldPointerReleasesOnFingerUpAndDisposalAndKeyboardAndAccessibilitySendOneFiniteClick() = runSceneTest {
         var show by mutableStateOf(true)
         val actions = mutableListOf<ContinuousEditorAction>()
         val state = ContinuousEditorFixture.state().copy(noteRepeat = ContinuousNoteRepeat.SIXTEENTH,

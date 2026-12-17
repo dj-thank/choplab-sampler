@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.*
 
 class ContinuousPcmIdleTest {
-    @Test fun residentPcmHostsStayIdleWithoutPollingStreamingCounters() = runBlocking<Unit> {
+    @Test fun residentPcmHostsStayIdleWithoutPollingStreamingCounters() = runSceneTest {
         var reads = 0
         val scene = ImageComposeScene(500, 100, coroutineContext = coroutineContext) {
             CEPcmHealth(ContinuousEditorFixture.state(), {}, { reads++; ContinuousEditorReadout() },
@@ -27,7 +27,7 @@ class ContinuousPcmIdleTest {
         } finally { scene.close() }
     }
 
-    @Test fun healthyHeaderReleasesTheFrameClockAndStillObservesLaterPcmFailure() = runBlocking<Unit> {
+    @Test fun healthyHeaderReleasesTheFrameClockAndStillObservesLaterPcmFailure() = runSceneTest {
         val latest = AtomicReference(ContinuousPcmReadout())
         var reads = 0
         val scene = ImageComposeScene(500, 100, coroutineContext = coroutineContext) {
@@ -45,7 +45,7 @@ class ContinuousPcmIdleTest {
             assertTrue(reads > before)
             assertTrue(scene.becomesIdle(), "A stable error must also release the frame clock")
             val after = reads
-            scene.close(); closed = true
+            closed = true; scene.close()
             delay(300)
             assertEquals(after, reads, "Disposal stops health polling")
         } finally { if (!closed) scene.close() }

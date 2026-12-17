@@ -9,7 +9,7 @@ import kotlinx.coroutines.*
 import kotlin.test.*
 
 class ProjectTransitionUiTest {
-    @Test fun openConfirmationCarriesRevisionAndClosingStatusDoesNotOwnAnotherModalWindow() = runBlocking<Unit> {
+    @Test fun openConfirmationCarriesRevisionAndClosingStatusDoesNotOwnAnotherModalWindow() = runSceneTest {
         var state by mutableStateOf(ContinuousEditorFixture.state().copy(openProjectRevision = 9, documentRevision = 9))
         val actions = mutableListOf<ContinuousEditorAction>()
         val scene = ImageComposeScene(1440, 1024, density = Density(1f), coroutineContext = coroutineContext) {

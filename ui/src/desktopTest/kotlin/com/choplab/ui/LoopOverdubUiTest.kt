@@ -14,7 +14,7 @@ import java.util.Locale
 import kotlin.test.*
 
 class LoopOverdubUiTest {
-    @Test fun allEightBarLengthsRequireStartAndFinishDiscardStayReachableAtWideAndLargeText() = runBlocking<Unit> {
+    @Test fun allEightBarLengthsRequireStartAndFinishDiscardStayReachableAtWideAndLargeText() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(

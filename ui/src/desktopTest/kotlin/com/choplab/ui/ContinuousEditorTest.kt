@@ -24,12 +24,11 @@ import java.io.File
 import java.util.Locale
 import kotlin.test.*
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class ContinuousEditorTest {
-    @Test fun repeatPadRestartsAfterReconnectAndCancelsAHeldHitOnDisconnect() = runBlocking<Unit> {
+    @Test fun repeatPadRestartsAfterReconnectAndCancelsAHeldHitOnDisconnect() = runSceneTest {
         val online = ContinuousEditorFixture.state().copy(noteRepeat = ContinuousNoteRepeat.SIXTEENTH)
         val offline = online.copy(capabilities = online.capabilities - ContinuousCapability.PAD_AUDITION)
         val state = mutableStateOf(offline)
@@ -88,7 +87,7 @@ class ContinuousEditorTest {
         return thumbs
     }
 
-    @Test fun rapidUndoResetsTheRangePreviewAndAllowsTheSameGestureAgain() = runBlocking<Unit> {
+    @Test fun rapidUndoResetsTheRangePreviewAndAllowsTheSameGestureAgain() = runSceneTest {
         val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
         val state = mutableStateOf(base.copy(
             original = base.original!!.copy(frames = 4_800, rangeStartFrame = 1_200, rangeEndFrame = 4_800),
@@ -125,7 +124,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun recoveredPadWarningOffersOneReloadAndClearsOnceReady() = runBlocking<Unit> {
+    @Test fun recoveredPadWarningOffersOneReloadAndClearsOnceReady() = runSceneTest {
         val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
         val state = mutableStateOf(base.copy(padAudioNeedsReload = true, capabilities = setOf(ContinuousCapability.RELOAD_AUDIO)))
         val actions = mutableListOf<ContinuousEditorAction>()
@@ -159,7 +158,7 @@ class ContinuousEditorTest {
         assertEquals(SourceRangePreview(14, original), fourth.reconcile(14, original))
     }
 
-    @Test fun rapidSecondDragSurvivesTheFirstEditsReceiptBeforeRelease() = runBlocking<Unit> {
+    @Test fun rapidSecondDragSurvivesTheFirstEditsReceiptBeforeRelease() = runSceneTest {
         val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
         val source = base.original!!.copy(frames = 4_800, rangeStartFrame = 0, rangeEndFrame = 4_800)
         val state = mutableStateOf(base.copy(original = source, documentRevision = 5,
@@ -189,7 +188,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun adjustingOneThumbPreservesTheOtherExactFrameAndKeepsAtLeastOneFrame() = runBlocking<Unit> {
+    @Test fun adjustingOneThumbPreservesTheOtherExactFrameAndKeepsAtLeastOneFrame() = runSceneTest {
         val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
         val start = 20_000_001L
         val end = 20_000_017L
@@ -215,7 +214,7 @@ class ContinuousEditorTest {
         }
     }
 
-    @Test fun changingBothRangeThumbsBeforeThePresenterRepliesKeepsEachEdit() = runBlocking<Unit> {
+    @Test fun changingBothRangeThumbsBeforeThePresenterRepliesKeepsEachEdit() = runSceneTest {
         val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
         val state = base.copy(original = base.original!!.copy(frames = 4_800, rangeStartFrame = 0, rangeEndFrame = 4_800),
             capabilities = ContinuousCapability.entries.toSet())
@@ -243,7 +242,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun preciseSourceRangeRejectsInvalidInputAndAppliesExactNativeFramesOnce() = runBlocking<Unit> {
+    @Test fun preciseSourceRangeRejectsInvalidInputAndAppliesExactNativeFramesOnce() = runSceneTest {
         val actions = mutableListOf<ContinuousEditorAction>()
         val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
         val state = base.copy(original = base.original!!.copy(frames = 30_000_000, rangeStartFrame = 0, rangeEndFrame = 30_000_000), capabilities = ContinuousCapability.entries.toSet())
@@ -262,7 +261,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun changingSourcesWithTheSameLengthClosesAnOldExactRangeDraft() = runBlocking<Unit> {
+    @Test fun changingSourcesWithTheSameLengthClosesAnOldExactRangeDraft() = runSceneTest {
         val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
         val state = mutableStateOf(base.copy(capabilities = ContinuousCapability.entries.toSet()))
         val actions = mutableListOf<ContinuousEditorAction>()
@@ -281,7 +280,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun fractionalTempoAndSwingRemainExactWhileInvalidTextCannotBeApplied() = runBlocking<Unit> {
+    @Test fun fractionalTempoAndSwingRemainExactWhileInvalidTextCannotBeApplied() = runSceneTest {
         val actions = mutableListOf<ContinuousEditorAction>()
         val state = ContinuousEditorFixture.state().copy(milliBpm = 123_456, bpm = 123)
         val scene = ImageComposeScene(width = 1440, height = 1024, density = Density(1f), coroutineContext = coroutineContext) {
@@ -299,7 +298,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun shortClipBodyMovesAndRightEdgeCanShortenAClipAtTimelineZero() = runBlocking<Unit> {
+    @Test fun shortClipBodyMovesAndRightEdgeCanShortenAClipAtTimelineZero() = runSceneTest {
         for (short in listOf(false, true)) {
             val actions = mutableListOf<ContinuousEditorAction>()
             val base = ContinuousEditorFixture.state()
@@ -328,7 +327,7 @@ class ContinuousEditorTest {
         }
     }
 
-    @Test fun splitRequiresAnInteriorPlayheadAndFitReceivesTheMeasuredViewport() = runBlocking<Unit> {
+    @Test fun splitRequiresAnInteriorPlayheadAndFitReceivesTheMeasuredViewport() = runSceneTest {
         val actions = mutableListOf<ContinuousEditorAction>()
         val state = ContinuousEditorFixture.state()
         val clock = mutableStateOf(ContinuousEditorReadout(songFrame = state.selectedClip!!.timelineStartFrame))
@@ -350,7 +349,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun onlyAnActiveExportOffersItsOwnCancelAction() = runBlocking<Unit> {
+    @Test fun onlyAnActiveExportOffersItsOwnCancelAction() = runSceneTest {
         val actions = mutableListOf<ContinuousEditorAction>()
         val state = mutableStateOf(ContinuousEditorFixture.state(ContinuousStage.SAVE))
         val scene = ImageComposeScene(1440, 1024, coroutineContext = coroutineContext) {
@@ -367,7 +366,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun recordingReadoutAndPendingRecoveryExposeMeasuredInputAndExplicitDiscard() = runBlocking<Unit> {
+    @Test fun recordingReadoutAndPendingRecoveryExposeMeasuredInputAndExplicitDiscard() = runSceneTest {
         val actions = mutableListOf<ContinuousEditorAction>()
         val state = mutableStateOf(ContinuousEditorFixture.state().copy(recordingVoice = true))
         val scene = ImageComposeScene(width = 1440, height = 1024, density = Density(1f), coroutineContext = coroutineContext) {
@@ -394,7 +393,7 @@ class ContinuousEditorTest {
 
     private val output = File(System.getProperty("choplab.ui.evidenceDir")).resolve("linked-ui").apply { mkdirs() }
 
-    @Test fun pcmMissReadoutPreservesTheInstrumentAndExposesReloadStopAndCloseAtLargeText() = runBlocking<Unit> {
+    @Test fun pcmMissReadoutPreservesTheInstrumentAndExposesReloadStopAndCloseAtLargeText() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPANESE, Locale.ENGLISH)) for ((width, height, font) in listOf(
@@ -457,7 +456,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun lyricProposalOpensFromVocalAndKeepsStopAndCloseReachableWithoutEnablingUnverifiedSending() = runBlocking<Unit> {
+    @Test fun lyricProposalOpensFromVocalAndKeepsStopAndCloseReachableWithoutEnablingUnverifiedSending() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPANESE, Locale.ENGLISH)) for ((width, height, font) in listOf(
@@ -511,12 +510,12 @@ class ContinuousEditorTest {
                     state.value = state.value.copy(capabilities = state.value.capabilities - ContinuousCapability.LYRIC_PROPOSAL)
                     scene.settle()
                     assertTrue(requireNotNull(scene.tag("ce-lyrics-ai-open")).config.contains(SemanticsProperties.Disabled))
-                } finally { scene.close(); controller.close() }
+                } finally { try { scene.close() } finally { controller.close() } }
             }
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun recordingGuideSettingsAndStopRemainReachableAndEarlyPadPressesAreNotRecorded() = runBlocking<Unit> {
+    @Test fun recordingGuideSettingsAndStopRemainReachableAndEarlyPadPressesAreNotRecorded() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPANESE, Locale.ENGLISH)) {
@@ -565,7 +564,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun separationSelectionIsAnExplicitSourceAction() = runBlocking<Unit> {
+    @Test fun separationSelectionIsAnExplicitSourceAction() = runSceneTest {
         val actions = mutableListOf<ContinuousEditorAction>()
         val fixture = ContinuousEditorFixture.state(ContinuousStage.CAPTURE)
         val scene = ImageComposeScene(width = 1440, height = 1024, coroutineContext = coroutineContext) {
@@ -582,7 +581,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun onlineSelectionIsAnExplicitSourceAction() = runBlocking<Unit> {
+    @Test fun onlineSelectionIsAnExplicitSourceAction() = runSceneTest {
         val actions = mutableListOf<ContinuousEditorAction>()
         val fixture = ContinuousEditorFixture.state(ContinuousStage.CAPTURE)
         val scene = ImageComposeScene(width = 1440, height = 1024, coroutineContext = coroutineContext) {
@@ -599,7 +598,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun librarySelectionIsAnExplicitSourceAction() = runBlocking<Unit> {
+    @Test fun librarySelectionIsAnExplicitSourceAction() = runSceneTest {
         val actions = mutableListOf<ContinuousEditorAction>()
         val fixture = ContinuousEditorFixture.state(ContinuousStage.CAPTURE)
         val scene = ImageComposeScene(width = 1440, height = 1024, coroutineContext = coroutineContext) {
@@ -616,7 +615,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun spotifyMetadataIsAnExplicitSourceActionAndExplainsUnavailableStates() = runBlocking<Unit> {
+    @Test fun spotifyMetadataIsAnExplicitSourceActionAndExplainsUnavailableStates() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPAN, Locale.US)) {
@@ -653,7 +652,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun sourceInputsShowRecordingAndReachableStopAndDiscardAtLargeText() = runBlocking<Unit> {
+    @Test fun sourceInputsShowRecordingAndReachableStopAndDiscardAtLargeText() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         try {
@@ -682,7 +681,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun clipSettingsKeepReachableTargetsAndFourWideTracksInBothLanguages() = runBlocking<Unit> {
+    @Test fun clipSettingsKeepReachableTargetsAndFourWideTracksInBothLanguages() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPANESE, Locale.ENGLISH)) for ((width, height, font) in listOf(
@@ -714,7 +713,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun renderExactReferenceStagesAndCompactLargeFonts() = runBlocking<Unit> {
+    @Test fun renderExactReferenceStagesAndCompactLargeFonts() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         try {
@@ -753,7 +752,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun wideInitialLayoutShowsAndPlaysAllSixteenPadsWithoutScrolling() = runBlocking<Unit> {
+    @Test fun wideInitialLayoutShowsAndPlaysAllSixteenPadsWithoutScrolling() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         try {
@@ -815,7 +814,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun playableRowsAndEditingControlsFitRealWindowsAndLargeText() = runBlocking<Unit> {
+    @Test fun playableRowsAndEditingControlsFitRealWindowsAndLargeText() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         // A slower transition exposes clicks sent while a dismissed dialog still owns the modal layer.
@@ -907,7 +906,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun scrollingTheCompactPadGridNeverPlaysOrHoldsAPad() = runBlocking<Unit> {
+    @Test fun scrollingTheCompactPadGridNeverPlaysOrHoldsAPad() = runSceneTest {
         for (mode in listOf(ContinuousPadMode.ONE_SHOT, ContinuousPadMode.GATE)) {
             val actions = mutableListOf<ContinuousEditorAction>()
             val state = ContinuousEditorFixture.state().copy(compactPane = ContinuousPane.PADS)
@@ -925,7 +924,7 @@ class ContinuousEditorTest {
         }
     }
 
-    @Test fun heldGateIsReleasedOnceWhenItsCompactSurfaceDisappears() = runBlocking<Unit> {
+    @Test fun heldGateIsReleasedOnceWhenItsCompactSurfaceDisappears() = runSceneTest {
         for (recording in listOf(false, true)) for (change in listOf("stage", "pane", "bank")) {
             val actions = mutableListOf<ContinuousEditorAction>()
             val fixture = ContinuousEditorFixture.state().let { state -> state.copy(compactPane = ContinuousPane.PADS,
@@ -964,7 +963,7 @@ class ContinuousEditorTest {
         }
     }
 
-    @Test fun recordingStopIsReachableFromBothPanesAtActualCompactWindowHeights() = runBlocking<Unit> {
+    @Test fun recordingStopIsReachableFromBothPanesAtActualCompactWindowHeights() = runSceneTest {
         val previous = Locale.getDefault()
         try {
         for (locale in listOf(Locale.JAPANESE, Locale.ENGLISH))
@@ -1000,7 +999,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun originalIdentityAndMonitoringRemainSeparateAcrossStagesAndPadSelection() = runBlocking<Unit> {
+    @Test fun originalIdentityAndMonitoringRemainSeparateAcrossStagesAndPadSelection() = runSceneTest {
         val state = mutableStateOf(ContinuousEditorFixture.state(ContinuousStage.CAPTURE))
         val actions = mutableListOf<ContinuousEditorAction>()
         val scene = ImageComposeScene(width = 1440, height = 1024, density = Density(1f), coroutineContext = coroutineContext) {
@@ -1028,7 +1027,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun dividerAndClipControlsEmitTypedRequestsWithoutMutatingProjection() = runBlocking<Unit> {
+    @Test fun dividerAndClipControlsEmitTypedRequestsWithoutMutatingProjection() = runSceneTest {
         val state = ContinuousEditorFixture.state()
         val actions = mutableListOf<ContinuousEditorAction>()
         val scene = ImageComposeScene(width = 1440, height = 1024, density = Density(1f), coroutineContext = coroutineContext) { ContinuousEditor(state, actions::add, ContinuousEditorFixture::readout) }
@@ -1047,7 +1046,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun clipPointerMoveTrimAndKeyboardRequestsAreReachable() = runBlocking<Unit> {
+    @Test fun clipPointerMoveTrimAndKeyboardRequestsAreReachable() = runSceneTest {
         val state = ContinuousEditorFixture.state()
         val actions = mutableListOf<ContinuousEditorAction>()
         val previous = Locale.getDefault()
@@ -1077,10 +1076,10 @@ class ContinuousEditorTest {
             assertEquals(ContinuousEditorAction.NudgeClip("warm-1", forward = false), actions.last())
             moves.first { it.label == "配置を後へ移動" }.action()
             assertEquals(ContinuousEditorAction.NudgeClip("warm-1", forward = true), actions.last())
-        } finally { scene.close(); Locale.setDefault(previous) }
+        } finally { try { scene.close() } finally { Locale.setDefault(previous) } }
     }
 
-    @Test fun theBeatGridShowsBarsSnapsAMovedClipAndOffersItsChoices() = runBlocking<Unit> {
+    @Test fun theBeatGridShowsBarsSnapsAMovedClipAndOffersItsChoices() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         val state = ContinuousEditorFixture.state()
@@ -1134,10 +1133,10 @@ class ContinuousEditorTest {
             assertEquals((landing - 6L * 48_000) / 48_000f * 25f, shown, 1f)
             assertNotEquals(moved.timelineStartFrame, landing, "Shown on the beat, not where the finger stopped")
             scene.capture("beat-grid-desktop.png")
-        } finally { scene.close(); Locale.setDefault(previous) }
+        } finally { try { scene.close() } finally { Locale.setDefault(previous) } }
     }
 
-    @Test fun straightTripletAndFreeGridChoicesRemainReachableAtWideAndCompactTextSizes() = runBlocking<Unit> {
+    @Test fun straightTripletAndFreeGridChoicesRemainReachableAtWideAndCompactTextSizes() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(
@@ -1169,7 +1168,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun onAPhoneWithLargeTextTheArrangementScrollsToEveryControl() = runBlocking<Unit> {
+    @Test fun onAPhoneWithLargeTextTheArrangementScrollsToEveryControl() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         val actions = mutableListOf<ContinuousEditorAction>()
@@ -1202,10 +1201,10 @@ class ContinuousEditorTest {
             reach("ce-timeline")
             reach("ce-clip-gain")
             scene.capture("beat-phone-timeline-grid-font200.png")
-        } finally { scene.close(); Locale.setDefault(previous) }
+        } finally { try { scene.close() } finally { Locale.setDefault(previous) } }
     }
 
-    @Test fun tappingAlongFillsInTheTempoAndOnlyApplyingChangesIt() = runBlocking<Unit> {
+    @Test fun tappingAlongFillsInTheTempoAndOnlyApplyingChangesIt() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         val actions = mutableListOf<ContinuousEditorAction>()
@@ -1230,10 +1229,10 @@ class ContinuousEditorTest {
             scene.click("ce-tempo-apply")
             // With the swing it opened at, unchanged.
             assertEquals(ContinuousEditorAction.SetTempo(240, 500), actions.last())
-        } finally { scene.close(); Locale.setDefault(previous) }
+        } finally { try { scene.close() } finally { Locale.setDefault(previous) } }
     }
 
-    @Test fun theSwingIsChosenWithTheTempoAndShownBesideItWhenTheSongSwings() = runBlocking<Unit> {
+    @Test fun theSwingIsChosenWithTheTempoAndShownBesideItWhenTheSongSwings() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         val actions = mutableListOf<ContinuousEditorAction>()
@@ -1293,7 +1292,7 @@ class ContinuousEditorTest {
         } finally { phone.close(); Locale.setDefault(previous) }
     }
 
-    @Test fun theFillPanelChoosesSpacingAndLengthAndFillsFromTheSongPositionsBar() = runBlocking<Unit> {
+    @Test fun theFillPanelChoosesSpacingAndLengthAndFillsFromTheSongPositionsBar() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         val actions = mutableListOf<ContinuousEditorAction>()
@@ -1356,7 +1355,7 @@ class ContinuousEditorTest {
         } finally { phone.close(); Locale.setDefault(previous) }
     }
 
-    @Test fun theRepeatPanelSaysWhatItWouldDoAndRepeatsOnlyIntoEmptyBars() = runBlocking<Unit> {
+    @Test fun theRepeatPanelSaysWhatItWouldDoAndRepeatsOnlyIntoEmptyBars() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         val actions = mutableListOf<ContinuousEditorAction>()
@@ -1443,7 +1442,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun sliderDragsCommitOneDocumentEditWhenReleased() = runBlocking<Unit> {
+    @Test fun sliderDragsCommitOneDocumentEditWhenReleased() = runSceneTest {
         for ((stage, tag) in listOf(ContinuousStage.CHOP to "ce-source-range", ContinuousStage.BEAT to "ce-clip-gain")) {
             val actions = mutableListOf<ContinuousEditorAction>()
             val scene = ImageComposeScene(width = 1440, height = 1024, density = Density(1f), coroutineContext = coroutineContext) {
@@ -1462,7 +1461,7 @@ class ContinuousEditorTest {
         }
     }
 
-    @Test fun draggingAPadPlacesOnlyOnExplicitDrop() = runBlocking<Unit> {
+    @Test fun draggingAPadPlacesOnlyOnExplicitDrop() = runSceneTest {
         val actions = mutableListOf<ContinuousEditorAction>()
         val scene = ImageComposeScene(width = 1440, height = 1024, density = Density(1f), coroutineContext = coroutineContext) { ContinuousEditor(ContinuousEditorFixture.state(), actions::add, ContinuousEditorFixture::readout) }
         try {
@@ -1477,7 +1476,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun pausedSeekRefreshesReadoutAndUnavailableControlsStayDisabled() = runBlocking<Unit> {
+    @Test fun pausedSeekRefreshesReadoutAndUnavailableControlsStayDisabled() = runSceneTest {
         var clock = ContinuousEditorReadout()
         val refresh = mutableStateOf(0L)
         val state = ContinuousEditorFixture.state().copy(capabilities = emptySet())
@@ -1496,7 +1495,7 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
-    @Test fun drumKitChooserAndReplaceQuestionSendTypedRequests() = runBlocking<Unit> {
+    @Test fun drumKitChooserAndReplaceQuestionSendTypedRequests() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         try {
@@ -1554,7 +1553,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun padPlayPanelSetsReverseModeAndChokeAndClearsOnlyOnASecondPress() = runBlocking<Unit> {
+    @Test fun padPlayPanelSetsReverseModeAndChokeAndClearsOnlyOnASecondPress() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         try {
@@ -1646,7 +1645,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun liveChopCutsWhereThePadWentDown() = runBlocking<Unit> {
+    @Test fun liveChopCutsWhereThePadWentDown() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         try {
@@ -1720,7 +1719,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun diagnosticsCardShowsOutputHealthAndCopiesIt() = runBlocking<Unit> {
+    @Test fun diagnosticsCardShowsOutputHealthAndCopiesIt() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         try {
@@ -1789,7 +1788,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun recordingThePadsTimesEachPressAsItGoesDownAndTheButtonStopsThePass() = runBlocking<Unit> {
+    @Test fun recordingThePadsTimesEachPressAsItGoesDownAndTheButtonStopsThePass() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         try {
@@ -1888,7 +1887,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun recordingTurnsTheVoiceButtonIntoStopAndExplainsItOnEveryPane() = runBlocking<Unit> {
+    @Test fun recordingTurnsTheVoiceButtonIntoStopAndExplainsItOnEveryPane() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         try {
@@ -1935,7 +1934,7 @@ class ContinuousEditorTest {
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun theScratchPanelHoldsDragsAndLetsGoAndOffersScreenReaderActions() = runBlocking<Unit> {
+    @Test fun theScratchPanelHoldsDragsAndLetsGoAndOffersScreenReaderActions() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPAN)
         try {
