@@ -65,13 +65,9 @@ def load_release_metadata(path: Path) -> ReleaseMetadata:
             "choplabVersion must be numeric SemVer without a prerelease suffix "
             f"(for example 0.16.2), found: {version!r}"
         )
-    try:
-        build_number = int(build_text)
-    except ValueError as error:
-        raise ValueError(f"choplabBuildNumber must be an integer, found: {build_text!r}") from error
-    if build_number <= 0:
-        raise ValueError(f"choplabBuildNumber must be positive, found: {build_number}")
-    current = ReleaseMetadata(version=version, build_number=build_number)
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", build_text) or int(build_text) > 2_100_000_000:
+        raise ValueError(f"choplabBuildNumber must be a positive decimal integer up to 2100000000, found: {build_text!r}")
+    current = ReleaseMetadata(version=version, build_number=int(build_text))
     if "choplabPreviousVersion" in values or "choplabPreviousBuildNumber" in values:
         previous_version = values.get("choplabPreviousVersion", "")
         previous_build = values.get("choplabPreviousBuildNumber", "")

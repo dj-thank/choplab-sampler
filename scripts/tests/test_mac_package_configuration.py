@@ -95,6 +95,20 @@ class MacPackageConfigurationTest(unittest.TestCase):
     def package_arguments(self, client):
         return self.package_commands(client)[-1]
 
+    def test_package_checks_the_build_floor_before_downloading_or_replacing_anything(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in ('ffmpeg', 'ffprobe', 'yt-dlp', 'node', 'manifest.json'):
+                (root / name).touch()
+            floor = 'choplabPreviousVersion=0.18.0\nchoplabPreviousBuildNumber=35\n'
+            for build in ('35', '036', '36\nchoplabBuildNumber=37'):
+                (root / 'gradle.properties').write_text(floor + 'choplabVersion=0.18.0\nchoplabBuildNumber=' + build + '\n')
+                with self.subTest(build=build), patch.object(PACKAGE, 'ROOT', root), \
+                        patch.dict(os.environ, {}, clear=True), patch.object(PACKAGE, 'run') as run:
+                    with self.assertRaises(ValueError):
+                        PACKAGE.build(root / 'jdk', root, linked=True)
+                    run.assert_not_called()
+
     def test_failed_manifest_publish_keeps_both_halves_of_the_previous_build(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

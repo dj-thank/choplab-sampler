@@ -8,10 +8,15 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from scripts.release_metadata import load_release_metadata
+
 MODULES = 'java.base,java.desktop,java.instrument,java.logging,java.management,java.net.http,java.naming,jdk.httpserver,jdk.unsupported,jdk.crypto.ec,jdk.localedata,jdk.charsets'
 
 
@@ -120,9 +125,10 @@ def build(java_home, tools, signed=False, linked=False):
     for name in ('ffmpeg', 'ffprobe', 'yt-dlp', 'node', 'manifest.json'):
         if tools is None or not (tools / name).is_file():
             raise RuntimeError(f'Prepare the complete Mac tools bundle first: missing {name}')
+    release = load_release_metadata(ROOT / 'gradle.properties')
+    version = release.version
+    build_number = str(release.build_number)
     run('python3', ROOT / 'scripts/prepare_separator_model.py', '--out', ROOT / 'work/separator-models')
-    version = re.search(r'^choplabVersion=(.+)$', (ROOT / 'gradle.properties').read_text(), re.M).group(1)
-    build_number = re.search(r'^choplabBuildNumber=(\d+)$', (ROOT / 'gradle.properties').read_text(), re.M).group(1)
     build_root = ROOT / 'desktop/build'
     # The linked editor is a separate app beside the existing Preview: its own name, identifier and output folder.
     parent = build_root / ('mac-linked-preview-app-image' if linked else 'mac-signed-preview-app-image' if signed else 'mac-preview-app-image')

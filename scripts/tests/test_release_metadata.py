@@ -61,6 +61,13 @@ class ReleaseMetadataTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "positive"):
             load_release_metadata(path)
 
+    def test_build_number_is_identical_on_every_platform(self) -> None:
+        for text in ("+35", "035", "3_5", "３５", "-1", "2.0", "2100000001"):
+            path = self.write_properties(f"choplabVersion=0.18.0\nchoplabBuildNumber={text}\n")
+            self.addCleanup(path.unlink)
+            with self.subTest(build=text), self.assertRaisesRegex(ValueError, "choplabBuildNumber"):
+                load_release_metadata(path)
+
     def test_tag_must_match_exactly(self) -> None:
         path = self.write_properties("choplabVersion=0.16.2\nchoplabBuildNumber=26\n")
         self.addCleanup(path.unlink)
