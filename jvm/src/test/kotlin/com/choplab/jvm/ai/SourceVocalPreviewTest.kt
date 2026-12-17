@@ -162,6 +162,49 @@ class SourceVocalPreviewTest {
         } finally { f.close() }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun delayedNaturalEndCannotRestoreOverAnIdenticalReplacement() = runBlocking<Unit> {
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
+        val previewScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val f = Fixture(previewScope)
+        suspend fun awaitPlayback() = waitUntil {
+            dispatcher.scheduler.runCurrent()
+            f.preview.state.value.phase == VocalPreviewPhase.PLAYING
+        }
+        try {
+            f.open()
+            val before = f.studio.document.value
+            assertIs<TtsResult.Success<Unit>>(f.preview.start(f.guide, before.revision))
+            awaitPlayback()
+            val original = f.preview.state.value
+            // Stop at the engine, without notifying the owner. Its next 25 ms poll sees the
+            // same stopped readout as a natural end. Queue B ahead of that poll's restore.
+            assertTrue(f.audition.pause())
+            val controls = SourceVocalPreview::class.java.getDeclaredField("controls").run {
+                isAccessible = true
+                get(f.preview) as kotlinx.coroutines.sync.Mutex
+            }
+            val offset = f.commands.size
+            controls.lock()
+            val replacement = try {
+                val waiting = async(start = CoroutineStart.UNDISPATCHED) { f.preview.start(f.guide, before.revision) }
+                assertFalse(waiting.isCompleted)
+                dispatcher.scheduler.advanceTimeBy(100)
+                waiting
+            } finally { controls.unlock() }
+            assertIs<TtsResult.Success<Unit>>(replacement.await())
+            awaitPlayback()
+            assertNotSame(original, f.preview.state.value)
+            assertTrue(f.engine.originalPlayback().playing)
+            assertEquals(1f, f.engine.originalPlayback().gain)
+            assertFalse(f.commands.drop(offset).any { it is EngineCommand.SetOriginalPitch && it.semitones == 6f })
+            assertIs<TtsResult.Success<Unit>>(f.preview.stop())
+            assertEquals(5_000L, f.audition.nativeFrame())
+            assertEquals(.25f, f.engine.originalPlayback().gain)
+            assertEquals(before, f.studio.document.value)
+        } finally { f.close(); previewScope.cancel(); dispatcher.scheduler.runCurrent() }
+    }
+
     @Test fun queuedStopFromAnOlderPreviewCannotRestoreOverTheNewExplicitPreview() = runBlocking<Unit> {
         val queued = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
         val dispatcher = object : CoroutineDispatcher() {

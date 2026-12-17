@@ -25,42 +25,50 @@ internal class IosVocalPreview(private val studio: Studio, private val engine: I
     override val state = mutable.asStateFlow()
     @Volatile private var loading: Job? = null
     private var saved: Saved? = null
-    @Volatile private var ownedRevision: Long? = null
+    // Access the claim and restore the saved SOURCE only under controls.
+    private var ownedRevision: Long? = null
+    private var ownedFaults = 0L
 
     init {
         jobs.launch {
-            studio.document.collect { document ->
-                val revision = ownedRevision
-                if (revision != null && revision != document.revision) {
-                    cancelLoad()
-                    restore(TtsFailure(TtsProblem.STALE_DOCUMENT))
+            studio.document.collect {
+                controls.withLock {
+                    val revision = ownedRevision
+                    if (revision != null && revision != studio.document.value.revision) {
+                        cancelLoad()
+                        restoreLocked(TtsFailure(TtsProblem.STALE_DOCUMENT))
+                    }
                 }
             }
         }
         jobs.launch {
-            var faults = engine.status.value.faults
-            engine.status.collect { status ->
-                if (state.value.ownsSource && (status.faults != faults || status.phase in setOf(DriverPhase.EDITING_ONLY, DriverPhase.CLOSED))) {
-                    cancelLoad(); restore(TtsFailure(TtsProblem.FAILED))
-                } else if (state.value.ownsSource && state.value.phase == VocalPreviewPhase.FAILED && status.phase == DriverPhase.ATTACHED) {
-                    restore(state.value.failure)
+            engine.status.collect {
+                controls.withLock {
+                    val status = engine.status.value
+                    val preview = state.value
+                    if (!preview.ownsSource) return@withLock
+                    if (status.faults != ownedFaults || status.phase == DriverPhase.EDITING_ONLY || status.phase == DriverPhase.CLOSED) {
+                        ownedFaults = status.faults
+                        cancelLoad()
+                        restoreLocked(TtsFailure(TtsProblem.FAILED))
+                    } else if (preview.phase == VocalPreviewPhase.FAILED && status.phase == DriverPhase.ATTACHED) {
+                        restoreLocked(preview.failure)
+                    }
                 }
-                faults = status.faults
             }
         }
         jobs.launch {
             while (isActive) {
-                if (state.value.phase != VocalPreviewPhase.PLAYING) {
-                    state.first { it.phase == VocalPreviewPhase.PLAYING }
-                }
-                if (state.value.phase == VocalPreviewPhase.PLAYING) {
-                    when (val readout = engine.originalPlaybackProbe()) {
-                        is OriginalPlaybackProbe.Ready -> if (!readout.playback.playing) restore(null)
-                        OriginalPlaybackProbe.Contended -> Unit
-                        // An unavailable engine is not a completed preview; the driver/revision observers above
-                        // handle real loss and retry restoration without clearing its failure or SOURCE ownership.
-                        OriginalPlaybackProbe.Unavailable -> Unit
+                // Sleep while idle. A delayed end of A must never restore SOURCE over B, even
+                // if the two previews use the same owner, audio and initial play position.
+                val playing = state.value.takeIf { it.phase == VocalPreviewPhase.PLAYING }
+                    ?: state.first { it.phase == VocalPreviewPhase.PLAYING }
+                when (val readout = engine.originalPlaybackProbe()) {
+                    is OriginalPlaybackProbe.Ready -> if (!readout.playback.playing) controls.withLock {
+                        if (state.value === playing && ownedRevision == studio.document.value.revision) restoreLocked(null)
                     }
+                    // Neither contention nor driver loss proves that the preview completed.
+                    OriginalPlaybackProbe.Contended, OriginalPlaybackProbe.Unavailable -> Unit
                 }
                 delay(25)
             }
@@ -79,8 +87,9 @@ internal class IosVocalPreview(private val studio: Studio, private val engine: I
     private suspend fun startScoped(asset: Asset, expectedRevision: Long, loop: Boolean, owner: VocalPreviewOwner, range: FrameRange?): TtsResult<Unit> = controls.withLock {
         currentCoroutineContext().ensureActive()
         if (closed.load()) return@withLock ttsFailure(TtsProblem.CLOSED)
-        if (studio.document.value.revision != expectedRevision) return@withLock ttsFailure(TtsProblem.STALE_DOCUMENT)
-        val project = studio.document.value.project
+        val document = studio.document.value
+        if (document.revision != expectedRevision) return@withLock ttsFailure(TtsProblem.STALE_DOCUMENT)
+        val project = document.project
         if (owner == VocalPreviewOwner.CHOP) {
             val source = project.source
             if (range == null || source?.assetHash != asset.hash || project.assets.none { it == asset } ||
@@ -91,11 +100,13 @@ internal class IosVocalPreview(private val studio: Studio, private val engine: I
                 asset.sampleRate != 48_000 || asset.channels != 2 || !roleAllowed) return@withLock ttsFailure(TtsProblem.INVALID_AUDIO)
         }
         if (state.value.ownsSource && state.value.owner != owner) return@withLock ttsFailure(TtsProblem.BUSY)
-        cancelLoad()
-        val document = studio.document.value
-        if (saved == null) saved = Saved(document.project.id, document.revision, document.project.source, audition.nativeFrame(), engine.originalPlayback().gain)
+        val token = cancelLoad()
+        if (saved == null) {
+            val original = engine.originalPlayback()
+            saved = Saved(document.project.id, document.revision, document.project.source, audition.nativeFrame(original), original.gain)
+        }
         ownedRevision = expectedRevision
-        val token = generation.load()
+        ownedFaults = engine.status.value.faults
         mutable.value = VocalPreviewState(VocalPreviewPhase.LOADING, true, asset.hash, originalFrame = requireNotNull(saved).frame, owner = owner)
         loading = jobs.launch {
             val ready = try {
@@ -106,10 +117,11 @@ internal class IosVocalPreview(private val studio: Studio, private val engine: I
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { false }
             controls.withLock {
-                if (!current(token, expectedRevision)) return@withLock
-                if (ready) mutable.value = mutable.value.copy(phase = VocalPreviewPhase.PLAYING)
+                if (current(token, expectedRevision)) {
+                    if (ready) mutable.value = mutable.value.copy(phase = VocalPreviewPhase.PLAYING)
+                    else restoreLocked(TtsFailure(TtsProblem.FAILED))
+                }
             }
-            if (!ready && current(token, expectedRevision)) restore(TtsFailure(TtsProblem.FAILED))
         }
         TtsResult.Success(Unit)
     }
@@ -128,21 +140,24 @@ internal class IosVocalPreview(private val studio: Studio, private val engine: I
         if (controls.tryLock()) {
             val stopped = try { if (generation.load() == token && state.value.owner == owner) cancelLoad() else null }
                 finally { controls.unlock() }
-            if (stopped != null) jobs.launch { restore(null, stopped) }
+            if (stopped != null) jobs.launch { restoreStopped(stopped) }
         } else jobs.launch { stopOwned(owner, token) }
     }
     private suspend fun stopOwned(owner: VocalPreviewOwner, expected: Long? = null): TtsResult<Unit> {
         val token = controls.withLock {
             if (state.value.owner != owner || (expected != null && generation.load() != expected)) null else cancelLoad()
         } ?: return TtsResult.Success(Unit)
-        return restore(null, token)
+        return restoreStopped(token)
     }
     override suspend fun stop(owner: VocalPreviewOwner): TtsResult<Unit> = stopOwned(owner)
     override suspend fun stop(): TtsResult<Unit> = stop(VocalPreviewOwner.GUIDE)
 
-    private suspend fun restore(reason: TtsFailure?, expectedGeneration: Long? = null): TtsResult<Unit> = controls.withLock {
-        if (expectedGeneration != null && generation.load() != expectedGeneration) return@withLock TtsResult.Success(Unit)
-        val original = saved ?: return@withLock TtsResult.Success(Unit)
+    private suspend fun restoreStopped(token: Long): TtsResult<Unit> = controls.withLock {
+        if (generation.load() == token) restoreLocked(null) else TtsResult.Success(Unit)
+    }
+
+    private suspend fun restoreLocked(reason: TtsFailure?): TtsResult<Unit> {
+        val original = saved ?: return TtsResult.Success(Unit)
         mutable.value = mutable.value.copy(phase = VocalPreviewPhase.RESTORING)
         val document = studio.document.value
         ownedRevision = document.revision
@@ -157,7 +172,7 @@ internal class IosVocalPreview(private val studio: Studio, private val engine: I
             paused && reset && key && gain && studio.document.value.revision == document.revision
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { false }
-        if (restored) {
+        return if (restored) {
             saved = null
             ownedRevision = null
             mutable.value = VocalPreviewState(if (reason == null) VocalPreviewPhase.IDLE else VocalPreviewPhase.FAILED, failure = reason)
@@ -171,8 +186,7 @@ internal class IosVocalPreview(private val studio: Studio, private val engine: I
     override fun frame(): Long = if (state.value.phase == VocalPreviewPhase.PLAYING) audition.nativeFrame() else 0L
     override suspend fun close() {
         if (!closed.compareAndSet(false, true)) return
-        cancelLoad()
-        try { withContext(NonCancellable) { restore(null) } }
+        try { withContext(NonCancellable) { controls.withLock { cancelLoad(); restoreLocked(null) } } }
         finally { owner.cancel(); mutable.value = VocalPreviewState(VocalPreviewPhase.CLOSED) }
     }
 }

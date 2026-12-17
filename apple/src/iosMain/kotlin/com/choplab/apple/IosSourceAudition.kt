@@ -161,9 +161,11 @@ internal class IosSourceAudition(private val driver: IosEnginePort, private val 
         val hand = driver.handPlayback().sourceFrame
         return if (hand < 0) -1.0 else (hand * asset.sampleRate / 48_000).coerceIn(0.0, asset.frames.toDouble())
     }
-    fun nativeFrame(): Long {
+    fun nativeFrame(): Long = nativeFrame(null)
+
+    fun nativeFrame(readout: OriginalPlayback?): Long {
         val asset = loaded.load() ?: return 0
-        return (driver.originalPlayback().sourceFrame * asset.sampleRate / 48_000).coerceIn(0, asset.frames)
+        return ((readout ?: driver.originalPlayback()).sourceFrame * asset.sampleRate / 48_000).coerceIn(0, asset.frames)
     }
     private suspend fun command(factory: (Long, Long) -> EngineCommand): Boolean =
         driver.applyMonitoring(factory(driver.snapshot().frame, order.addAndFetch(1)))

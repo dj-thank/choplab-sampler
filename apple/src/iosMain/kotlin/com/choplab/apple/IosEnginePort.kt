@@ -49,7 +49,11 @@ internal class IosEnginePort(
     private val acknowledgementMillis: Long = 1_000,
     private val memory: PcmAdmission = PcmAdmission(),
 ) : EnginePort, AutoCloseable {
-    private class EngineView(val engine: EngineCore, val offset: Long) { val identity = Any() }
+    private class EngineView(val engine: EngineCore, val offset: Long) {
+        val identity = Any()
+        // A first contended read after reconnect must preserve the inherited monitor levels.
+        val initial = EngineSnapshot().also { check(engine.readout.copyInto(it)) }
+    }
     private class AcknowledgedReadout(val generation: EngineView) { val snapshot = EngineSnapshot() }
     private class Pending(val command: EngineCommand, val wireCommand: EngineCommand, val generation: EngineView) {
         val answer = CompletableDeferred<Boolean>()
@@ -203,7 +207,10 @@ internal class IosEnginePort(
     /** A coherent readout of the current engine; a read colliding with the owner's publication keeps the last one. */
     private fun readout(): EngineSnapshot = readLock.withLock {
         val current = engineView
-        if (lastIdentity !== current?.identity) { lastIdentity = current?.identity; lastCompleted = EngineSnapshot() }
+        if (lastIdentity !== current?.identity) {
+            lastIdentity = current?.identity
+            lastCompleted = current?.initial ?: EngineSnapshot()
+        }
         val candidate = EngineSnapshot()
         if (current?.engine?.readout?.copyInto(candidate) == true) lastCompleted = candidate
         else acknowledgedReadout?.takeIf { it.generation === current && it.snapshot.frame >= lastCompleted.frame }?.let { lastCompleted = it.snapshot }
