@@ -26,12 +26,36 @@ concurrency:
 jobs:
   verify:
     name: Restore and verify a single main from the Git bundle
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Inspect assertions from the two Windows runs on the base revision
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 267 && github.event.pull_request.base.sha == '2a549d58139e1731b4954e1c9be57bff75b2b31c'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, io, os, re, subprocess, xml.etree.ElementTree as ET, zipfile
+          for aid, digest, suite in [
+              (17144387641, 'c2cd7d6b2bd4f4b0dd66356cb1d9eb97d8736c6598325c3581f94b2fa3df5aa6', 'VocalPitchHostIntegrationTest'),
+              (17145477785, '6c2c5bb23eeb2da159de6940ce3bbee07c828e94445ad82d466448b6fa352776', 'AutoChopHostTest'),
+          ]:
+              data = subprocess.check_output(['gh', 'api', f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/artifacts/{aid}/zip'], timeout=40)
+              assert hashlib.sha256(data).hexdigest() == digest
+              with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                  name = f'desktop/build/test-results/test/TEST-com.choplab.desktop.next.{suite}.xml'
+                  assert archive.getinfo(name).file_size <= 3000000
+                  for error in ET.fromstring(archive.read(name)).iter('failure'):
+                      print('Assertion in', suite, re.findall(r'\w+\.kt:\d+', error.text)[:6])
+                      print('Reason', str(error.get('message', ''))[:280].replace('\n', ' '))
+          PY
       - name: Export only the committed tree
         shell: bash
         run: |
@@ -95,7 +119,8 @@ jobs:
             :engine:desktopTest --tests com.choplab.engine.EngineContractTest --tests com.choplab.engine.DspContractTest --tests com.choplab.engine.PagedPcmTest --tests com.choplab.engine.MixerContractTest --tests com.choplab.engine.ArrangementContractTest \
             :jvm:test --tests com.choplab.jvm.PersistenceTest --tests com.choplab.jvm.EditorBackendTest --tests com.choplab.jvm.CacheAndStreamingTest \
               --tests com.choplab.jvm.GlobalPcmBudgetTest \
-              --tests com.choplab.jvm.StreamFileServicesTest --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.AssetStagingRecoveryTest \
+              --tests com.choplab.jvm.SourceAuditionControllerTest --tests com.choplab.jvm.AcknowledgedTransportTest \
+              --tests com.choplab.jvm.StreamFileServicesTest --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.AssetStagingRecoveryTest --tests com.choplab.jvm.ai.SourceVocalPreviewTest \
             :ui:compileAndroidMain :shared:compileAndroidMain \
             :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest --tests com.choplab.ui.ContinuousEditorTest \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
