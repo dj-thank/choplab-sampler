@@ -142,6 +142,28 @@ class StudioGuards(unittest.TestCase):
         self.assertFalse(details["codeSigningKill"])
         self.assertEqual(-9, details["exitCodeOrNegativeSignal"])
 
+    def test_pid_loss_reports_exit_details_before_the_editor_receipt(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(package, "run") as run, \
+                patch.object(package.os, "kill", side_effect=ProcessLookupError), \
+                patch.object(package, "host_pressure", return_value=1), \
+                patch.object(package, "termination_summary", return_value={}), \
+                patch.object(package, "select") as selector, patch("builtins.print") as output:
+            run.return_value.stdout = package.BUNDLE + ": 123\n"
+            event = package.select.kevent.return_value
+            event.fflags = package.EXIT_STATUS | package.EXIT_DETAIL
+            event.data = 9
+            watcher = selector.kqueue.return_value
+            watcher.control.side_effect = [[], [event]]
+            with self.assertRaisesRegex(RuntimeError, "exited during relaunch"):
+                package.launch("sim", Path(root), "fixture", "relaunch")
+            watcher.close.assert_called_once()
+            report = json.loads(output.call_args.args[0])
+            self.assertEqual("relaunch", report["phase"])
+            self.assertEqual(-9, report["exitCodeOrNegativeSignal"])
+            self.assertFalse(report["memoryKill"])
+            self.assertNotIn("pid", report)
+            run.assert_called_once()
+
     def test_launch_timeout_reports_only_its_own_stage_and_fails(self):
         with tempfile.TemporaryDirectory() as root, patch.object(package.uuid, "uuid4", return_value="nonce"), \
                 patch.object(package, "run", side_effect=package.subprocess.TimeoutExpired("launch", 90)), \
@@ -168,7 +190,10 @@ class StudioGuards(unittest.TestCase):
 
     def test_receipt_requires_a_laid_out_editor(self):
         with tempfile.TemporaryDirectory() as root, patch.object(package.uuid, "uuid4", return_value="nonce"), \
-                patch.object(package, "run") as run, patch.object(package.os, "kill"):
+                patch.object(package, "run") as run, patch.object(package.os, "kill"), \
+                patch.object(package, "host_pressure", return_value=1), \
+                patch.object(package, "termination_summary", return_value={}), \
+                patch.object(package.select, "kqueue", create=True, side_effect=OSError):
             run.return_value.stdout = package.BUNDLE + ": 123\n"
             folder = Path(root) / "Documents"
             folder.mkdir()
@@ -219,7 +244,12 @@ class StudioGuards(unittest.TestCase):
                 package.verify_capability({**ready, **update})
 
     def test_dead_process_does_not_wait_out_the_readiness_deadline(self):
+        # Isolate the readiness loop from sysctl's own subprocess polling and
+        # from any real process that happens to own the fixture PID on the host.
         with tempfile.TemporaryDirectory() as root, patch.object(package, "run") as run, \
+                patch.object(package, "host_pressure", return_value=1), \
+                patch.object(package, "termination_summary", return_value={}), \
+                patch.object(package.select, "kqueue", create=True, side_effect=OSError), \
                 patch.object(package.os, "kill", side_effect=ProcessLookupError), patch.object(package.time, "sleep") as sleep:
             run.return_value.stdout = package.BUNDLE + ": 123\n"
             with self.assertRaisesRegex(RuntimeError, "exited during first"):
