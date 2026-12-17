@@ -201,6 +201,18 @@ def exit_details(flags: int, data: int) -> dict:
     return details
 
 
+def exit_report(pid: int, confirmed_exit: bool) -> dict:
+    """The OS may finish an .ips after the exit event. Only the report is retried."""
+    report = termination_summary(pid)
+    if confirmed_exit and not report and os.environ.get("GITHUB_ACTIONS") == "true":
+        for wait in (0.25, 0.75, 1.0):
+            time.sleep(wait)
+            report = termination_summary(pid)
+            if report:
+                break
+    return report
+
+
 @contextmanager
 def monitor_process(pid: int, phase: str, start: float):
     """Collect bounded exit evidence without changing the failure or retrying the app."""
@@ -220,16 +232,18 @@ def monitor_process(pid: int, phase: str, start: float):
         yield
     except (RuntimeError, OSError, subprocess.SubprocessError):
         details = {}
+        confirmed_exit = False
         if watcher is not None:
             try:
                 events = watcher.control(None, 1, 0.5)
                 if events:
+                    confirmed_exit = True
                     details = exit_details(events[0].fflags, events[0].data)
             except (OSError, ValueError):
                 pass
         print(json.dumps({"phase": phase, "elapsedSeconds": round(time.monotonic() - start, 2),
                           "watchingExit": watcher is not None, "memoryPressure": host_pressure(),
-                          "termination": termination_summary(pid), **details}), flush=True)
+                          "termination": exit_report(pid, confirmed_exit), **details}), flush=True)
         raise
     finally:
         if watcher is not None:
@@ -291,7 +305,8 @@ def terminate_and_wait(device: str, pid: int, phase: str) -> None:
     raise RuntimeError("Simulator did not release the previous app process")
 
 
-STAGES = ("backend", "output", "import", "archive", "restore", "reopen", "undo-redo",
+STAGES = ("backend", "recover", "engine-init", "studio-init", "output",
+          "import", "archive", "restore", "reopen", "undo-redo",
           "original-bytes", "playback", "export", "autosave", "compose")
 
 
@@ -335,6 +350,8 @@ def launch(device: str, container: Path, profile: str, phase: str,
                SIMCTL_CHILD_CHOPLAB_APP_ACCEPTANCE_PHASE=phase)
     if previous is not None:
         terminate_and_wait(device, previous, "pre-relaunch")
+        print(json.dumps({"phase": "pre-relaunch", "memoryPressure": host_pressure(),
+                          "load1m": round(os.getloadavg()[0], 2)}), flush=True)
     start = time.monotonic()
     flags = ["--terminate-running-process"] if previous is None else []
     try:

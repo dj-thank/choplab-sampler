@@ -120,7 +120,9 @@ class StudioGuards(unittest.TestCase):
             progress = folder / ".simulator-progress.json"
             self.assertEqual("unknown", package.studio_progress(Path(root), "new"))
             for token, stage, expected in (("old", "output", "unknown"), ("new", "restore", "restore"),
-                                           ("new", "arbitrary details", "unknown")):
+                                           ("new", "arbitrary details", "unknown"),
+                                           ("new", "recover", "recover"), ("new", "engine-init", "engine-init"),
+                                           ("new", "studio-init", "studio-init")):
                 progress.write_text(json.dumps({"token": token, "stage": stage}), encoding="utf-8")
                 self.assertEqual(expected, package.studio_progress(Path(root), "new"))
 
@@ -133,6 +135,18 @@ class StudioGuards(unittest.TestCase):
                           "audioStage": "SESSION_ACTIVATE", "pcmPeakBytes": 1234}, package.failure_evidence(failed, "relaunch"))
         self.assertEqual({"stage": "unknown", "phase": "first", "failure": "studio-acceptance-failed"},
                          package.failure_evidence({"stage": "private", "driverFault": "private", "pcmPeakBytes": True}, "first"))
+
+    def test_only_a_confirmed_ci_exit_waits_for_the_matching_os_report(self):
+        details = {"signal": "SIGABRT"}
+        with patch.dict(package.os.environ, GITHUB_ACTIONS="true"), patch.object(package.time, "sleep") as delay, \
+                patch.object(package, "termination_summary", side_effect=[{}, {}, {}, details, {}, {}, {}, {}]) as lookup:
+            self.assertEqual({}, package.exit_report(333, False))
+            delay.assert_not_called()
+            self.assertEqual(details, package.exit_report(333, True))
+            self.assertEqual(2, delay.call_count)
+            self.assertEqual({}, package.exit_report(333, True))
+            self.assertEqual(5, delay.call_count)
+            self.assertTrue(all(call.args == (333,) for call in lookup.call_args_list))
 
     def test_exit_signal_alone_is_not_a_memory_kill(self):
         self.assertEqual({}, package.exit_details(0, 9))
@@ -147,7 +161,7 @@ class StudioGuards(unittest.TestCase):
                 patch.object(package.os, "kill", side_effect=ProcessLookupError), \
                 patch.object(package, "host_pressure", return_value=1), \
                 patch.object(package, "termination_summary", return_value={}), \
-                patch.object(package, "select") as selector, patch("builtins.print") as output:
+                patch.object(package.time, "sleep"), patch.object(package, "select") as selector, patch("builtins.print") as output:
             run.return_value.stdout = package.BUNDLE + ": 123\n"
             event = package.select.kevent.return_value
             event.fflags = package.EXIT_STATUS | package.EXIT_DETAIL

@@ -74,11 +74,13 @@ internal class IosBackend private constructor(
 
     companion object {
         fun create(directory: String = IosPaths.applicationSupport() + "/ChopLab/next-v10",
+                   progress: ((String) -> Unit)? = null,
                    openOutput: () -> AudioOutputOpen = { IosAudioOutput.open() }): IosBackend {
             ensureDirectory(directory)
             val memory = PcmAdmission()
             val assets = IosAssetStore("$directory/assets", memory = memory)
             var autosave = IosAutosave("$directory/autosave", assets)
+            progress?.invoke("recover")
             var recovered = autosave.recover()
             var preserved: String? = null
             if (recovered == null && autosave.hasSavedDocument()) {
@@ -90,11 +92,13 @@ internal class IosBackend private constructor(
             }
             val pcm = IosPcmPort(assets, memory)
             val compiler = ProgramCompiler(pcm)
+            progress?.invoke("engine-init")
             val engine = IosEnginePort(compiler, openOutput, memory = memory)
             val files = IosLocations()
             val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 val services = Services(assets, IosImportPort(assets, files), IosProjectPort(assets, files), IosExportPort(compiler, files, pcm), engine)
+                progress?.invoke("studio-init")
                 val studio = Studio(jobs, services, recovered?.project ?: Project(), recovered?.revision ?: 0)
                 return IosBackend(studio, engine, assets, pcm, IosRendering(assets, pcm), IosSourceAudition(engine, pcm, jobs), files,
                     directory, autosave, jobs, recovered?.revision, preserved)

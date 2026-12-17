@@ -31,7 +31,7 @@ internal fun createAppBackend(): IosBackend {
             try {
                 progress("backend")
                 ensureDirectory(root)
-                val host = IosBackend.create("$root/profile").also { owned = it }
+                val host = IosBackend.create("$root/profile", progress = ::progress).also { owned = it }
                 progress("output")
                 withTimeout(60_000) { runAppAcceptance(host, mode, root, ::progress) }
                 progress("compose")
