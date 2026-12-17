@@ -1267,6 +1267,10 @@ class DesktopSamplerControllerTest {
                 controller.setBpm(144f)
                 awaitAutosaveBlockedOnStore()
                 controller.toggleMicrophoneRecording()
+                awaitCondition {
+                    controller.state.value.recordingSession ==
+                        RecordingSession.Active(RecordingKind.SOURCE_MICROPHONE, RecordingPhase.RECORDING) && microphone.isRecording
+                }
                 controller.toggleTransport()
                 engine.stopAllCalls = 0
 

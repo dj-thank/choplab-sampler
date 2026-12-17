@@ -480,48 +480,53 @@ class DesktopSamplerController(
         currentRecordingFile = output
         mutableState.value = prepared
         Thread({
-        try {
-        recorderFor(kind).start(output).onSuccess {
-            if (closed || epoch != recordingStartEpoch.get()) {
-                recorderFor(kind).stop()
-                if (!closed) runCatching { output.delete() }
-                return@onSuccess
-            }
-            val loopPad = vocalLoopPadIndex?.let { index -> mutableState.value.pads[index] }
-            val loopPlaybackFailure = if (loopPad != null) {
-                stopAllSounds()
-                runCatching {
-                    triggerPlayerPad(loopPad, forceLoop = true)
-                    before.pads.loopCompanionPadIndicesForLoopStart(loopPad.globalIndex, includeVocals = false)
-                        .forEach { triggerPlayerPad(before.pads[it], forceLoop = true) }
-                }.exceptionOrNull()
-            } else {
-                null
-            }
-            if (loopPlaybackFailure != null) {
-                stopRecordingAfterPlaybackFailure(kind, output, loopPlaybackFailure)
-                return@onSuccess
-            }
-            mutableState.update {
-                com.choplab.sampler.model.confirmRecordingSessionStarted(it, kind).copy(
-                    loopingPadIndex = loopPad?.globalIndex ?: it.loopingPadIndex,
-                    loopPlayheadFrame = loopPad?.startFrame ?: it.loopPlayheadFrame,
-                    statusMessage = if (loopPad != null) {
-                        "声を録音中 — ヘッドホン推奨 / もう一度押すとテイクを保存"
+            try {
+                if (closed || epoch != recordingStartEpoch.get()) return@Thread
+                recorderFor(kind).start(output).onSuccess {
+                    if (closed || epoch != recordingStartEpoch.get()) {
+                        recorderFor(kind).stop()
+                        if (!closed) runCatching { output.delete() }
+                        return@onSuccess
+                    }
+                    val loopPad = vocalLoopPadIndex?.let { index -> mutableState.value.pads[index] }
+                    val loopPlaybackFailure = if (loopPad != null) {
+                        stopAllSounds()
+                        runCatching {
+                            triggerPlayerPad(loopPad, forceLoop = true)
+                            before.pads.loopCompanionPadIndicesForLoopStart(loopPad.globalIndex, includeVocals = false)
+                                .forEach { triggerPlayerPad(before.pads[it], forceLoop = true) }
+                        }.exceptionOrNull()
                     } else {
-                        "録音中です。停止ボタンで素材にします"
-                    },
-                )
+                        null
+                    }
+                    if (loopPlaybackFailure != null) {
+                        stopRecordingAfterPlaybackFailure(kind, output, loopPlaybackFailure)
+                        return@onSuccess
+                    }
+                    mutableState.update {
+                        com.choplab.sampler.model.confirmRecordingSessionStarted(it, kind).copy(
+                            loopingPadIndex = loopPad?.globalIndex ?: it.loopingPadIndex,
+                            loopPlayheadFrame = loopPad?.startFrame ?: it.loopPlayheadFrame,
+                            statusMessage = if (loopPad != null) {
+                                "声を録音中 — ヘッドホン推奨 / もう一度押すとテイクを保存"
+                            } else {
+                                "録音中です。停止ボタンで素材にします"
+                            },
+                        )
+                    }
+                }.onFailure { error ->
+                    if (!closed && epoch == recordingStartEpoch.get()) mutableState.update {
+                        failRecordingSession(it, kind).copy(statusMessage = "録音開始失敗: ${error.message ?: error.javaClass.simpleName}")
+                    }
+                }
+            } finally {
+                try {
+                    if (epoch != recordingStartEpoch.get()) {
+                        currentRecordingFile = null
+                        if (!closed) refreshPendingRecordings()
+                    }
+                } finally { recordingOpening.set(false) }
             }
-        }.onFailure { error ->
-            if (!closed && epoch == recordingStartEpoch.get()) mutableState.update {
-                failRecordingSession(it, kind).copy(statusMessage = "録音開始失敗: ${error.message ?: error.javaClass.simpleName}")
-            }
-        }
-        } finally {
-            recordingOpening.set(false)
-            if (epoch != recordingStartEpoch.get()) { currentRecordingFile = null; refreshPendingRecordings() }
-        }
         }, "ChopLab-recording-open").apply { isDaemon = true; start() }
     }
 
