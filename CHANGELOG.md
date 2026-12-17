@@ -5,6 +5,10 @@
 The current build number and compatibility floor are in [gradle.properties](gradle.properties).
 
 - Validate Mac bundle identity and deployment target before installation. Review the December Homebrew libraries and pin the Mac and Windows media helper.
+- Keep a recording profile exclusive until the editor has closed its output. Reject control-only Mac audio ports and late microphone starts after cancellation.
+- Keep unreadable autosave documents when rotating slots, and detect conflicts even when a generation number was reused.
+- Block native file actions and edits during the quick-start guide while keeping Stop available. Verify desktop cleanup after each packaged launch.
+- Read the iPad app version and build from the same release metadata as the desktop and Android apps.
 - Reduce duplicate PCM accounting for up to 1,152 assets. Test rollback, reversed reservations and the steady-state render allocation budget.
 - Check the newest valid autosave first. Preserve new edits through successive audio outages and guard competing writes with generation checks and a process lock.
 - Complete superseded stop requests without detaching the audio device. Preserve keyboard focus after deleting clips and support PAD audition during count-in.
