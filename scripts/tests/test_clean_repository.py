@@ -67,7 +67,7 @@ if "push" in args or "ls-remote" in args or "fetch" in args:
 os.execv(os.environ["REAL_GIT"], ["git", *args])
 """)
             stub("gh", r"""
-import json, os, sys
+import json, os, subprocess, sys
 from pathlib import Path
 args = sys.argv[1:]
 assert args[:3] == ["api", "--hostname", "github.com"]
@@ -85,7 +85,10 @@ else:
         created.touch()
     else:
         assert endpoint == "repos/dj-thank/example" and created.exists()
-        if os.environ.get("FAIL_READBACK") and Path("pushes").exists():
+        if os.environ.get("FAIL_READBACK") and not subprocess.run([
+            os.environ["REAL_GIT"], "-C", os.environ["OFFLINE_REMOTE"], "show-ref", "--quiet", "--verify",
+            "refs/heads/main"
+        ]).returncode:
             raise SystemExit(1)
     result = {"owner": {"login": "dj-thank"}, "id": int(os.environ.get("REPO_ID", "42")),
               "full_name": "dj-thank/example", "private": True, "archived": False, "fork": False,
@@ -134,6 +137,7 @@ print(json.dumps(result))
             self.assertEqual(["push"], (out / "pushes").read_text().splitlines())
             failed_readback = setup("--github", FAIL_READBACK="1")
             self.assertIn("gh の操作に失敗", failed_readback)
+            self.assertEqual(["push", "push"], (out / "pushes").read_text().splitlines(), failed_readback)
             self.assertEqual(record["commit"].encode(), clean.git(remote, "rev-parse", "main").strip())
             setup("--github", ok=True)
             self.assertEqual(["push", "push"], (out / "pushes").read_text().splitlines())
