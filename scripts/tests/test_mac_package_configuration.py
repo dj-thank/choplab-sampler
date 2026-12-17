@@ -50,6 +50,27 @@ class MacPackageConfigurationTest(unittest.TestCase):
     def package_arguments(self, client):
         return self.package_commands(client)[-1]
 
+    def test_failed_manifest_publish_keeps_both_halves_of_the_previous_build(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            old = root / 'output' / 'ChopLab NEXT.app'
+            fresh = root / 'stage' / old.name
+            for app, content in [(old, b'old'), (fresh, b'new')]:
+                app.mkdir(parents=True)
+                (app / 'binary').write_bytes(content)
+            receipt = old.parent / 'manifest.json'
+            receipt.write_bytes(b'old receipt')
+            with patch.object(Path, 'replace', side_effect=OSError('interrupted manifest publication')):
+                with self.assertRaisesRegex(OSError, 'interrupted'):
+                    PACKAGE.publish_generated_pair(fresh, old, {'version': 'new'})
+            self.assertEqual(b'old', (old / 'binary').read_bytes())
+            self.assertEqual(b'old receipt', receipt.read_bytes())
+            self.assertEqual(b'new', (fresh / 'binary').read_bytes())
+            PACKAGE.publish_generated_pair(fresh, old, {'version': 'new'})
+            self.assertEqual(b'new', (old / 'binary').read_bytes())
+            self.assertEqual({'version': 'new'}, json.loads(receipt.read_text()))
+            self.assertEqual({old, receipt}, set(old.parent.iterdir()))
+
     def test_registered_public_client_is_embedded_in_finder_launch_configuration(self):
         client = '0123456789abcdef0123456789abcdef'
         args = self.package_arguments(client)
@@ -143,6 +164,8 @@ class MacPackageConfigurationTest(unittest.TestCase):
                 self.assertEqual('1', plist['LSEnvironment']['ORT_DISABLE_TELEMETRY'])
             manifest = json.loads((plist_path.parents[2] / 'manifest.json').read_text())
             self.assertEqual('27.0', manifest['minimum_system_version'])
+            self.assertEqual(plist['CFBundleShortVersionString'], manifest['version'])
+            self.assertEqual(plist['CFBundleVersion'], manifest['build_number'])
             application = plist_path.parent / 'app'
             source_index = json.loads((application / 'SOURCE-INDEX.json').read_text())
             self.assertFalse(source_index['publicPass'])

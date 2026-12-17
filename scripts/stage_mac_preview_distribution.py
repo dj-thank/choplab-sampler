@@ -38,9 +38,11 @@ def stage_distribution(app, manifest_path, output):
             ' --manifest manifest.json "$@"\n', encoding='utf-8')
         command.chmod(0o755)
         minimum = manifest.get('minimum_system_version', 'manifest.json を確認 / see manifest.json')
+        version = (f"Version {manifest['version']} (build {manifest['build_number']})\n"
+                   if manifest.get('version') and manifest.get('build_number') else '')
         (stage / 'はじめに.txt').write_text(
             f'おとひろい NEXT / Earth Song NEXT — Mac Preview\n\n'
-            f'Apple Silicon (M1 or later), macOS {minimum}+\n'
+            f'{version}Apple Silicon (M1 or later), macOS {minimum}+\n'
             'インストールには Python 3 が必要です（https://www.python.org/downloads/macos/）。\n'
             'Installation requires Python 3; running the installed app does not.\n\n'
             '1. 開いているChopLabの制作を保存し、アプリを終了します。\n'

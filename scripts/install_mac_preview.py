@@ -66,6 +66,10 @@ def verify_for_host(app, manifest_path):
     expected = {'preview': 'com.choplab.sampler.preview', 'preview-next': 'com.choplab.sampler.preview.next'}
     if not isinstance(plist, dict) or plist.get('CFBundleIdentifier') != expected[manifest['profile']]:
         raise RuntimeError('The signed app identifier does not match its Preview profile')
+    for field, key in [('version', 'CFBundleShortVersionString'), ('build_number', 'CFBundleVersion')]:
+        if field in manifest and (not isinstance(manifest[field], str) or not manifest[field]
+                                  or manifest[field] != plist.get(key)):
+            raise RuntimeError('The signed app and manifest disagree on ' + field)
     required = manifest.get('minimum_system_version')
     minimum = macos_version(required)
     if plist.get('LSMinimumSystemVersion') != required:
@@ -167,6 +171,7 @@ def install_package(source, manifest_path, destination, *, verify=verify_package
                 installed_manifest.unlink()
             raise
         receipt = {'application': target.name, 'source': verified['source'], 'profile': verified['profile'],
+                   'version': verified.get('version'), 'build_number': verified.get('build_number'),
                    'backup': str(backup), 'previousApplicationPreserved': had_app,
                    'previousManifestPreserved': had_manifest, 'files': len(verified['files'])}
         # The receipt is advisory; the exact manifest beside the installed app remains authoritative.
@@ -195,7 +200,10 @@ def main():
         print('既存の制作データは変更していません。 / Existing project data was not changed.')
         return 1
     print('インストール完了 / Installed: ' + str(args.destination / receipt['application']))
-    print('旧アプリと検証情報の保存先 / Previous app and manifest: ' + receipt['backup'])
+    if receipt.get('version') and receipt.get('build_number'):
+        print(f"Version {receipt['version']} (build {receipt['build_number']})")
+    if receipt['previousApplicationPreserved'] or receipt['previousManifestPreserved']:
+        print('旧アプリと検証情報の保存先 / Previous app and manifest: ' + receipt['backup'])
     print('Applications内のアプリを開いてください。 / Open the app in Applications.')
     return 0
 

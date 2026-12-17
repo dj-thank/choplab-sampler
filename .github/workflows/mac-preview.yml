@@ -90,7 +90,7 @@ jobs:
             "$ImageOS" "$ImageVersion" "$RUNNER_OS" "$RUNNER_ARCH" > dist/mixer-render/runner-image.txt
           ./gradlew --no-daemon --max-workers=1 --console=plain --rerun-tasks \
             :engine:desktopTest --tests com.choplab.engine.LargeArrangementAllocationTest \
-            --tests com.choplab.engine.DspContractTest \
+            --tests com.choplab.engine.DspContractTest --tests com.choplab.engine.EngineContractTest \
             | tee dist/mixer-render/gradle.log
           grep -E 'LARGE_ARRANGEMENT|PCM_ASSET_SCALE' \
             engine/build/test-results/desktopTest/TEST-com.choplab.engine.LargeArrangementAllocationTest.xml | tee dist/mixer-render/metrics.txt
@@ -113,11 +113,15 @@ jobs:
           ./gradlew --no-daemon :jvm:test \
             --tests com.choplab.jvm.AssetStagingRecoveryTest \
             --tests com.choplab.jvm.PersistenceTest \
+            --tests com.choplab.jvm.StreamingOutputRecoveryTest \
             --tests com.choplab.jvm.EditorBackendTest \
             --tests com.choplab.jvm.ai.SourceVocalPreviewTest
 
       - name: Package the linked editor as a local ad-hoc Mac app
-        run: ./gradlew --no-daemon --stacktrace :desktop:prepareMacAudioTools :desktop:packageMacLinkedPreview
+        run: |
+          ./gradlew --no-daemon --stacktrace \
+            :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
+            :desktop:prepareMacAudioTools :desktop:packageMacLinkedPreview
 
       - name: Archive and check the app, manifest and installer
         run: |

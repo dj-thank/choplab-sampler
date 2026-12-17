@@ -50,12 +50,24 @@ class MacPreviewInstallTest(unittest.TestCase):
     def add_plist(self, identifier='com.choplab.sampler.preview.next', minimum='14.10'):
         info = self.source / 'Contents' / 'Info.plist'
         info.parent.mkdir(exist_ok=True)
-        data = plistlib.dumps({'CFBundleIdentifier': identifier, 'LSMinimumSystemVersion': minimum})
+        data = plistlib.dumps({'CFBundleIdentifier': identifier, 'LSMinimumSystemVersion': minimum,
+                               'CFBundleShortVersionString': '0.18.0', 'CFBundleVersion': '35'})
         info.write_bytes(data)
         manifest = json.loads(self.manifest.read_text())
-        manifest['minimum_system_version'] = '14.10'
+        manifest.update(minimum_system_version='14.10', version='0.18.0', build_number='35')
         manifest['files']['Contents/Info.plist'] = {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
         self.manifest.write_text(json.dumps(manifest))
+
+    def test_wrong_label_or_build_refuses_before_replacing_an_app(self):
+        self.old()
+        self.add_plist()
+        original = json.loads(self.manifest.read_text())
+        for field, bad in [('version', '0.19.0'), ('build_number', '34'), ('build_number', None)]:
+            self.manifest.write_text(json.dumps({**original, field: bad}))
+            with self.subTest(field=field, bad=bad), self.assertRaisesRegex(RuntimeError, field):
+                self.install(verify=verify_for_host)
+            self.assertEqual(b'old bytes', (self.target / 'audio.jar').read_bytes())
+            self.assertTrue(self.sidecar.read_text().startswith('old manifest'))
 
     def test_older_macos_refuses_before_install_and_preserves_both_old_files(self):
         self.old()
