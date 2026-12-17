@@ -39,6 +39,34 @@ class EngineContractTest {
         assertFailsWith<IllegalArgumentException> { EngineProgram(pattern = Pattern(960, listOf(SequenceNote(0, 0)))) }
     }
 
+    @Test fun collidingPcmIdentitiesReuseTheirOwnLeaseEvenWithASparseSlotTable() {
+        val seen = arrayOfNulls<PcmAsset>(PcmOwnership.MAX_ASSETS)
+        // One more asset than buckets guarantees a collision independently of VM hashing.
+        val (a, b) = (0..seen.size).firstNotNullOf {
+            val pcm = PcmAsset.fromMono(floatArrayOf(.25f))
+            val index = PcmOwnership.bucketFor(pcm)
+            val old = seen[index]
+            seen[index] = pcm
+            old?.let { it to pcm }
+        }
+        val middle = PcmAsset.fromMono(floatArrayOf(.5f))
+        val initial = EngineProgram(listOf(Pad(0, a), Pad(1, middle), Pad(2, b)))
+        val owner = PcmOwnership(24, initial)
+        try {
+            owner.beginRetention()
+            owner.retain(0)
+            owner.retain(2)
+            owner.finishRetention()
+            assertEquals(0, middle.leaseCount)
+            val replacement = EngineProgram(listOf(Pad(0, b), Pad(1, middle), Pad(2, a)))
+            val indices = requireNotNull(owner.reserve(replacement))
+            assertContentEquals(intArrayOf(2, 1, 0), indices)
+            owner.consume(indices)
+            assertTrue(listOf(a, b, middle).all { it.leaseCount == 1 })
+        } finally { owner.close() }
+        assertTrue(listOf(a, b, middle).all { it.leaseCount == 0 })
+    }
+
     @Test fun fullReservationRollsBackAfterLateEvictionAndReusesSlotsInReverseOrder() {
         val assets = List(EngineFormat.PAD_COUNT + Arrangement.MAX_CLIPS) { PcmAsset.fromMono(floatArrayOf(.125f)) }
         fun program(items: List<PcmAsset>, revision: Long) = EngineProgram(
@@ -109,6 +137,41 @@ class EngineContractTest {
         assertEquals(OfferResult.ACCEPTED, engine.controls.offer(EngineCommand.Trigger(3000, 4, 0)))
         engine.render(output)
         assertTrue(output.any { it != 0f })
+    }
+
+    @Test fun coalescingReportsOnlyTheReplacedPendingActionInEachMailbox() {
+        fun exercise(future: EngineCommand, first: EngineCommand, urgent: EngineCommand) {
+            val engine = EngineCore(constantProgram())
+            try {
+                val ring = engine.controls
+                assertEquals(OfferResult.ACCEPTED, ring.offer(future))
+                assertEquals(OfferResult.ACCEPTED, ring.offer(first))
+                assertEquals(-1L, ring.supersededOrderId)
+                assertEquals(OfferResult.ACCEPTED, ring.offer(urgent))
+                assertEquals(first.orderId, ring.supersededOrderId)
+                when (first) {
+                    is EngineCommand.Panic -> assertTrue(ring.pendingSafety() is EngineCommand.Panic)
+                    is EngineCommand.SetOriginalSource -> assertTrue(ring.pendingSourceSafety() is EngineCommand.SetOriginalSource)
+                    else -> assertEquals(urgent.orderId, ring.pendingHandSafety()?.orderId)
+                }
+                assertEquals(OfferResult.OUT_OF_ORDER, ring.offer(urgent))
+                assertEquals(-1L, ring.supersededOrderId)
+                engine.render(FloatArray(2))
+                val event = MutableEngineEvent()
+                assertTrue(engine.events.poll(event))
+                assertEquals(urgent.orderId, event.orderId)
+                assertEquals(EngineEventType.APPLIED, event.type)
+                assertTrue(engine.events.poll(event))
+                assertEquals(future.orderId, event.orderId)
+                assertEquals(EngineEventType.INVALIDATED, event.type)
+                assertFalse(engine.events.poll(event))
+            } finally { engine.close() }
+        }
+        exercise(EngineCommand.Trigger(48_000, 1, 0), EngineCommand.Panic(256, 2), EngineCommand.Stop(0, 3))
+        exercise(EngineCommand.PlayOriginalSource(48_000, 1), EngineCommand.SetOriginalSource(256, 2, null),
+            EngineCommand.PauseOriginalSource(0, 3))
+        exercise(EngineCommand.SetHandMonitorGain(48_000, 1, .5f), EngineCommand.ScratchOriginalEnd(256, 2),
+            EngineCommand.ScratchOriginalEnd(0, 3))
     }
 
     @Test fun urgentStopBypassesFutureQueueEvenWhenNotFull() {

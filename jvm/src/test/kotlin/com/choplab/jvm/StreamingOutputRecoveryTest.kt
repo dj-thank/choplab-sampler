@@ -42,6 +42,40 @@ class StreamingOutputRecoveryTest {
         override fun close() { closed = true }
     }
 
+    @Test fun aReplacementStopRefusesOnlyItsPredecessorAndKeepsTheDeviceAttached() = runBlocking<Unit> {
+        val entered = CompletableDeferred<Unit>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val sink = object : AudioSink {
+            override val encoding = SinkEncoding.FLOAT32
+            override fun write(bytes: ByteArray, offset: Int, length: Int): Int {
+                if (entered.complete(Unit)) release.await() else LockSupport.parkNanos(1_000_000)
+                return length
+            }
+            override fun close() = Unit
+        }
+        val driver = StreamingEnginePort(compiler(), { sink })
+        try {
+            withTimeout(15_000) { entered.await() }
+            val now = driver.snapshot().frame
+            // Hold a write until all offers arrive. The monitor's client ID collides with the
+            // replaced stop's wire ID, but a song stop must leave SOURCE controls intact.
+            val monitor = async(start = CoroutineStart.UNDISPATCHED) {
+                driver.applyMonitoring(EngineCommand.SetOriginalMonitorGain(now, 3, .375f))
+            }
+            val future = async(start = CoroutineStart.UNDISPATCHED) { driver.apply(EngineCommand.Trigger(now + 48_000, 100, 0)) }
+            val stop = async(start = CoroutineStart.UNDISPATCHED) { driver.apply(EngineCommand.Stop(now + 256, 101)) }
+            val urgent = async(start = CoroutineStart.UNDISPATCHED) { driver.apply(EngineCommand.Stop(now, 102)) }
+            release.countDown()
+            assertTrue(urgent.await())
+            assertFalse(stop.await())
+            assertFalse(future.await())
+            assertTrue(monitor.await())
+            assertEquals(DriverStatus(DriverPhase.ATTACHED, SinkEncoding.FLOAT32), driver.status.value)
+            assertTrue(driver.apply(EngineCommand.SwapProgram(driver.snapshot().frame, 103, program())))
+            waitUntil { driver.diagnostics().inFlight == 0 }
+        } finally { release.countDown(); driver.close() }
+    }
+
     @Test fun lostOutputReattachesToAFreshSinkWithTheConfirmedProgram() = runBlocking<Unit> {
         val sinks = CopyOnWriteArrayList<Sink>()
         val driver = StreamingEnginePort(compiler(), { Sink().also { sinks += it } })

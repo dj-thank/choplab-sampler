@@ -133,7 +133,16 @@ class ControlRing internal constructor(val capacity: Int, private val ownership:
         private set
     private var lastId = -1L
 
+    /**
+     * Producer-only result of the last offer. A coalesced safety command no longer has its own
+     * render event. Owners that also perform the render can finish its waiter immediately.
+     * A concurrent consumer may already have taken the old command before the replacement.
+     */
+    var supersededOrderId = -1L
+        private set
+
     fun offer(command: EngineCommand): OfferResult {
+        supersededOrderId = -1L
         if (ownership.closed) return OfferResult.PCM_LIMIT
         val isOriginal = command is EngineCommand.OriginalSourceCommand
         val isHand = command is EngineCommand.OriginalHandCommand
@@ -145,6 +154,7 @@ class ControlRing internal constructor(val capacity: Int, private val ownership:
             (command is EngineCommand.Stop && (song.full() || hand.full() || command.effectiveFrame < maxOf(song.lastFrame, hand.lastFrame)))) {
             val pending = safety
             val live = pending != null && pending.orderId > acknowledgedSafety
+            if (live) supersededOrderId = pending!!.orderId
             val at = if (live) minOf(pending!!.effectiveFrame, command.effectiveFrame) else command.effectiveFrame
             val panic = command is EngineCommand.Panic || (live && pending is EngineCommand.Panic)
             val all = globalStop || (live && pending is EngineCommand.StopAll) || panic
@@ -160,6 +170,7 @@ class ControlRing internal constructor(val capacity: Int, private val ownership:
             (command.effectiveFrame < maxOf(original.lastFrame, hand.lastFrame) || original.full() || hand.full())) {
             val pending = sourceSafety
             val live = pending != null && pending.orderId > acknowledgedSourceSafety
+            if (live) supersededOrderId = pending!!.orderId
             val at = if (live) minOf(pending!!.effectiveFrame, command.effectiveFrame) else command.effectiveFrame
             val clear = command is EngineCommand.SetOriginalSource || (live && pending is EngineCommand.SetOriginalSource)
             sourceSafety = if (clear) EngineCommand.SetOriginalSource(at, command.orderId, null) else EngineCommand.PauseOriginalSource(at, command.orderId)
@@ -170,7 +181,9 @@ class ControlRing internal constructor(val capacity: Int, private val ownership:
         }
         if (command is EngineCommand.ScratchOriginalEnd && (command.effectiveFrame < hand.lastFrame || hand.full())) {
             val pending = handSafety
-            val at = if (pending != null && pending.orderId > acknowledgedHandSafety) minOf(pending.effectiveFrame, command.effectiveFrame) else command.effectiveFrame
+            val live = pending != null && pending.orderId > acknowledgedHandSafety
+            if (live) supersededOrderId = pending!!.orderId
+            val at = if (live) minOf(pending!!.effectiveFrame, command.effectiveFrame) else command.effectiveFrame
             handSafety = EngineCommand.ScratchOriginalEnd(at, command.orderId)
             lastId = command.orderId
             hand.lastFrame = command.effectiveFrame

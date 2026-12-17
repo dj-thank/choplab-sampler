@@ -92,8 +92,9 @@ class LargeArrangementAllocationTest {
         val times = LongArray(10_000)
         val engine = EngineCore(config = EngineConfig(residentByteLimit = bytes, outputMode = EngineOutputMode.EXPORT))
         try {
+            var order = 0L
             fun swap(next: EngineProgram): Pair<Long, Long> {
-                val command = EngineCommand.SwapProgram(engine.frame, next.revision, next)
+                val command = EngineCommand.SwapProgram(engine.frame, ++order, next)
                 val beforeOffer = bean.getThreadAllocatedBytes(thread)
                 val start = System.nanoTime()
                 val result = engine.controls.offer(command)
@@ -108,7 +109,17 @@ class LargeArrangementAllocationTest {
             }
             val (firstOfferNs, firstOfferBytes) = swap(first)
             val (reuseOfferNs, reuseOfferBytes) = swap(reused)
-            assertEquals(OfferResult.ACCEPTED, engine.controls.offer(EngineCommand.StartSequence(engine.frame, 3)))
+            // Include both directions. Keep first-use measurements separate from steady-state offers.
+            repeat(64) { swap(if (it % 2 == 0) first else reused) }
+            var peakOfferBytes = 0L
+            val offers = LongArray(100) {
+                val (elapsed, bytesAllocated) = swap(if (it % 2 == 0) first else reused)
+                peakOfferBytes = maxOf(peakOfferBytes, bytesAllocated)
+                elapsed
+            }
+            offers.sort()
+            assertEquals(0L, engine.events.overflowCount)
+            assertEquals(OfferResult.ACCEPTED, engine.controls.offer(EngineCommand.StartSequence(engine.frame, ++order)))
             repeat(10_000) { engine.render(output) }
             val cpuBefore = bean.currentThreadCpuTime
             val before = bean.getThreadAllocatedBytes(thread)
@@ -123,7 +134,8 @@ class LargeArrangementAllocationTest {
             times.sort()
             val context = "PCM_ASSET_SCALE assets=${assets.size} residentPcmBytes=$bytes firstOfferNs=$firstOfferNs " +
                 "firstOfferBytes=$firstOfferBytes reuseOfferBytes=$reuseOfferBytes " +
-                "reuseOfferNs=$reuseOfferNs block=192 warmup=10000 blocks=10000 renderAllocatedBytes=$allocated " +
+                "reuseOfferNs=$reuseOfferNs offerSamples=${offers.size} offerP50Ns=${offers[49]} offerP99Ns=${offers[98]} " +
+                "offerMaxNs=${offers.last()} peakOfferBytes=$peakOfferBytes block=192 warmup=10000 blocks=10000 renderAllocatedBytes=$allocated " +
                 "threadCpuNs=$cpuNs p99ns=${times[9899]} maxNs=${times.last()}"
             println(context)
             assertEquals(0L, allocated, context)

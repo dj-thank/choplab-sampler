@@ -317,6 +317,17 @@ internal class IosEnginePort(
                     if (output == null && !command.needsNoDevice()) { complete(request, false); continue }
                     val slot = inFlight.indexOfFirst { it == null }
                     if (slot < 0 || activeEngine.controls.offer(request.wireCommand) != OfferResult.ACCEPTED) { complete(request, false); continue }
+                    // A replaced safety action produces no event of its own. Refuse it once,
+                    // so it cannot time out, reset the output or retry after the newer command.
+                    val superseded = activeEngine.controls.supersededOrderId
+                    if (superseded >= 0) {
+                        val oldSlot = inFlight.indexOfFirst { it?.wireCommand?.orderId == superseded }
+                        if (oldSlot >= 0) {
+                            val older = requireNotNull(inFlight[oldSlot])
+                            inFlight[oldSlot] = null
+                            complete(older, false)
+                        }
+                    }
                     inFlight[slot] = request
                     work = true
                 }
