@@ -348,6 +348,22 @@ class EditorBackendTest {
         } finally { second.shutdown() }
     }
 
+    @Test fun firstEditAfterRecoveryAutosavesWithoutASecondActionOrFlush() = runBlocking<Unit> {
+        val profile = directory()
+        val store = AutosaveStore(profile.resolve("autosave"), FileAssetStore(profile.resolve("assets")))
+        assertTrue(store.save(Project(title = "Previous"), 42))
+        val backend = EditorBackend.create(profile, ::silentEngine, CountingFiles()::services)
+        try {
+            assertTrue(backend.studio.dispatch(Action.Edit(Intent.Rename("Immediate"))).accepted)
+            waitUntil { store.recover()?.revision == 43L }
+            assertEquals("Immediate", store.recover()?.project?.title)
+            assertFalse(backend.persistenceFailure.value)
+        } finally {
+            backend.shutdown(flush = false)
+            profile.toFile().deleteRecursively()
+        }
+    }
+
     @Test fun aSupersededAutosaveCannotSilentlyCloseTheEditor() = runBlocking<Unit> {
         val profile = directory()
         val backend = EditorBackend.create(profile, ::silentEngine, CountingFiles()::services)

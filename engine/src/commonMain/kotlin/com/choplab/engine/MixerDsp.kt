@@ -115,9 +115,11 @@ class MixerDsp(initial: MixerProgram = MixerProgram.BYPASS) {
     fun process(dryLeft: Double, dryRight: Double) {
         stems.fill(0.0)
         if (program.bypass) {
-            for (i in input.indices) stems[i] = input[i]
             outputLeft = dryLeft; outputRight = dryRight
             preMasterLeft = dryLeft; preMasterRight = dryRight
+            // Silence contributes zero to the block sums; endBlock still counts every frame.
+            if (!hasInput && dryLeft == 0.0 && dryRight == 0.0) return
+            for (i in input.indices) stems[i] = input[i]
             meter()
             return
         }

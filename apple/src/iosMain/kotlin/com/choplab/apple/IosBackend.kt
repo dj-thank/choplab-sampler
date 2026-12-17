@@ -27,6 +27,7 @@ internal class IosBackend private constructor(
     val directory: String,
     private val autosave: IosAutosave,
     private val scope: CoroutineScope,
+    restoredRevision: Long?,
     /** Unreadable autosave files moved aside at startup, kept for diagnosis; null when recovery succeeded. */
     val preservedUnreadableAutosave: String?,
 ) {
@@ -36,6 +37,8 @@ internal class IosBackend private constructor(
     init {
         scope.launch(Dispatchers.Default) {
             studio.document.map { it.revision to it.project }.distinctUntilChanged().collectLatest { (revision, project) ->
+                // Only the exact revision just recovered was already verified. The first emission can be a new edit.
+                if (revision == restoredRevision) return@collectLatest
                 delay(300)
                 save(project, revision)
             }
@@ -50,7 +53,8 @@ internal class IosBackend private constructor(
 
     private suspend fun save(project: Project, revision: Long) = withContext(Dispatchers.Default) {
         try {
-            check(autosave.save(project, revision) || autosave.contains(project, revision)) { "Document was not persisted" }
+            // save validates retries itself and throws on stale or conflicting documents.
+            autosave.save(project, revision)
             if (studio.document.value.let { it.revision == revision && it.project == project }) persistenceFailed.value = false
         }
         catch (cancel: CancellationException) { throw cancel }
@@ -93,7 +97,7 @@ internal class IosBackend private constructor(
                 val services = Services(assets, IosImportPort(assets, files), IosProjectPort(assets, files), IosExportPort(compiler, files, pcm), engine)
                 val studio = Studio(jobs, services, recovered?.project ?: Project(), recovered?.revision ?: 0)
                 return IosBackend(studio, engine, assets, pcm, IosRendering(assets, pcm), IosSourceAudition(engine, pcm, jobs), files,
-                    directory, autosave, jobs, preserved)
+                    directory, autosave, jobs, recovered?.revision, preserved)
             } catch (failure: Throwable) {
                 jobs.cancel()
                 try { engine.close() } finally { pcm.close() }

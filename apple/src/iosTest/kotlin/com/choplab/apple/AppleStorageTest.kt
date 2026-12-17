@@ -139,6 +139,19 @@ class AppleStorageTest {
         FileWriter(assetPath, exclusive = false).use { it.write(bytes); it.syncAndClose() }
         assertEquals(5L, IosAutosave(root, store).recover()?.revision)
     }
+    @Test fun firstEditAfterRecoveryAutosavesWithoutASecondActionOrFlush(): Unit = runBlocking {
+        val root = directory().also(::ensureDirectory)
+        val store = IosAutosave("$root/autosave", IosAssetStore("$root/assets"))
+        assertTrue(store.save(Project(title = "Previous"), 42))
+        val host = IosBackend.create(root) { AudioOutputOpen.disabled() }
+        try {
+            assertTrue(host.studio.dispatch(Action.Edit(Intent.Rename("Immediate"))).accepted)
+            withTimeout(10_000) { while (store.recover()?.revision != 43L) kotlinx.coroutines.delay(25) }
+            assertEquals("Immediate", store.recover()?.project?.title)
+            assertFalse(host.persistenceFailure.value)
+        } finally { host.shutdown(flush = false) }
+    }
+
     @Test fun autosaveFailureStaysVisibleUntilTheEditIsDurable(): Unit = runBlocking {
         val root = directory()
         val host = IosBackend.create(root) { AudioOutputOpen.disabled() }

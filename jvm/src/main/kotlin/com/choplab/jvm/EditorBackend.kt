@@ -35,6 +35,7 @@ class EditorBackend private constructor(
     val stemsAvailable: Boolean,
     private val autosave: AutosaveStore,
     private val decoder: OriginalAudioDecoder?,
+    restoredRevision: Long?,
 ) {
     val autoChop: com.choplab.core.chop.AutoChopPort = AutoChopWorker(pcm)
     private val persistenceFailed = MutableStateFlow(false)
@@ -42,6 +43,8 @@ class EditorBackend private constructor(
     init {
         scope.launch(Dispatchers.IO) {
             studio.document.map { it.revision to it.project }.distinctUntilChanged().collectLatest { (revision, project) ->
+                // The restored assets were just verified. Never drop a first emission that already contains an edit.
+                if (revision == restoredRevision) return@collectLatest
                 delay(300)
                 try { persist(project, revision) }
                 catch (cancel: CancellationException) { throw cancel }
@@ -253,7 +256,7 @@ class EditorBackend private constructor(
                 val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scope = it }
                 val studio = Studio(jobs, Services(assets, services.importer, services.projects, services.exporter, output, services.stems),
                     recovered?.project ?: Project(), recovered?.revision ?: 0)
-                return EditorBackend(studio, output, assets, pcm, jobs, SourceAuditionController(output, pcm, jobs), services.stems != null, autosave, decoder)
+                return EditorBackend(studio, output, assets, pcm, jobs, SourceAuditionController(output, pcm, jobs), services.stems != null, autosave, decoder, recovered?.revision)
             } catch (failure: Throwable) {
                 scope?.cancel()
                 try { output?.close() } finally { pcm.close(); decoder?.close() }

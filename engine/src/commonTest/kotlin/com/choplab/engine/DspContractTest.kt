@@ -13,6 +13,41 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class DspContractTest {
+    @Test fun silentBypassFramesClearStemsWithoutResettingBlockMeters() {
+        val mixer = MixerDsp()
+        val meter = MixerSnapshot()
+        val stems = FloatArray(MixerProgram.STEM_COUNT * 2)
+        try {
+            mixer.beginBlock()
+            mixer.beginFrame(); mixer.add(0, .5, -.25); mixer.process(.5, -.25)
+            mixer.writeStems(stems, 0)
+            assertEquals(.5f, stems[0])
+            repeat(3) {
+                mixer.beginFrame(); mixer.process(0.0, -0.0)
+                mixer.writeStems(stems, 0)
+                assertTrue(stems.all { it.toRawBits() == 0 })
+                assertEquals(0.0.toRawBits(), mixer.outputLeft.toRawBits())
+                assertEquals((-0.0).toRawBits(), mixer.preMasterRight.toRawBits())
+            }
+            mixer.endBlock(4, 4)
+            assertTrue(mixer.readout.copyInto(meter))
+            assertContentEquals(floatArrayOf(.5f, .25f), meter.masterPeak)
+            assertContentEquals(floatArrayOf(.25f, .125f), meter.masterRms)
+            assertEquals(.5f, meter.peak[0])
+            assertEquals(.125f, meter.rms[1])
+            mixer.beginBlock()
+            mixer.beginFrame(); mixer.add(0, .5, -.25); mixer.add(1, -.5, .25); mixer.process(0.0, 0.0)
+            mixer.writeStems(stems, 0)
+            assertEquals(.5f, stems[0])
+            assertEquals(-.5f, stems[2])
+            mixer.beginFrame(); mixer.process(.5, .25)
+            mixer.endBlock(6, 2)
+            assertTrue(mixer.readout.copyInto(meter))
+            assertContentEquals(floatArrayOf(.5f, .25f), meter.masterPeak)
+            assertEquals(.5f, meter.peak[2])
+        } finally { mixer.close() }
+    }
+
     private fun amplitude(samples: FloatArray, rate: Int, frequency: Double, start: Int, end: Int, channel: Int = 0): Double {
         var sine = 0.0; var cosine = 0.0
         for (frame in start until end) {
