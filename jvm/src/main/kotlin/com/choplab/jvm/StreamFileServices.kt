@@ -173,7 +173,14 @@ internal fun copyIfWav(input: InputStream, target: Path, limit: Long, context: C
     // InputStream.readNBytes needs Android API 33; this module also runs on API 29.
     val header = ByteArray(12)
     var filled = 0
-    while (filled < header.size) { val count = source.read(header, filled, header.size - filled); if (count < 0) break; filled += count }
+    while (filled < header.size) {
+        context.ensureActive()
+        val count = source.read(header, filled, header.size - filled)
+        context.ensureActive()
+        if (count < 0) break
+        require(count > 0) { "Cannot read the document header" }
+        filled += count
+    }
     val wav = filled == 12 && header.copyOfRange(0, 4).contentEquals(RIFF) && header.copyOfRange(8, 12).contentEquals(WAVE)
     if (wav) Files.newOutputStream(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
         output.write(header)
@@ -192,7 +199,9 @@ private fun pump(input: InputStream, output: OutputStream, limit: Long, context:
     while (true) {
         context.ensureActive()
         val count = input.read(buffer)
+        context.ensureActive()
         if (count < 0) return
+        require(count > 0) { "Cannot read the document" }
         total += count
         require(total <= limit) { "Document exceeds its size limit" }
         output.write(buffer, 0, count)

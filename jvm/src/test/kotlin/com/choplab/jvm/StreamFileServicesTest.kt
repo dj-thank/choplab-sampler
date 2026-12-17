@@ -116,6 +116,45 @@ class StreamFileServicesTest {
         assertTrue(setup.scratch.isEmptyDirectory())
     }
 
+    @Test fun aProviderThatMakesNoProgressCannotSpinWhileReadingTheHeaderOrBody() {
+        val root = directory()
+        try {
+            for (sniff in listOf(true, false)) {
+                var closed = false
+                val input = object : InputStream() {
+                    var reads = 0
+                    override fun read(): Int = error("Unexpected single-byte read")
+                    override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                        check(++reads == 1) { "Retried an empty read" }
+                        return 0
+                    }
+                    override fun close() { closed = true }
+                }
+                val target = root.resolve("result-$sniff")
+                assertFailsWith<IllegalArgumentException> {
+                    if (sniff) copyIfWav(input, target, 4096, EmptyCoroutineContext)
+                    else copyBounded(input, target, 4096, EmptyCoroutineContext)
+                }
+                assertTrue(closed)
+                assertTrue(!Files.exists(target) || Files.size(target) == 0L)
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun cancellationDuringTheLastReadPreventsWritingTheReturnedBytes() {
+        val root = directory()
+        val target = root.resolve("copy")
+        val job = kotlinx.coroutines.Job()
+        val input = object : ByteArrayInputStream(byteArrayOf(1, 2, 3)) {
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int =
+                super.read(bytes, offset, length).also { job.cancel() }
+        }
+        try {
+            assertFailsWith<kotlinx.coroutines.CancellationException> { copyBounded(input, target, 4096, job) }
+            assertEquals(0L, Files.size(target))
+        } finally { job.cancel(); root.toFile().deleteRecursively() }
+    }
+
     @Test fun oversizedDocumentsStopAtTheirLimit() {
         val target = directory().resolve("copy")
         assertFailsWith<IllegalArgumentException> { copyBounded(ByteArrayInputStream(ByteArray(100)), target, 50, EmptyCoroutineContext) }
