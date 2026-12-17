@@ -32,7 +32,7 @@ DUSTY JAZZ、BOOM BAP、VINYL SOUL、LO-FI TAPE、CLEAN STUDIO は、
 | NewPipeExtractorの推移依存とAndroid NIO desugar | nanojson、jsoup、jsr305、protobuf-javalite、Rhino、`desugar_jdk_libs_nio`、`desugar_jdk_libs_configuration_nio` | 固定座標・個別license表示・取得物hashは `config/newpipe-dependencies.json` を参照。最終APKに実際に含むものを照合し、必要なlicense本文・表示・source提供条件を満たす |
 | yt-dlp 2026.12.12 | [本体](https://github.com/yt-dlp/yt-dlp/blob/2026.12.12/README.md#licensing) はUnlicense。Mac・Windows同梱のPyInstaller版はGPL-3.0-or-later | [本体の表示](licenses/yt-dlp-LICENSE.txt)・[第三者の表示](licenses/yt-dlp-THIRD-PARTY.txt)・[GPL全文](licenses/GPL-3.0.txt)を同梱。第三者の表示は行末の空白のみ正規化 |
 | FFmpeg / FFprobe | [FFmpeg](https://ffmpeg.org/legal.html)、[Windows build](https://www.gyan.dev/ffmpeg/builds/) | build構成によりGPL等が適用される。実際の固定buildに対応するlicense/sourceを提供 |
-| Node.js | [Node.js](https://github.com/nodejs/node) / MITおよび同梱部品の条件 | 固定versionのLICENSEをtoolと一緒に保持 |
+| Node.js | [Node.js](https://github.com/nodejs/node) / MITおよび同梱部品の条件 | Mac CIで使用した [v24.24.0の全文](licenses/node-v24.24.0-LICENSE.txt) を同梱。別の版を使う場合は、ツールの記録とその版の表示を照合 |
 | Windows 音声専用 FFmpeg 候補 | [FFmpeg 8.1.2](https://ffmpeg.org/releases/)、[Rubber Band 4.0.0](https://breakfastquay.com/rubberband/)、[MSYS2 CLANG64](https://packages.msys2.org/) | opt-in。GPL-3.0-or-later の FFmpeg tools と固定した音声 codec/TLS の DLL。`config/windows-ffmpeg-audio.json` が元 binary・対応 source archive・派生 files を固定し、`ffmpeg-notices/` と `FFmpeg-SOURCES.json` を保持する。対応 source は app ZIP と別に提供し、公開提供条件の確認は release gate |
 | Windows 音声候補の build tools | [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20260922)、[NASM](https://www.nasm.us/)、[Meson](https://mesonbuild.com/)、[Ninja](https://ninja-build.org/) | build 時だけ使用。LLVM/MinGW runtime notice は候補に保持。compiler/source の hash と手順は上記 manifest と `scripts/build_windows_audio_runtime.py` |
 | cryptography 50.0.2 | [PyCA](https://pypi.org/project/cryptography/50.0.2/) | Apache-2.0 OR BSD-3-Clause。loopback TLS 試験の一時証明書生成用。app へ同梱しない |
@@ -57,7 +57,7 @@ Windowsのドラム専用モデルは初回の明示分離操作時に既存のc
 GPL部品を組み合わせた配布物には、その組合せに適用されるGPL条件と対応するsource/build手順が必要です。
 ChopLab単体のMIT表示だけで、組合せ全体をMIT-onlyと扱いません。
 署名鍵・token・利用者音声は対応sourceへ含めません。
-旧版は `archive/pre-rebuild-v0.18.0` から追跡できます。
+旧版は [元のリポジトリの保存タグ](https://github.com/dj-thank/choplab-sampler/tree/archive/pre-rebuild-v0.18.0) から追跡できます。
 
 Mac media policy `config/mac-media-tool-files-20261024.txt` adds the exact observed 40-file graph with Brotli 1.2.1 (MIT), c-ares 1.34.9 (MIT), HdrHistogram_c 0.12.1 (CC0-1.0 OR BSD-2-Clause), and SQLite 3.54.1 (upstream blessing). Source URLs, publisher-declared source hashes, ABI evidence and the CI observation are recorded in `config/mac-media-source-review-20261024.json` and included in source notices. The c-ares `21:8:19` libtool version maps to `2.19.8`, and HdrHistogram's ABI version is `6.5.4`; neither is the project version. Previous exact graphs remain valid; mixed or unknown library sets are rejected. This reviewed input graph is not a complete corresponding-source or public-release receipt.
 

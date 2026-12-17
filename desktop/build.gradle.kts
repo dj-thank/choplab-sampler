@@ -226,6 +226,7 @@ fun registerWindowsImage(taskName: String, imageName: String, outputFolder: org.
             "--java-options", "-Xms160m",
             "--java-options", "-Dfile.encoding=UTF-8",
             "--java-options", "-Dchoplab.preview=$preview",
+            "--java-options", "-Dchoplab.mediaTools=\$ROOTDIR/tools",
         )
         val spotifyClient = providers.environmentVariable("CHOPLAB_SPOTIFY_CLIENT_ID").orElse("").get()
         require(spotifyClient.isEmpty() || spotifyClient.matches(Regex("[A-Za-z0-9]{16,128}")))

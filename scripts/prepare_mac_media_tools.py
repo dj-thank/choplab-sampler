@@ -23,7 +23,6 @@ else:
 YTDLP_VERSION = '2026.12.12'
 YTDLP_SHA256 = '1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619'
 YTDLP_URL = f'https://github.com/yt-dlp/yt-dlp/releases/download/{YTDLP_VERSION}/yt-dlp_macos'
-ALLOWED_FILES = frozenset((Path(__file__).resolve().parents[1] / 'config/mac-media-tool-files.txt').read_text().splitlines())
 
 
 def sha(path):

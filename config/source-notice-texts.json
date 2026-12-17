@@ -74,6 +74,14 @@
         "textSha256": "510233b06ab5222b087d3384ac82ee3f369fde9991fb71e08175d88b72383584",
         "normalization": "Trim trailing spaces and tabs only"
       }
+    },
+    {
+      "path": "licenses/node-v24.24.0-LICENSE.txt",
+      "bytes": 157609,
+      "sha256": "0d3371e921ea91519c5fb046f169eb2fb3ac3a9cee53d06a7e87604425dc491b",
+      "source": {
+        "url": "https://raw.githubusercontent.com/nodejs/node/v24.24.0/LICENSE"
+      }
     }
   ]
 }

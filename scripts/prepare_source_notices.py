@@ -22,6 +22,7 @@ REPOSITORY = "dj-thank/choplab-sampler"
 INPUTS = (
     "LICENSE", "NOTICE.md", "docs/RELEASE.md",
     "licenses/onnxruntime-LICENSE.txt", "licenses/quickjs-LICENSE.txt",
+    "licenses/node-v24.24.0-LICENSE.txt",
     "licenses/yt-dlp-LICENSE.txt", "licenses/yt-dlp-THIRD-PARTY.txt",
     "licenses/Apache-2.0.txt", "licenses/LGPL-2.1.txt", "licenses/GPL-3.0.txt", "licenses/jna-NOTICE.txt",
     "config/source-notice-texts.json",
