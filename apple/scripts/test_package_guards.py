@@ -36,6 +36,37 @@ class StudioGuards(unittest.TestCase):
             probe.assert_called_once_with(123, 0)
             run.assert_not_called()
 
+    def test_display_probe_checks_its_png_and_discards_it(self):
+        paths = []
+
+        def screenshot(*args, **kwargs):
+            self.assertEqual(("xcrun", "simctl", "io", "simulator", "screenshot"), args[:-1])
+            self.assertEqual(90, kwargs["timeout"])
+            paths.append(Path(args[-1]))
+            paths[-1].write_bytes(b"\x89PNG\r\n\x1a\n" if len(paths) == 1 else b"not an image")
+
+        with patch.object(package, "run", side_effect=screenshot):
+            package.check_display("simulator")
+            with self.assertRaisesRegex(RuntimeError, "PNG"):
+                package.check_display("simulator")
+        self.assertTrue(all(not path.exists() for path in paths))
+
+    def test_only_matching_process_diagnostics_and_fixed_fields_are_reported(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(Path, "home", return_value=Path(root)), \
+                patch.dict(package.os.environ, {"GITHUB_ACTIONS": "true"}):
+            folder = Path(root) / "Library/Logs/DiagnosticReports"
+            folder.mkdir(parents=True)
+            path = folder / "ChopLab-fixture.ips"
+            report = {"pid": 123, "procName": "ChopLab", "procPath": "ignored",
+                      "termination": {"namespace": "FRONTBOARD", "code": 12, "reason": "ignored"},
+                      "exception": {"type": "EXC_CRASH", "signal": "SIGKILL"}}
+            path.write_text(json.dumps({"bundleID": package.BUNDLE}) + "\n" + json.dumps(report), encoding="utf-8")
+            self.assertEqual({}, package.termination_summary(456))
+            self.assertEqual({"namespace": "FRONTBOARD", "code": 12, "type": "EXC_CRASH", "signal": "SIGKILL"},
+                             package.termination_summary(123))
+            path.write_text("unavailable", encoding="utf-8")
+            self.assertEqual({}, package.termination_summary(123))
+
     def test_app_requires_a_ready_output_and_consistent_driver_state(self):
         ready = {"audioCapability": {"stage": "READY", "availableAtOpen": True},
                  "outputAttached": True, "driverPhase": "ATTACHED", "driverFault": "NONE"}

@@ -13,6 +13,7 @@ import platform
 import plistlib
 import re
 import subprocess
+import tempfile
 import time
 import uuid
 import zipfile
@@ -88,10 +89,69 @@ def launch_pid(output: str, previous: int | None = None) -> int:
     return int(match[1])
 
 
+def termination_summary(pid: int) -> dict:
+    """Read only a matching CI app report. Never print crash logs, paths or process IDs."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return {}
+    folder = Path.home() / "Library/Logs/DiagnosticReports"
+    try:
+        candidates = sorted(folder.glob("ChopLab-*.ips"), reverse=True)[:6]
+    except OSError:
+        return {}
+    for path in candidates:
+        try:
+            if path.is_symlink() or path.stat().st_size > 4 * 1024 * 1024:
+                continue
+            with path.open(encoding="utf-8") as stream:
+                header = json.loads(stream.readline())
+                report = json.load(stream)
+            if (not isinstance(header, dict) or not isinstance(report, dict)
+                    or report.get("pid") != pid or report.get("procName") != "ChopLab"
+                    or header.get("bundleID") != BUNDLE):
+                continue
+            result = {}
+            for group, key in (("termination", "namespace"), ("termination", "code"),
+                               ("exception", "type"), ("exception", "signal")):
+                section = report.get(group)
+                value = section.get(key) if isinstance(section, dict) else None
+                if type(value) is int or isinstance(value, str) and re.fullmatch(r"[A-Z0-9_ -]{1,48}", value):
+                    result[key] = value
+            return result
+        except (OSError, ValueError):
+            continue
+    return {}
+
+
+def observe_process(pid: int, phase: str) -> None:
+    require_running(pid, phase)
+    try:
+        result = subprocess.run(["ps", "-p", str(pid), "-o", "rss=", "-o", "%cpu="], text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+        fields = result.stdout.strip().split()
+        if result.returncode == 0 and len(fields) == 2:
+            print(json.dumps({"phase": phase, "rssKiB": int(fields[0]), "cpuPercent": float(fields[1])}), flush=True)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass  # Diagnostic only. The independent process and app checks remain mandatory.
+    require_running(pid, phase)
+
+
+def check_display(device: str) -> None:
+    """Prime the CI simulator display separately, before launching the app under test."""
+    start = time.monotonic()
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "display.png"
+        run("xcrun", "simctl", "io", device, "screenshot", str(path), timeout=90)
+        with path.open("rb") as stream:
+            if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                raise RuntimeError("Simulator display did not produce a PNG")
+    print(json.dumps({"displayReadySeconds": round(time.monotonic() - start, 2)}), flush=True)
+
+
 def require_running(pid: int, phase: str) -> None:
     try:
         os.kill(pid, 0)  # Probe existence only. simctl owns the process lifecycle.
     except ProcessLookupError as error:
+        print(json.dumps({"phase": phase, "termination": termination_summary(pid)}), flush=True)
         raise RuntimeError(f"Simulator app exited during {phase}") from error
     except OSError as error:
         raise RuntimeError(f"Could not check simulator app during {phase}") from error
@@ -105,11 +165,13 @@ def launch(device: str, container: Path, profile: str, phase: str,
                SIMCTL_CHILD_CHOPLAB_APP_ACCEPTANCE_PHASE=phase)
     if previous is not None:
         require_running(previous, "pre-relaunch")
+    start = time.monotonic()
     launched = run("xcrun", "simctl", "launch", "--terminate-running-process", device, BUNDLE,
                    env=env, stdout=subprocess.PIPE)
     pid = launch_pid(launched.stdout, previous)
     receipt = container / "Documents" / ".simulator-smoke.json"
-    deadline = time.monotonic() + 60
+    # The host has a 60 s production check and up to 15 s for failure cleanup and its receipt.
+    deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         failure = container / "Documents" / ".simulator-smoke-error.json"
         if failure.is_file():
@@ -128,6 +190,7 @@ def launch(device: str, container: Path, profile: str, phase: str,
                 capability = value.get("audioCapability")
                 if not isinstance(capability, dict) or not capability.get("stage"):
                     raise RuntimeError("The app did not record its actual audio capability")
+                print(json.dumps({"phase": phase, "readySeconds": round(time.monotonic() - start, 2)}), flush=True)
                 return {key: value[key] for key in ("padCount", "stage", "outputAttached", "schemaVersion",
                         "driverPhase", "driverFault", "audioCapability", "livePlayback", "physicalSoundVerified", "studioAcceptance")}, pid
         time.sleep(0.5)
@@ -166,6 +229,7 @@ def verify_studio(value: dict, phase: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--device", required=True)
+    parser.add_argument("--check-display", action="store_true", help="Check an isolated simulator display before app launch")
     args = parser.parse_args()
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         raise SystemExit("An ARM64 Mac with Xcode is required")
@@ -182,6 +246,8 @@ def main() -> None:
     if device["state"] != "Booted":
         run("xcrun", "simctl", "boot", args.device)
     run("xcrun", "simctl", "bootstatus", args.device, "-b")
+    if args.check_display:
+        check_display(args.device)
     run("xcrun", "simctl", "install", args.device, str(app))
     container = Path(read("xcrun", "simctl", "get_app_container", args.device, BUNDLE, "data"))
     profile = uuid.uuid4().hex
@@ -189,7 +255,9 @@ def main() -> None:
     (evidence / "app-capabilities.json").write_text(json.dumps({"firstLaunch": report["firstLaunch"]}, indent=2) + "\n", encoding="utf-8")
     verify_capability(report["firstLaunch"])
     verify_studio(report["firstLaunch"], "first")
-    run("xcrun", "simctl", "io", args.device, "screenshot", str(evidence / "ipad-editor.png"))
+    observe_process(first_pid, "before-editor-screenshot")
+    run("xcrun", "simctl", "io", args.device, "screenshot", str(evidence / "ipad-editor.png"), timeout=90)
+    observe_process(first_pid, "after-editor-screenshot")
     report["relaunch"], second_pid = launch(args.device, container, profile, "relaunch", first_pid)
     report["distinctProcessesVerified"] = first_pid != second_pid
     (evidence / "app-capabilities.json").write_text(json.dumps({key: report[key] for key in ("firstLaunch", "relaunch")}, indent=2) + "\n", encoding="utf-8")
@@ -197,7 +265,7 @@ def main() -> None:
     verify_studio(report["relaunch"], "relaunch")
     if report["firstLaunch"]["studioAcceptance"]["originalHash"] != report["relaunch"]["studioAcceptance"]["originalHash"]:
         raise RuntimeError("Original bytes changed across actual app restart")
-    require_running(second_pid, "post-relaunch")
+    observe_process(second_pid, "post-relaunch")
     run("xcrun", "simctl", "terminate", args.device, BUNDLE)
     package = ROOT / "dist/ChopLab-iPad-Simulator.zip"
     with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:

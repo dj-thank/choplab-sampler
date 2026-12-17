@@ -231,11 +231,27 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          python3 apple/scripts/build_simulator.py --device '${{ steps.apple_host.outputs.device }}' \
+          python3 apple/scripts/build_simulator.py --check-display --device '${{ steps.apple_host.outputs.device }}' \
             2>&1 | tee dist/ipad-native-foundation-evidence/xcode-app.log
+
+      - name: Shut down only the selected CI simulator
+        if: ${{ !cancelled() && steps.apple_results.outcome == 'success' }}
+        timeout-minutes: 3
+        env:
+          FOUNDATION_SIMULATOR: ${{ steps.apple_host.outputs.device }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          selected = os.environ["FOUNDATION_SIMULATOR"]
+          devices = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "--json", "devices"]))["devices"]
+          device = next(item for group in devices.values() for item in group if item["udid"] == selected)
+          if device["state"] == "Booted":
+              subprocess.run(["xcrun", "simctl", "shutdown", selected], check=True, timeout=120)
+          PY
 
       - name: Build and inspect the unsigned iPad device app
         id: device_app
+        if: ${{ !cancelled() && steps.apple_results.outcome == 'success' }}
         timeout-minutes: 20
         shell: bash
         run: |
