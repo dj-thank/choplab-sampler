@@ -91,12 +91,14 @@ jobs:
           printf 'ImageOS=%s\nImageVersion=%s\nRunnerOS=%s\nRunnerArch=%s\n' \
             "$ImageOS" "$ImageVersion" "$RUNNER_OS" "$RUNNER_ARCH" > dist/mixer-render/runner-image.txt
           ./gradlew --no-daemon --max-workers=1 --console=plain --rerun-tasks \
-            :engine:desktopTest --tests com.choplab.engine.LargeArrangementAllocationTest \
-            --tests com.choplab.engine.DspContractTest --tests com.choplab.engine.MixerContractTest --tests com.choplab.engine.ArrangementContractTest --tests com.choplab.engine.EngineContractTest \
+            :engine:desktopTest --tests com.choplab.engine.LargeArrangementAllocationTest --tests com.choplab.engine.ResamplingCostTest \
+            --tests com.choplab.engine.DspContractTest --tests com.choplab.engine.PagedPcmTest --tests com.choplab.engine.MixerContractTest --tests com.choplab.engine.ArrangementContractTest --tests com.choplab.engine.EngineContractTest \
             | tee dist/mixer-render/gradle.log
           grep -E 'LARGE_ARRANGEMENT|PCM_ASSET_SCALE' \
             engine/build/test-results/desktopTest/TEST-com.choplab.engine.LargeArrangementAllocationTest.xml | tee dist/mixer-render/metrics.txt
           grep -q 'PCM_ASSET_SCALE' dist/mixer-render/metrics.txt
+          grep -E 'FIR_WORKER' \
+            engine/build/test-results/desktopTest/TEST-com.choplab.engine.ResamplingCostTest.xml | tee -a dist/mixer-render/metrics.txt
 
       - name: Upload mixer measurements including failures
         if: always()
@@ -107,6 +109,7 @@ jobs:
           path: |
             dist/mixer-render/
             engine/build/test-results/desktopTest/TEST-com.choplab.engine.LargeArrangementAllocationTest.xml
+            engine/build/test-results/desktopTest/TEST-com.choplab.engine.ResamplingCostTest.xml
           retention-days: 7
 
       - name: Verify Mac process ownership, crash recovery and SOURCE preview
@@ -115,7 +118,7 @@ jobs:
           ./gradlew --no-daemon :jvm:test \
             --tests com.choplab.jvm.AssetStagingRecoveryTest \
             --tests com.choplab.jvm.PersistenceTest \
-            --tests com.choplab.jvm.StreamingOutputRecoveryTest \
+            --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.StreamFileServicesTest \
             --tests com.choplab.jvm.EditorBackendTest \
             --tests com.choplab.jvm.ai.SourceVocalPreviewTest
 
@@ -129,6 +132,7 @@ jobs:
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPassEndedByTheSong*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopping*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.adjustingOneThumb*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.changingBothRangeThumbs*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.onlyAnActiveExport*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.recordingReadoutAndPending*' \
             :core:desktopTest --tests com.choplab.core.StudioTest \

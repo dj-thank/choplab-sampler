@@ -92,9 +92,9 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/new-choplab/ChopLab"
           ./gradlew --no-daemon --stacktrace --max-workers=2 \
-            :engine:desktopTest --tests com.choplab.engine.EngineContractTest --tests com.choplab.engine.DspContractTest --tests com.choplab.engine.MixerContractTest --tests com.choplab.engine.ArrangementContractTest \
+            :engine:desktopTest --tests com.choplab.engine.EngineContractTest --tests com.choplab.engine.DspContractTest --tests com.choplab.engine.PagedPcmTest --tests com.choplab.engine.MixerContractTest --tests com.choplab.engine.ArrangementContractTest \
             :jvm:test --tests com.choplab.jvm.PersistenceTest --tests com.choplab.jvm.EditorBackendTest \
-              --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.AssetStagingRecoveryTest \
+              --tests com.choplab.jvm.StreamFileServicesTest --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.AssetStagingRecoveryTest \
             :ui:compileAndroidMain :shared:compileAndroidMain \
             :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest --tests com.choplab.ui.ContinuousEditorTest \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
