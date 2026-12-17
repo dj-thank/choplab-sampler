@@ -94,6 +94,14 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // The first frame of a coroutine test alone points at runBlocking, hiding the failed assertion.
+    testLogging {
+        events("failed", "skipped")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+    }
     // The offscreen input fixture has its own bounded, explicitly headless target.
     exclude("**/ui/DesktopLongPressUiTest*", "**/ui/DesktopUiQualityTest*", "**/ui/MusicBrowserUiTest*")
 }
