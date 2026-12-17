@@ -318,11 +318,6 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
     @Volatile private var closingRequested = false
     @Volatile private var sourceOpeningCancelled = false
     @Volatile private var voiceOpeningCancelled = false
-    /**
-     * Notices already received as the answer to this presenter's own requests. The studio also posts each on its notice
-     * flow, collected on another coroutine, where the copy can arrive after a newer message; those copies are skipped.
-     */
-    private val answeredNotices = MutableStateFlow<List<Notice>>(emptyList())
     /** The hand on the scratch platter, if any, and the loop that passes its moves on. */
     @Volatile private var grip: ScratchGrip? = null
     private var pump: Job? = null
@@ -500,20 +495,13 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         }
         jobs.launch { studio.document.collect { serialized.withLock { mixerEditor.documentChanged() } } }
         // Subscribe before a host can dispatch its first Open. SharedFlow has no replay for late subscribers.
-        jobs.launch(start = CoroutineStart.UNDISPATCHED) { studio.notices.collect { notice ->
-            if (view.value.openingProject && notice == Notice.Completed(Operation.OPEN)) {
+        jobs.launch(start = CoroutineStart.UNDISPATCHED) { studio.announcements.collect { notice ->
+            if (view.value.openingProject && (notice == Notice.Completed(Operation.OPEN) || notice is Notice.Rescued)) {
                 view.update { it.copy(openingProject = false, clip = null, track = null) }
                 jobs.launch { serialized.withLock { loopModes.clear() } }
             } else if (notice == Notice.Failed(Operation.OPEN) || notice == Notice.Cancelled(Operation.OPEN)) {
                 view.update { it.copy(openingProject = false) }
             }
-            var answered = false
-            answeredNotices.update { list ->
-                val at = list.indexOfFirst { it === notice }
-                answered = at >= 0
-                if (at >= 0) list.filterIndexed { index, _ -> index != at } else list
-            }
-            if (answered) return@collect
             val pending = view.value.pendingOutput
             if (pending != null) {
                 if (notice == Notice.Completed(pending.first)) {
@@ -898,7 +886,9 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 }
                 ContinuousEditorAction.ReloadAudio -> {
                     if (studio.work.value.jobId != null || studio.work.value.preparationId != null || finishingTake) false
-                    else {
+                    else if (studio.document.value.padAudioPending) {
+                        send(Action.SelectPlaybackTarget(studio.selection.value.playbackTarget))
+                    } else {
                         val sourceFrame = ports.readout().originalFrame
                         releaseHeld()
                         val stopped = send(Action.Stop)
@@ -1000,7 +990,8 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 is ContinuousEditorAction.SetSongMonitorGain -> {
                     requireGain(action.gain); ports.setSongMonitorGain(action.gain).also { ok -> if (ok) view.update { it.copy(songGain = action.gain) } }
                 }
-                is ContinuousEditorAction.SetSourceRange -> edit(Intent.SetSourceRange(FrameRange(action.startFrame, action.endFrame)))
+                is ContinuousEditorAction.SetSourceRange -> send(Action.Edit(
+                    Intent.SetSourceRange(FrameRange(action.startFrame, action.endFrame)), action.expectedRevision))
                 // The song key is part of the document (saved, one Undo per step); the backend plays the original at it.
                 is ContinuousEditorAction.SetOriginalPitch -> edit(Intent.SetSourcePitch(action.semitones.toDouble()))
                 ContinuousEditorAction.AutoChop -> openAutoChop()
@@ -2317,7 +2308,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { return false }
                 }
-                val result = answered(studio.dispatch(Action.Edit(intent, expectedRevision ?: document.revision)))
+                val result = studio.dispatchForResult(Action.Edit(intent, expectedRevision ?: document.revision))
                 if (result.accepted) return true
                 if (result.notice !is Notice.Cancelled) return false
             }
@@ -2918,7 +2909,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         finishingTake = true
         try {
             repeat(3) {
-                val result = answered(studio.dispatch(Action.SelectPlaybackTarget(current.copy(minimumFrames = 0))))
+                val result = studio.dispatchForResult(Action.SelectPlaybackTarget(current.copy(minimumFrames = 0)))
                 if (result.accepted) return@withContext true
                 if (result.notice !is Notice.Cancelled) return@withContext false
             }
@@ -2934,7 +2925,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
     }
     private suspend fun recordingCueHasStarted(frame: Long): Boolean = send(Action.RefreshTransport) &&
         studio.transport.value.recordingStartedFrame == frame
-    private suspend fun send(action: Action): Boolean = answered(studio.dispatch(action)).let { result ->
+    private suspend fun send(action: Action): Boolean = studio.dispatchForResult(action).let { result ->
         if (!result.accepted) refusal = when (val notice = result.notice) {
             is Notice.Cancelled -> ContinuousStatus.CANCELLED
             is Notice.Failed -> failedStatus(notice.operation)
@@ -2942,11 +2933,6 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             else -> refusal
         }
         result.accepted
-    }
-    /** Remembers the notice answered to one of this presenter's own requests, so its later flow copy is skipped. */
-    private fun answered(result: ActionResult): ActionResult {
-        result.notice?.let { notice -> answeredNotices.update { (it + notice).takeLast(32) } }
-        return result
     }
     private fun failedStatus(operation: Operation) = when (operation) {
         Operation.IMPORT -> ContinuousStatus.IMPORT_FAILED
@@ -3400,9 +3386,15 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         if (v.vocalPreview) capabilities.removeAll(setOf(ContinuousCapability.ORIGINAL_PLAYBACK, ContinuousCapability.ORIGINAL_SEEK,
             ContinuousCapability.ORIGINAL_MONITOR_GAIN, ContinuousCapability.ORIGINAL_PITCH, ContinuousCapability.SOURCE_RANGE,
             ContinuousCapability.LIVE_CHOP, ContinuousCapability.SCRATCH, ContinuousCapability.RELOAD_AUDIO))
+        if (input.document.padAudioPending) {
+            capabilities.removeAll(setOf(ContinuousCapability.PAD_AUDITION, ContinuousCapability.PAD_LOOP,
+                ContinuousCapability.RECORD_HITS, ContinuousCapability.LOOP_OVERDUB, ContinuousCapability.NOTE_REPEAT))
+            if (selected.assetHash != null) capabilities.remove(ContinuousCapability.SCRATCH)
+        }
         val kitSounds = p.pads.map { pad -> pad.assetHash?.let { DrumKits.identify(p.asset(it)) } }
         return ContinuousEditorState(stage = v.stage, projectTitle = p.title, documentRevision = input.document.revision, newProjectRevision = v.newProjectRevision, openProjectRevision = v.pendingProjectOpen?.revision, closing = v.closing, original = source,
             sourceRangeRejections = v.sourceRangeRejections,
+            padAudioNeedsReload = input.document.padAudioPending && !busy,
             pendingRecording = v.pendingRecording != null || hasPendingInput(), pendingRecordingApplied = pendingRecording()?.applied == true,
             pendingPadPass = v.pendingRecording?.pass != null,
             pendingRecordingCanRecoverSource = v.pendingRecording?.punch?.let { it.project != p || it.revision != input.document.revision } == true,

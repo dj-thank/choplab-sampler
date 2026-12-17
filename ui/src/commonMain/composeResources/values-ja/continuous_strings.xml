@@ -358,6 +358,7 @@
     <string name="ce_new_project_hint">今の制作を保存してから、新しい制作を始めますか？</string>
     <string name="ce_save_then_new">保存して新規制作</string>
     <string name="ce_new_without_save">保存せずに新規制作</string>
+    <string name="ce_restore_pads">PAD音源を読み込めませんでした。再読み込み</string>
     <string name="ce_autosave_failed">自動保存に失敗しています。制作ファイルに保存して作業を保護してください。自動保存が成功すると、この案内は消えます。</string>
     <string name="ce_import_failed">音源を読み込めませんでした。ファイルを確認して、もう一度お試しください。</string>
     <string name="ce_open_failed">制作ファイルを開けませんでした。今の制作は保持されています。</string>

@@ -255,6 +255,8 @@ enum class ContinuousScratchSensitivity { FINE, NORMAL, WIDE }
     val padPlayOpen: Boolean = false,
     /** Rejected range edits do not advance the document revision, even on repeated failures. */
     val sourceRangeRejections: Long = 0,
+    /** A recovered project stays editable if preparing its PAD sounds failed or was stopped. */
+    val padAudioNeedsReload: Boolean = false,
 ) {
     init {
         require(selectedBank in 0..7 && selectedPadId in 0..127)
@@ -390,7 +392,7 @@ sealed interface ContinuousEditorAction {
     /** Monitoring only; never alters PADs, arrangement, or exported audio. */
     data class SetOriginalMonitorGain(val gain: Float) : ContinuousEditorAction
     data class SetOriginalPitch(val semitones: Float) : ContinuousEditorAction
-    data class SetSourceRange(val startFrame: Long, val endFrame: Long) : ContinuousEditorAction
+    data class SetSourceRange(val startFrame: Long, val endFrame: Long, val expectedRevision: Long? = null) : ContinuousEditorAction
     data object OpenLiveChopTiming : ContinuousEditorAction
     data object CloseLiveChopTiming : ContinuousEditorAction
     data class SetLiveChopCorrection(val route: LiveChopRoute, val correction: LiveChopCorrection) : ContinuousEditorAction

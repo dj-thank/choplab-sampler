@@ -325,23 +325,51 @@ class ContinuousEditorPresenterTest {
     }
 
 
+    @Test fun recoveredPadAudioCanBeRetriedWithoutAnEditOrAPlaybackStart() = runBlocking<Unit> {
+        val h = Harness(restoreWithFailure = true)
+        try {
+            val failed = h.until { it.padAudioNeedsReload && it.permits(ContinuousCapability.RELOAD_AUDIO) }
+            assertFalse(failed.permits(ContinuousCapability.PAD_AUDITION))
+            assertTrue(failed.permits(ContinuousCapability.SAVE_PROJECT))
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.ReloadAudio))
+            assertTrue(h.studio.document.value.padAudioPending)
+            h.engine.refuses = { false }
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.ReloadAudio))
+            val ready = h.until { !it.padAudioNeedsReload && it.permits(ContinuousCapability.PAD_AUDITION) }
+            assertFalse(ready.canUndo)
+            assertEquals(failed.documentRevision, ready.documentRevision)
+            assertFalse(ready.songPlaying)
+            assertEquals(h.initial, h.studio.document.value.project)
+            assertEquals(1, h.engine.commands.count { it is EngineCommand.SwapProgram })
+            assertTrue(h.engine.commands.none { it is EngineCommand.Trigger || it is EngineCommand.StartSequence })
+        } finally { h.close() }
+    }
+
     @Test fun rejectedSourceRangeGesturesAreReportedEvenWhenTheSameStatusRepeats() = runBlocking<Unit> {
         val h = Harness()
         try {
             val before = h.studio.document.value
             val move = ContinuousEditorAction.SetSourceRange(1_200, 48_000)
-            h.engine.refuses = { it.source?.range?.start == 1_200L }
+            val prepares = h.engine.prepares
+            h.engine.refuses = { true }
             for (attempt in 1L..2L) {
-                h.presenter.onAction(move)
+                h.presenter.onAction(move.copy(endFrame = h.original.frames + 1))
                 h.until { it.sourceRangeRejections == attempt && it.status == ContinuousStatus.FAILED }
                 assertEquals(before, h.studio.document.value)
             }
-            h.engine.refuses = { false }
             h.presenter.onAction(move)
             val accepted = h.until { it.documentRevision == before.revision + 1 }
             assertEquals(2L, accepted.sourceRangeRejections)
             assertEquals(1_200L, accepted.original?.rangeStartFrame)
             assertEquals(48_000L, accepted.original?.rangeEndFrame)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.Undo))
+            assertEquals(before.project, h.studio.document.value.project)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.Redo))
+            assertEquals(prepares, h.engine.prepares, "An original selection must not suspend input for a rebuild")
+            val current = h.studio.document.value
+            assertFalse(h.presenter.dispatch(move.copy(startFrame = 600, expectedRevision = before.revision)))
+            assertEquals(current, h.studio.document.value, "A stale slider release cannot change a later revision")
+            h.until { it.sourceRangeRejections == 3L }
         } finally { h.close() }
     }
 
@@ -3593,13 +3621,13 @@ class ContinuousEditorPresenterTest {
                           lyricProposal: LyricProposalPort? = null,
                           decoratePorts: (ContinuousEditorPorts) -> ContinuousEditorPorts = { it },
                           presenterDispatcher: CoroutineDispatcher = Dispatchers.Default,
-                          rescue: Notice.Rescued? = null, adjust: (Project) -> Project = { it }) {
+                          rescue: Notice.Rescued? = null, restoreWithFailure: Boolean = false, adjust: (Project) -> Project = { it }) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val original = Asset("a".repeat(64), "wav", 100, 48_000, 2, originalFrames, "Original")
         val chopped = Asset("b".repeat(64), "wav", 100, 48_000, 2, 48_000, "Chop")
         val initial = adjust(Project(assets = frozenListOf(original, chopped), source = Source(original.hash, FrameRange(0, 96_000)),
             pads = (0..127).map { if (it < 2) Pad(it, chopped.hash, FrameRange(0, 48_000), mode = PlayMode.GATE) else Pad(it) }.frozen()))
-        val engine = FakeEngine()
+        val engine = FakeEngine().also { if (restoreWithFailure) it.refuses = { true } }
         @Volatile var exportTarget: PlaybackTarget? = null
         @Volatile var saveFails = false
         @Volatile var saveGate: CompletableDeferred<Unit>? = null
@@ -3622,7 +3650,7 @@ class ContinuousEditorPresenterTest {
                     exportGate?.await()
                     return ExportReceipt(request.frames.toLong(), 48_000, 2, request.bits)
                 }
-            }, engine), initial)
+            }, engine), initial, restorePadAudio = restoreWithFailure)
         val ports = FakePorts(kits, voice, render).also { it.engine = engine; it.system = system; it.lyricProposal = lyricProposal }
         /** Waits for [condition]; generous, since a loaded CI runner can take a while, and a wait that never ends fails. */
         suspend fun until(condition: (ContinuousEditorState) -> Boolean) = withTimeout(5000) { presenter.state.first(condition) }

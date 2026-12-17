@@ -358,6 +358,7 @@
     <string name="ce_new_project_hint">Save the current project before starting a new one?</string>
     <string name="ce_save_then_new">Save and start new</string>
     <string name="ce_new_without_save">Start without saving</string>
+    <string name="ce_restore_pads">PAD sounds unavailable · Retry loading</string>
     <string name="ce_autosave_failed">Automatic saving failed. Save a project file to protect your work. This message clears when automatic saving succeeds.</string>
     <string name="ce_import_failed">The audio could not be imported. Check the file and try again.</string>
     <string name="ce_open_failed">The project could not be opened. The current project is still here.</string>

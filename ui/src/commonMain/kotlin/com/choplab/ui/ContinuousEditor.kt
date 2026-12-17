@@ -95,6 +95,11 @@ import kotlin.math.roundToLong
                 if (!scrollRecordingStatus) CERecordingStatus(state, onAction, readout, refreshKey)
                 if (state.autosaveFailed) Text(stringResource(Res.string.ce_autosave_failed),
                     Modifier.testTag("ce-autosave-failed").semantics { liveRegion = LiveRegionMode.Polite }, color = CEColor.Ink)
+                if (state.padAudioNeedsReload) {
+                    CEActionButton(stringResource(Res.string.ce_restore_pads), ContinuousEditorAction.ReloadAudio, state,
+                        ContinuousCapability.RELOAD_AUDIO, onAction, Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                        tag = "ce-restore-pads")
+                }
                 if (state.vocalPreview) Text(stringResource(Res.string.vocal_preview_source_owned), Modifier.testTag("ce-vocal-preview-owner"))
                 if (compact && state.stage == ContinuousStage.BEAT) {
                     // A short window scrolls the source and instrument together. Transport and all-stop stay outside.
@@ -632,17 +637,6 @@ import kotlin.math.roundToLong
     }
 }
 
-private data class RangeDrag(
-    val value: ClosedFloatingPointRange<Float>,
-    val revision: Long,
-    val awaiting: Pair<Long, Long>?,
-) {
-    // A previous thumb edit may reach the editor between this drag's final Move and Release.
-    // Follow only that receipt. Any other document change invalidates the current gesture.
-    fun appliesTo(current: Long, start: Long, end: Long) = current == revision ||
-        (current == revision + 1 && awaiting != null && awaiting.first == start && awaiting.second == end)
-}
-
 @Composable private fun CEChopSource(state: ContinuousEditorState, onAction: (ContinuousEditorAction) -> Unit,
     readout: () -> ContinuousEditorReadout, refreshKey: Long, modifier: Modifier, fixedWaveHeight: androidx.compose.ui.unit.Dp?) {
     val original = state.original
@@ -672,63 +666,35 @@ private data class RangeDrag(
         CELiveChopTimingLabel(state.liveChopTiming)
         CEChopHint(state)
         val frames = original?.frames ?: 1L
-        val initialStart = original?.rangeStartFrame ?: 0L
-        val initialEnd = original?.rangeEndFrame ?: 0L
-        val initialRange = (initialStart.toDouble() / frames).toFloat()..(initialEnd.toDouble() / frames).toFloat()
-        fun framesOf(range: ClosedFloatingPointRange<Float>): Pair<Long, Long> {
-            if (original == null) return 0L to 0L
-            // Long recordings cannot round-trip every frame through a Float thumb.
-            // Preserve the untouched endpoint and clamp only the one being moved.
-            val keepStart = range.start == initialRange.start
-            val end = if (range.endInclusive == initialRange.endInclusive) initialEnd
-                else (range.endInclusive.toDouble() * frames).roundToLong().coerceIn(if (keepStart) initialStart + 1 else 1L, frames)
-            val start = if (keepStart) initialStart
-                else (range.start.toDouble() * frames).roundToLong().coerceIn(0L, end - 1)
-            return start to end
-        }
+        val bounds = SelectionBounds(original?.rangeStartFrame ?: 0L, original?.rangeEndFrame ?: 0L)
         val rangeEnabled = original != null && state.permits(ContinuousCapability.SOURCE_RANGE)
-        // A quick edit and Undo can arrive in a single frame with unchanged bounds.
-        // A rejected edit never advances the revision and can repeat the same error.
-        var submitted by remember(original?.id, initialStart, initialEnd, state.documentRevision, state.sourceRangeRejections) {
-            mutableStateOf<ClosedFloatingPointRange<Float>?>(null)
+        var preview by remember(original?.id, frames, rangeEnabled, state.sourceRangeRejections) {
+            mutableStateOf(SourceRangePreview(state.documentRevision, bounds))
         }
-        var drag by remember(original?.id, frames, rangeEnabled, state.sourceRangeRejections) {
-            mutableStateOf<RangeDrag?>(null)
-        }
-        fun activeDrag() = drag?.takeIf { it.appliesTo(state.documentRevision, initialStart, initialEnd) }?.value
-        val preview = activeDrag() ?: submitted
-        val (start, end) = preview?.let(::framesOf) ?: (initialStart to initialEnd)
+        fun current() = preview.reconcile(state.documentRevision, bounds)
+        val displayed = current().visible
         val rangeLabel = stringResource(Res.string.ce_a11y_source_range)
         val startLabel = stringResource(Res.string.ce_a11y_source_start)
         val endLabel = stringResource(Res.string.ce_a11y_source_end)
-        val startTime = ceTime(start, original?.sampleRate ?: 48_000, true)
-        val endTime = ceTime(end, original?.sampleRate ?: 48_000, true)
+        val startTime = ceTime(displayed.start, original?.sampleRate ?: 48_000, true)
+        val endTime = ceTime(displayed.end, original?.sampleRate ?: 48_000, true)
         val startInteraction = remember { MutableInteractionSource() }
         val endInteraction = remember { MutableInteractionSource() }
         val rangeColors = SliderDefaults.colors(thumbColor = CEColor.Orange, activeTrackColor = CEColor.Orange, inactiveTrackColor = CEColor.Tan)
         val rangeState = stringResource(Res.string.ce_range, startTime, endTime)
         Text(rangeState, fontSize = 12.sp)
-        EditorRangeSlider(preview ?: initialRange, { value ->
-            // Pointer drags may convert both thumbs through pixels. Only one thumb
-            // moves per gesture, so ignore a rounding delta on the stationary thumb.
-            val prior = activeDrag() ?: submitted ?: initialRange
-            val startDelta = kotlin.math.abs(value.start - prior.start)
-            val endDelta = kotlin.math.abs(value.endInclusive - prior.endInclusive)
-            val next = if (startDelta > endDelta) value.start.coerceAtMost(prior.endInclusive)..prior.endInclusive
-                else prior.start..value.endInclusive.coerceAtLeast(prior.start)
-            drag = RangeDrag(next, state.documentRevision, submitted?.let(::framesOf))
+        EditorRangeSlider(displayed.thumbs(frames), { value ->
+            if (rangeEnabled) preview = current().move(value, frames)
         },
             Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ce-source-range").semantics { contentDescription = rangeLabel; stateDescription = rangeState }, enabled = rangeEnabled,
             onValueChangeFinished = {
-                val value = activeDrag()
-                drag = null
-                if (rangeEnabled && value != null) {
-                    val selection = framesOf(value)
-                    val previous = submitted?.let(::framesOf) ?: (initialStart to initialEnd)
-                    if (selection != previous) {
-                        submitted = value
-                        onAction(ContinuousEditorAction.SetSourceRange(selection.first, selection.second))
-                    }
+                val prior = current()
+                val released = prior.release()
+                preview = released
+                if (rangeEnabled && released.latest != prior.latest) {
+                    val selection = released.latest
+                    onAction(ContinuousEditorAction.SetSourceRange(selection.start, selection.end,
+                        prior.revision + prior.submitted.size))
                 }
             },
             colors = rangeColors, startInteractionSource = startInteraction, endInteractionSource = endInteraction,
@@ -738,7 +704,7 @@ private data class RangeDrag(
                 modifier = Modifier.testTag("ce-source-range-end").semantics { contentDescription = endLabel; stateDescription = endTime }) })
         original?.let { source -> CEExactRange(source.rangeStartFrame, source.rangeEndFrame, source.frames,
             source.sampleRate, state.permits(ContinuousCapability.SOURCE_RANGE), "ce-source-exact") { a, b ->
-            onAction(ContinuousEditorAction.SetSourceRange(a, b))
+            onAction(ContinuousEditorAction.SetSourceRange(a, b, state.documentRevision))
         } }
         original?.let { CEChopSlices(it, state.selectedPadId, state.permits(ContinuousCapability.ASSIGN_SOURCE_RANGE), onAction) }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

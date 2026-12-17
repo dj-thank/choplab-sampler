@@ -105,7 +105,8 @@ class ContinuousEditorTest {
                 assertEquals(expected, thumb.config[SemanticsProperties.ProgressBarRangeInfo].current)
                 return thumb
             }
-            val edit = ContinuousEditorAction.SetSourceRange(1_200, 3_600)
+            val edit = ContinuousEditorAction.SetSourceRange(1_200, 3_600, 7)
+            val retryEdit = edit.copy(expectedRevision = 9)
             assertTrue(requireNotNull(endThumb(1f).config[SemanticsActions.SetProgress].action)(.75f))
             endThumb(.75f)
             // The edit and its Undo finished before Compose rendered revision 8.
@@ -113,15 +114,49 @@ class ContinuousEditorTest {
             val restored = endThumb(1f)
             assertEquals(listOf<ContinuousEditorAction>(edit), actions)
             assertTrue(requireNotNull(restored.config[SemanticsActions.SetProgress].action)(.75f))
-            assertEquals(listOf<ContinuousEditorAction>(edit, edit), actions)
+            assertEquals(listOf<ContinuousEditorAction>(edit, retryEdit), actions)
             for (attempt in 1L..2L) {
                 endThumb(.75f)
                 state.value = state.value.copy(sourceRangeRejections = attempt, status = ContinuousStatus.NO_OUTPUT)
                 val retry = endThumb(1f)
                 assertTrue(requireNotNull(retry.config[SemanticsActions.SetProgress].action)(.75f))
             }
-            assertEquals(List<ContinuousEditorAction>(4) { edit }, actions)
+            assertEquals(listOf<ContinuousEditorAction>(edit, retryEdit, retryEdit, retryEdit), actions)
         } finally { scene.close() }
+    }
+
+    @Test fun recoveredPadWarningOffersOneReloadAndClearsOnceReady() = runBlocking<Unit> {
+        val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
+        val state = mutableStateOf(base.copy(padAudioNeedsReload = true, capabilities = setOf(ContinuousCapability.RELOAD_AUDIO)))
+        val actions = mutableListOf<ContinuousEditorAction>()
+        val scene = ImageComposeScene(1440, 1024, coroutineContext = coroutineContext) {
+            ContinuousEditor(state.value, actions::add, ContinuousEditorFixture::readout)
+        }
+        try {
+            scene.settle()
+            scene.click("ce-restore-pads")
+            assertEquals(listOf<ContinuousEditorAction>(ContinuousEditorAction.ReloadAudio), actions)
+            state.value = base
+            scene.settle()
+            assertNull(scene.tag("ce-restore-pads"))
+        } finally { scene.close() }
+    }
+
+    @Test fun rapidRangeEditsKeepTheLatestOppositeThumbAsEarlierRevisionsArrive() {
+        val original = SelectionBounds(0, 4800)
+        val first = SourceRangePreview(10, original).move(.25f..1f, 4800).release()
+        val second = first.move(.25f..0.75f, 4800).release()
+        val partial = second.reconcile(11, SelectionBounds(1200, 4800))
+        assertEquals(SelectionBounds(1200, 3600), partial.visible)
+        val third = partial.move(.5f..0.75f, 4800).release()
+        assertEquals(SelectionBounds(2400, 3600), third.latest)
+        val fourth = third.move(.5f..0.875f, 4800)
+        val caughtUp = fourth.reconcile(13, third.latest)
+        assertTrue(caughtUp.submitted.isEmpty())
+        assertEquals(SelectionBounds(2400, 4200), caughtUp.visible)
+        assertEquals(SelectionBounds(2400, 4200), caughtUp.release().latest)
+        assertEquals(SourceRangePreview(12, original), fourth.reconcile(12, original))
+        assertEquals(SourceRangePreview(14, original), fourth.reconcile(14, original))
     }
 
     @Test fun rapidSecondDragSurvivesTheFirstEditsReceiptBeforeRelease() = runBlocking<Unit> {
@@ -146,8 +181,9 @@ class ContinuousEditorTest {
                 scene.settle()
             }
             assertEquals(2, actions.size)
-            assertEquals(ContinuousEditorAction.SetSourceRange(1_200, 4_800), actions.first())
+            assertEquals(ContinuousEditorAction.SetSourceRange(1_200, 4_800, 5), actions.first())
             val moved = assertIs<ContinuousEditorAction.SetSourceRange>(actions.last())
+            assertEquals(6L, moved.expectedRevision)
             assertEquals(1_200L, moved.startFrame)
             assertTrue(moved.endFrame in 1_201L until 4_800L)
         } finally { scene.close() }
@@ -174,7 +210,7 @@ class ContinuousEditorTest {
                 val thumbs = scene.rangeThumbs()
                 val thumb = thumbs.single { (it.config[SemanticsProperties.ProgressBarRangeInfo].range.start == 0f) == left }
                 assertTrue(requireNotNull(thumb.config[SemanticsActions.SetProgress].action)(value))
-                assertEquals(listOf<ContinuousEditorAction>(expected), actions)
+                assertEquals(listOf<ContinuousEditorAction>(expected.copy(expectedRevision = state.documentRevision)), actions)
             } finally { scene.close() }
         }
     }
@@ -198,10 +234,10 @@ class ContinuousEditorTest {
             change(.5f, 0f)
             change(.875f, 1f)
             assertEquals(listOf<ContinuousEditorAction>(
-                ContinuousEditorAction.SetSourceRange(2400, 4800),
-                ContinuousEditorAction.SetSourceRange(2400, 4200),
-                ContinuousEditorAction.SetSourceRange(0, 4200),
-                ContinuousEditorAction.SetSourceRange(0, 4800),
+                ContinuousEditorAction.SetSourceRange(2400, 4800, 0),
+                ContinuousEditorAction.SetSourceRange(2400, 4200, 1),
+                ContinuousEditorAction.SetSourceRange(0, 4200, 2),
+                ContinuousEditorAction.SetSourceRange(0, 4800, 3),
             ), actions)
         } finally { scene.close() }
     }
@@ -221,7 +257,7 @@ class ContinuousEditorTest {
             text("ce-source-exact-start", "20000001"); text("ce-source-exact-end", "20000017"); scene.settle()
             assertTrue(actions.isEmpty())
             scene.click("ce-source-exact-apply")
-            assertEquals(listOf<ContinuousEditorAction>(ContinuousEditorAction.SetSourceRange(20_000_001, 20_000_017)), actions)
+            assertEquals(listOf<ContinuousEditorAction>(ContinuousEditorAction.SetSourceRange(20_000_001, 20_000_017, state.documentRevision)), actions)
         } finally { scene.close() }
     }
 
