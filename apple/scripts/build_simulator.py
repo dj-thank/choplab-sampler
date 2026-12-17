@@ -81,12 +81,31 @@ def verify_app(app: Path) -> dict:
             "composeResourceFiles": len(resources), "platform": "iOS Simulator", "architecture": "arm64",
             **verify_notices(app)}
 
-def launch(device: str, container: Path, profile: str, phase: str) -> dict:
+def launch_pid(output: str, previous: int | None = None) -> int:
+    match = re.fullmatch(re.escape(BUNDLE) + r":\s+([1-9][0-9]{0,8})", output.strip())
+    if match is None or int(match[1]) == previous:
+        raise RuntimeError("Simulator did not report a new app process")
+    return int(match[1])
+
+
+def require_running(pid: int, phase: str) -> None:
+    try:
+        os.kill(pid, 0)  # Probe existence only. simctl owns the process lifecycle.
+    except OSError as error:
+        raise RuntimeError(f"Simulator app exited during {phase}") from error
+
+
+def launch(device: str, container: Path, profile: str, phase: str,
+           previous: int | None = None) -> tuple[dict, int]:
     token = str(uuid.uuid4())
     env = dict(os.environ, SIMCTL_CHILD_CHOPLAB_SIMULATOR_SMOKE_TOKEN=token,
                SIMCTL_CHILD_CHOPLAB_APP_ACCEPTANCE_PROFILE=profile,
                SIMCTL_CHILD_CHOPLAB_APP_ACCEPTANCE_PHASE=phase)
-    run("xcrun", "simctl", "launch", "--terminate-running-process", device, BUNDLE, env=env)
+    if previous is not None:
+        require_running(previous, "pre-relaunch")
+    launched = run("xcrun", "simctl", "launch", "--terminate-running-process", device, BUNDLE,
+                   env=env, stdout=subprocess.PIPE)
+    pid = launch_pid(launched.stdout, previous)
     receipt = container / "Documents" / ".simulator-smoke.json"
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
@@ -106,8 +125,9 @@ def launch(device: str, container: Path, profile: str, phase: str) -> dict:
                 capability = value.get("audioCapability")
                 if not isinstance(capability, dict) or not capability.get("stage"):
                     raise RuntimeError("The app did not record its actual audio capability")
+                require_running(pid, phase)
                 return {key: value[key] for key in ("padCount", "stage", "outputAttached", "schemaVersion",
-                        "driverPhase", "driverFault", "audioCapability", "livePlayback", "physicalSoundVerified", "studioAcceptance")}
+                        "driverPhase", "driverFault", "audioCapability", "livePlayback", "physicalSoundVerified", "studioAcceptance")}, pid
         time.sleep(0.5)
     raise RuntimeError("The app did not compose a ready editor within its deadline")
 
@@ -158,18 +178,19 @@ def main() -> None:
     run("xcrun", "simctl", "install", args.device, str(app))
     container = Path(read("xcrun", "simctl", "get_app_container", args.device, BUNDLE, "data"))
     profile = uuid.uuid4().hex
-    report["firstLaunch"] = launch(args.device, container, profile, "first")
+    report["firstLaunch"], first_pid = launch(args.device, container, profile, "first")
     (evidence / "app-capabilities.json").write_text(json.dumps({"firstLaunch": report["firstLaunch"]}, indent=2) + "\n", encoding="utf-8")
     verify_capability(report["firstLaunch"])
     verify_studio(report["firstLaunch"], "first")
     run("xcrun", "simctl", "io", args.device, "screenshot", str(evidence / "ipad-editor.png"))
-    run("xcrun", "simctl", "terminate", args.device, BUNDLE)
-    report["relaunch"] = launch(args.device, container, profile, "relaunch")
+    report["relaunch"], second_pid = launch(args.device, container, profile, "relaunch", first_pid)
+    report["distinctProcessesVerified"] = first_pid != second_pid
     (evidence / "app-capabilities.json").write_text(json.dumps({key: report[key] for key in ("firstLaunch", "relaunch")}, indent=2) + "\n", encoding="utf-8")
     verify_capability(report["relaunch"])
     verify_studio(report["relaunch"], "relaunch")
     if report["firstLaunch"]["studioAcceptance"]["originalHash"] != report["relaunch"]["studioAcceptance"]["originalHash"]:
         raise RuntimeError("Original bytes changed across actual app restart")
+    require_running(second_pid, "post-relaunch")
     run("xcrun", "simctl", "terminate", args.device, BUNDLE)
     package = ROOT / "dist/ChopLab-iPad-Simulator.zip"
     with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:

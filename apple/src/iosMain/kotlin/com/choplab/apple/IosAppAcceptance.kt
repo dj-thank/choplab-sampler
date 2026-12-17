@@ -112,8 +112,8 @@ private suspend fun runAppAcceptance(host: IosBackend, mode: AppAcceptanceMode, 
         96_000, bits = 24, tailMode = ExportTailMode.EXACT), PlaybackTarget.Arrangement()), Operation.EXPORT)
     val wav = FileReader(exported).use { IosWav.read(it.asInput()) }
     check(wav.info.bits == 24 && wav.info.frames == 96_000L)
-    check(wav.samples.filterIndexed { i, _ -> i % 2 == 0 }.any { it > .01f })
-    check(wav.samples.filterIndexed { i, _ -> i % 2 == 1 }.any { it < -.01f })
+    check((wav.samples.indices step 2).any { wav.samples[it] > .01f })
+    check((1 until wav.samples.size step 2).any { wav.samples[it] < -.01f })
     stage("autosave")
     host.flushAutosave()
     check(!host.persistenceFailure.value)

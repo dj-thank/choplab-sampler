@@ -22,6 +22,20 @@ class StudioGuards(unittest.TestCase):
                     "newUndoRedoAfterRestart": phase == "relaunch", "livePlayback": "verified-real-output",
                     "physicalSoundVerified": False}}
 
+    def test_relaunch_must_report_a_new_process_for_the_expected_app(self):
+        self.assertEqual(456, package.launch_pid(package.BUNDLE + ": 456\n", previous=123))
+        for output in ("", "other.app: 456", package.BUNDLE + ": 123", package.BUNDLE + ": 0",
+                       package.BUNDLE + ": -1", package.BUNDLE + ": 456\nother: 123"):
+            with self.subTest(output=output), self.assertRaises(RuntimeError):
+                package.launch_pid(output, previous=123)
+
+    def test_dead_first_process_cannot_be_hidden_by_a_successful_relaunch(self):
+        with patch.object(package.os, "kill", side_effect=ProcessLookupError) as probe, patch.object(package, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "exited during pre-relaunch"):
+                package.launch("simulator", Path("."), "fixture", "relaunch", 123)
+            probe.assert_called_once_with(123, 0)
+            run.assert_not_called()
+
     def test_both_process_phases_require_actual_studio_results(self):
         for phase in ("first", "relaunch"):
             package.verify_studio(self.fixture(phase), phase)
