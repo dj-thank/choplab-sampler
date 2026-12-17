@@ -197,6 +197,42 @@ class PersistenceTest {
         assertEquals(3L, autosave.recover()!!.revision)
     }
 
+    @Test fun recoveryStopsAtFirstVerifiedGenerationButProtectionVisitsAllThreeSlots() {
+        val root = directory()
+        try {
+            val inspected = mutableListOf<String>()
+            val codec = object : OriginalAudioDecoder {
+                override fun inspect(path: Path, hash: String, cancelled: () -> Boolean): WavInfo {
+                    inspected += hash
+                    return WavInfo(48_000, 2, 2, 32, true)
+                }
+                override fun decode(path: Path, hash: String, cancelled: () -> Boolean): WavAudio = error("No PCM required")
+            }
+            val assets = FileAssetStore(root.resolve("assets"), decoder = codec)
+            val saves = AutosaveStore(root.resolve("documents"), assets)
+            val items = (1..4).map { n ->
+                val bytes = "encoded-$n".toByteArray()
+                val asset = Asset(sha256(bytes), "flac", bytes.size.toLong(), 48_000, 2, 2, "fixture.flac")
+                assertTrue(saves.save(Fixtures.project(asset), n.toLong(), mapOf(asset.hash to bytes)))
+                asset
+            }
+            inspected.clear()
+            assertEquals(4L, saves.recover()!!.revision)
+            assertEquals(listOf(items.last().hash), inspected)
+            inspected.clear()
+            assertFalse(saves.save(Fixtures.project(items.last()), 4))
+            assertEquals(listOf(items.last().hash), inspected)
+            assertEquals(items.drop(1).map { it.hash }.toSet(), saves.protectedAssets())
+
+            val newest = items.last()
+            Files.write(assets.directory.resolve("${newest.hash}.flac"), ByteArray(newest.byteCount.toInt()))
+            inspected.clear()
+            assertEquals(3L, saves.recover()!!.revision)
+            assertEquals(listOf(items[2].hash), inspected)
+            assertEquals(setOf(items[1].hash, items[2].hash), saves.protectedAssets())
+        } finally { root.toFile().deleteRecursively() }
+    }
+
     @Test fun interruptedAutosaveKeepsPriorDocumentAndPublishedAssetForRetry() {
         val root = directory(); val assets = FileAssetStore(root.resolve("assets"))
         val initial = AutosaveStore(root.resolve("documents"), assets)
