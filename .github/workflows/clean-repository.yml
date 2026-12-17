@@ -98,6 +98,8 @@ jobs:
             :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousEditorTest \
               --tests com.choplab.ui.AccessibilityFollowupTest --tests com.choplab.ui.ContinuousKeyboardAccessibilityTest \
             :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
+              --tests com.choplab.desktop.next.NextProfileLeaseTest --tests com.choplab.desktop.next.NextStartupTest \
+              --tests com.choplab.desktop.next.JavaSoundMicInputTest --tests com.choplab.desktop.next.NextMacAudioTest \
             :desktop:installDist
           test -z "$(git status --porcelain)"
       - name: Upload the verified Git bundle and source snapshot

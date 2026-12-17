@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.check_repo import contains_personal_path, structural_findings
+from scripts.check_repo import contains_personal_path, markdown_findings, structural_findings
 
 
 class RepositoryCheckTest(unittest.TestCase):
@@ -27,6 +27,20 @@ class RepositoryCheckTest(unittest.TestCase):
 
     def test_valid_fixture_passes(self):
         self.assertEqual([], structural_findings(self.root))
+
+    def test_local_links_check_case_and_headings_without_following_external_urls(self):
+        documents = {
+            "README.md": "[Intro](docs/Intro.md#macで試す) [again](docs/Intro.md#macで試す-1)\n"
+                         "[URL](https://example.org/)\n```md\n[example](missing.md)\n```",
+            "docs/Intro.md": "# Macで試す\n## Macで試す\n[home](../README.md) [file](audio%20test.txt)",
+        }
+        files = set(documents) | {"docs/audio test.txt"}
+        self.assertEqual([], markdown_findings(documents, files))
+        documents["README.md"] += "\n[wrong case](docs/intro.md) [old](docs/Intro.md#removed)"
+        findings = markdown_findings(documents, files)
+        self.assertEqual(2, len(findings))
+        self.assertIn("docs/intro.md", findings[0])
+        self.assertIn("#removed", findings[1])
 
     def test_tampered_wrapper_is_rejected(self):
         (self.root / 'gradle/wrapper/gradle-wrapper.jar').write_bytes(b'tampered')

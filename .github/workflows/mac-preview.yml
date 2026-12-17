@@ -121,6 +121,12 @@ jobs:
         run: |
           ./gradlew --no-daemon --stacktrace \
             :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
+            --tests com.choplab.desktop.next.JavaSoundMicInputTest \
+            --tests com.choplab.desktop.next.NextMacAudioTest \
+            --tests com.choplab.desktop.next.NextStartupTest \
+            --tests com.choplab.desktop.next.NextProfileLeaseTest \
+            --tests com.choplab.desktop.next.NextQuickStartHostTest \
+            --tests com.choplab.desktop.next.NextDesktopFilesTest \
             :desktop:prepareMacAudioTools :desktop:packageMacLinkedPreview
 
       - name: Archive and check the app, manifest and installer

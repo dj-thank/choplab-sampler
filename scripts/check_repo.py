@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import sys
+from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 
 WRAPPER_SHA256 = "238e777fcddd7e34f9708186085def2abd6e08e658505b38718d79d74c21abd5"
@@ -56,6 +58,48 @@ def structural_findings(root: Path) -> list[str]:
     return findings
 
 
+def markdown_findings(documents: dict[str, str], files: set[str]) -> list[str]:
+    """Check local inline links against the case-sensitive Git tree on every host."""
+    anchors = {}
+    links = []
+    for name, content in documents.items():
+        headings = anchors[name] = set()
+        fence = None
+        for number, line in enumerate(content.splitlines(), 1):
+            marker = re.match(r"^\s*(`{3,}|~{3,})", line)
+            if marker:
+                if not fence:
+                    fence = marker[1]
+                elif marker[1].startswith(fence):
+                    fence = None
+                continue
+            if fence:
+                continue
+            heading = re.match(r"^ {0,3}#{1,6}\s+(.+)", line)
+            if heading:
+                slug = re.sub(r"[^\w -]", "", heading[1].strip().lower()).replace(" ", "-")
+                key, suffix = slug, 0
+                while key in headings:
+                    suffix += 1
+                    key = f"{slug}-{suffix}"
+                headings.add(key)
+            for match in re.finditer(r"""\]\((<[^>]+>|[^()\s]+)(?:\s+["'][^)]*["'])?\)""", line):
+                href = match[1].strip("<>")
+                if re.match(r"^(?:[a-zA-Z][\w+.-]*:|//)", href):
+                    continue
+                raw, _, fragment = href.partition("#")
+                path = unquote(raw.partition("?")[0])
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(name), path)) if path else name
+                links.append((name, number, target, unquote(fragment)))
+    findings = []
+    for name, number, target, fragment in links:
+        if target not in files and not any(path.startswith(target + "/") for path in files):
+            findings.append(f"Missing local link in {name}:{number} -> {target}")
+        elif fragment and target in anchors and fragment not in anchors[target]:
+            findings.append(f"Missing heading in {name}:{number} -> {target}#{fragment}")
+    return findings
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--history", action="store_true")
@@ -70,6 +114,9 @@ def main() -> int:
             findings.append(f"Tracked executable must use Git mode 100755: {name}")
     candidates = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                                 cwd=root, check=True, capture_output=True).stdout.split(b"\0")
+    tracked = subprocess.run(["git", "ls-files", "-z", "--cached"], cwd=root, check=True, capture_output=True)
+    files = {item.decode("utf-8") for item in tracked.stdout.split(b"\0") if item}
+    documents = {}
     for raw_name in candidates:
         if not raw_name:
             continue
@@ -79,8 +126,12 @@ def main() -> int:
         if path.suffix.lower() not in {".md", ".py", ".kt", ".kts", ".sh", ".ps1", ".yml", ".yaml", ".json", ".toml", ".properties", ".txt"}:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
+        name = path.relative_to(root).as_posix()
+        if path.suffix.lower() == ".md" and name in files:
+            documents[name] = text
         if contains_personal_path(text):
             findings.append(f"Personal host path in public source: {path.relative_to(root).as_posix()}")
+    findings.extend(markdown_findings(documents, {name for name in files if (root / name).is_file()}))
     for finding in findings:
         print(f"ERROR: {finding}", file=sys.stderr)
     if findings:
