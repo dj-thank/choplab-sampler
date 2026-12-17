@@ -101,6 +101,7 @@ jobs:
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.quit*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aRefusedPadPass*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPassEndedByTheSong*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopPreservesTheWholePass*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopping*' \
               --tests com.choplab.ui.AccessibilityFollowupTest --tests com.choplab.ui.ContinuousKeyboardAccessibilityTest \
             :core:desktopTest --tests com.choplab.core.StudioTest \
