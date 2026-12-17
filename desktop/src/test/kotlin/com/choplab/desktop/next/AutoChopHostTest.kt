@@ -132,9 +132,18 @@ class AutoChopHostTest {
         val host = DesktopEditorPorts(backend) { null }
         val presenter = ContinuousEditorPresenter(backend.studio, scope, host)
         try {
-            until { backend.engine.liveChopOutput() != null && backend.studio.work.value.jobId == null }
+            suspend fun awaitOutput(): LiveChopOutput = withTimeout(15_000) {
+                var sample = backend.engine.liveChopOutput()
+                while (sample == null) {
+                    delay(5)
+                    sample = backend.engine.liveChopOutput()
+                }
+                sample
+            }
+            until { backend.studio.work.value.jobId == null }
+            awaitOutput()
             assertTrue(presenter.dispatch(ContinuousEditorAction.OpenLiveChopTiming))
-            val route = assertNotNull(backend.engine.liveChopOutput()).route
+            val route = awaitOutput().route
             val manual = LiveChopCorrection(LiveChopTimingMode.MANUAL, 37)
             assertTrue(presenter.dispatch(ContinuousEditorAction.SetLiveChopCorrection(route, manual)))
             until { presenter.state.value.liveChopTiming.correction == manual }
@@ -143,8 +152,8 @@ class AutoChopHostTest {
             assertTrue(presenter.dispatch(ContinuousEditorAction.OpenLiveChopTiming))
             until { presenter.state.value.liveChopTiming.open }
             contend.set(false)
-            until { backend.engine.liveChopOutput() != null }
-            val recovered = assertNotNull(backend.engine.liveChopOutput())
+            // Keep the successful sample. A second independent read can legitimately be busy.
+            val recovered = awaitOutput()
             assertEquals(route, recovered.route, "The session, engine, clock, format and buffer did not change")
             assertTrue(collisions.get() >= 3, "All three coherent sampling attempts must have collided")
             assertEquals(before, backend.studio.document.value)
