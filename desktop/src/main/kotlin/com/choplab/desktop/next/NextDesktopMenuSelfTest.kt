@@ -5,6 +5,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import com.choplab.desktop.applyMacOsHostProperties
 import com.choplab.ui.*
+import com.choplab.ui.onboarding.QuickStartController
+import com.choplab.ui.onboarding.QuickStartGuide
 import java.awt.event.ActionEvent
 import java.util.Locale
 import kotlinx.coroutines.*
@@ -19,13 +21,17 @@ object NextDesktopMenuSelfTest {
         var assertions = 0
         application(exitProcessOnExit = false) {
             var recording by remember { mutableStateOf(false) }
-            var dialogOpen by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
+            val guide = remember { QuickStartController(scope, false, { true }, {}) }
+            DisposableEffect(guide) { onDispose { guide.close() } }
             val actions = remember { mutableListOf<ContinuousEditorAction>() }
             val state = ContinuousEditorState(capabilities = ContinuousCapability.entries.toSet(), canUndo = true, canRedo = true,
                 recordingSource = recording)
             Window(onCloseRequest = ::exitApplication, title = "ChopLab isolated menu acceptance",
                 state = rememberWindowState(width = 640.dp, height = 480.dp)) {
-                MenuBar { NextDesktopMenus(state, false, actions::add, dialogOpen = dialogOpen) }
+                val help by guide.state.collectAsState()
+                QuickStartGuide(guide, true, {}, { actions += ContinuousEditorAction.StopAll })
+                MenuBar { NextDesktopMenus(state, false, actions::add, dialogOpen = help.open) }
                 LaunchedEffect(window) {
                     try {
                         suspend fun awaitMenus(condition: () -> Boolean) = withTimeout(10_000) {
@@ -62,18 +68,21 @@ object NextDesktopMenuSelfTest {
                         recording = false
                         awaitMenus { enabled(0, 0) && enabled(1, 0) }
                         assertions++
-                        dialogOpen = true
+                        guide.open()
                         awaitMenus { !enabled(0, 0) && !enabled(1, 0) }
                         check(!enabled(0, 6)); assertions++
                         click(2, 0); check(actions.last() == ContinuousEditorAction.StopAll); assertions++
                         check(!enabled(1, 1)); assertions++
+                        guide.dismiss()
+                        awaitMenus { enabled(0, 0) && enabled(1, 0) }
+                        check(enabled(0, 6)); assertions++
                     } catch (error: Throwable) { failure = error }
                     finally { exitApplication() }
                 }
             }
         }
         failure?.let { throw it }
-        check(assertions == 23)
+        check(assertions == 24)
         println("""{"status":"LOCAL_PASS","scope":"owned-native-desktop-menus","locale":"${args[0]}","assertions":$assertions,"audioStarted":false}""")
     }
 }

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -170,7 +171,9 @@ def verify(app, java_home, manifest_path=None, microphone=False):
         for iteration in range(2):
             marker = directory / f'window-{iteration}.txt'
             # JAVA_TOOL_OPTIONS supports quoted option values, including temp roots containing spaces.
-            options = [f'-Duser.home={profile}', '-Dchoplab.silentSmoke=true', '-Dchoplab.expectNextMenus=true', f'-javaagent:{agent}={marker}']
+            cleanup = uuid.uuid4().hex
+            options = [f'-Duser.home={profile}', f'-Djava.io.tmpdir={directory}', '-Dchoplab.silentSmoke=true',
+                       f'-Dchoplab.cleanupToken={cleanup}', '-Dchoplab.expectNextMenus=true', f'-javaagent:{agent}={marker}']
             launch_environment = dict(environment, JAVA_TOOL_OPTIONS=' '.join('"' + option + '"' for option in options))
             result = run(app / 'Contents/MacOS/ChopLab NEXT', environment=launch_environment)
             if not marker.is_file() or 'NATIVE_WINDOW_RESPONSIVE' not in result.stdout:
@@ -179,6 +182,8 @@ def verify(app, java_home, manifest_path=None, microphone=False):
                 raise RuntimeError('Packaged editor did not connect native menus and file drop')
             if 'Exception in thread' in result.stdout + result.stderr:
                 raise RuntimeError('Uncaught exception during native lifecycle')
+            if not (directory / f'next-cleanup-{cleanup}.ok').is_file():
+                raise RuntimeError('Packaged editor exited before completing session cleanup')
             verify_document(target, expected)
         print(json.dumps({'status': 'LOCAL_PASS', 'scope': 'packaged-next-native-lifecycle',
                           'source': manifest['source'], 'packageFiles': len(manifest['files']),

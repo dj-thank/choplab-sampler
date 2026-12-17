@@ -9,11 +9,25 @@ import kotlin.test.*
 
 class NextStartupTest {
     @Test fun classifiesRecoveryAccessStorageAndUnknownWithoutExposingExceptionText() {
+        assertEquals(NextStartupFailure.IN_USE, nextStartupFailure(NextProfileInUse()))
         assertEquals(NextStartupFailure.RECOVERY, nextStartupFailure(AutosaveRecoveryException()))
         assertEquals(NextStartupFailure.ACCESS, nextStartupFailure(IllegalStateException("wrapper", AccessDeniedException("private"))))
         assertEquals(NextStartupFailure.ACCESS, nextStartupFailure(SecurityException("private")))
         assertEquals(NextStartupFailure.STORAGE, nextStartupFailure(FileSystemException("private", null, "No space left")))
         assertEquals(NextStartupFailure.OTHER, nextStartupFailure(IllegalStateException("private")))
+    }
+
+    @Test fun cleanupReleasesEveryOwnerAndReportsTheOriginalFailure() {
+        val events = mutableListOf<Int>()
+        val first = java.io.IOException("first")
+        val second = IllegalStateException("second")
+        val reported = assertFailsWith<java.io.IOException> {
+            closeNextSession({ events.add(1); throw first }, { events.add(2) },
+                { events.add(3); throw second }, { events.add(4) })
+        }
+        assertSame(first, reported)
+        assertSame(second, reported.suppressed.single())
+        assertEquals(listOf(1, 2, 3, 4), events)
     }
 
     @Test fun showingFolderDoesNotRetryAndOnlyExplicitRetryStartsAgain() {
@@ -22,6 +36,40 @@ class NextStartupTest {
         val value = recoverNextStartup({ if (++starts == 1) throw AccessDeniedException("profile") else "ready" },
             { assertEquals(NextStartupFailure.ACCESS, it); choices.removeFirst() }, { shown++; assertEquals(1, starts) })
         assertEquals("ready", value); assertEquals(2, starts); assertEquals(1, shown)
+    }
+
+    @Test fun onlyOneActiveBackendMayScanUnfinishedRecordingsInTheSameProfile() {
+        val root = Files.createTempDirectory("next-owner-")
+        fun open() = NextBackend.create(root, sinkFactory = { error("No native output") }, microphone = { null })
+        try {
+            open().use {
+                val scratch = Files.createDirectories(root.resolve("voice-scratch"))
+                val recording = Files.write(scratch.resolve("take-current.wav"), byteArrayOf(1, 3, 5))
+                try {
+                    assertFailsWith<NextProfileInUse> { open().close() }
+                    assertFailsWith<NextProfileInUse> { NextProfileLease.acquire(root.resolve(".")).close() }
+                    assertContentEquals(byteArrayOf(1, 3, 5), Files.readAllBytes(recording))
+                    NextProfileLease.acquire(root.resolve("other")).close()
+                } finally { Files.delete(recording) }
+            }
+            open().close()
+            assertEquals(0L, Files.size(root.resolve(NextProfileLease.FILE_NAME)))
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun failedStartupReleasesOwnershipAndNeverOverwritesANonemptyLock() {
+        val root = Files.createTempDirectory("next-owner-fault-")
+        try {
+            val marker = Files.writeString(root.resolve(NextProfileLease.FILE_NAME), "preserve")
+            assertFailsWith<java.io.IOException> { NextProfileLease.acquire(root).close() }
+            assertEquals("preserve", Files.readString(marker))
+            Files.delete(marker)
+            val damaged = Files.createDirectories(root.resolve("autosave")).resolve("autosave.0.json")
+            Files.writeString(damaged, "{ invalid")
+            assertFailsWith<AutosaveRecoveryException> { NextBackend.create(root, { error("No audio") }).close() }
+            NextProfileLease.acquire(root).close()
+            assertEquals("{ invalid", Files.readString(damaged))
+        } finally { root.toFile().deleteRecursively() }
     }
 
     @Test fun damagedRealAutosaveOffersRecoveryWithoutStartingAudioOrChangingSavedBytes() {

@@ -7,6 +7,8 @@ import com.choplab.core.model.Project
 import com.choplab.jvm.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -33,6 +35,7 @@ class NextFileLocations {
  */
 class NextBackend private constructor(private val shared: EditorBackend, val files: NextFileLocations, val voice: VoiceTakes,
     val systemAudio: com.choplab.ui.SystemAudioCapture?, private val decoder: DesktopOriginalAudioDecoder,
+    private val profileLease: NextProfileLease,
     internal val windowsAudio: NextWindowsAudio? = null, internal val macAudio: NextMacAudio? = null) : AutoCloseable {
     val autoChop: com.choplab.core.chop.AutoChopPort get() = shared.autoChop
     val studio: Studio get() = shared.studio
@@ -136,12 +139,24 @@ class NextBackend private constructor(private val shared: EditorBackend, val fil
         initialDownloadBytes = if (com.choplab.desktop.separation.defaultSeparatorModelStore().isInstalled()) 0
             else com.choplab.sampler.separation.SeparatorSpec.MODEL_BYTES)
 
+    private val shutdownLock = Mutex()
+    private var closed = false
+
     /** [flush] is false only after the user chose to close without the final autosave. A take still recording is sealed for explicit recovery. */
-    suspend fun shutdown(flush: Boolean = true) {
-        macAudio?.cancelOpening()
-        try { systemAudio?.close() } finally { try { voice.close() } finally {
-            try { shared.shutdown(flush) } finally { windowsAudio?.close() }
-        } }
+    suspend fun shutdown(flush: Boolean = true) = withContext(NonCancellable) {
+        shutdownLock.withLock {
+            if (closed) return@withLock
+            closed = true
+            try {
+                macAudio?.cancelOpening()
+                try { systemAudio?.close() } finally {
+                    try { voice.close() } finally {
+                        try { shared.shutdown(flush) } finally { windowsAudio?.close() }
+                    }
+                }
+            } finally { profileLease.close() }
+            Unit
+        }
     }
     override fun close() = runBlocking { shutdown() }
 
@@ -154,9 +169,24 @@ class NextBackend private constructor(private val shared: EditorBackend, val fil
 
         internal fun createWithRoutes(directory: Path, sinkFactory: (() -> AudioSink)? = null,
             microphone: (suspend () -> MicInput?)? = null, windows: NextWindowsAudio? = null, mac: NextMacAudio? = null): NextBackend {
+            val lease = try { NextProfileLease.acquire(directory) } catch (failure: Throwable) {
+                try { windows?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+                throw failure
+            }
+            return try {
+                openProfile(directory, lease, sinkFactory, microphone, windows, mac)
+            } catch (failure: Throwable) {
+                try { windows?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+                try { lease.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+                throw failure
+            }
+        }
+
+        private fun openProfile(directory: Path, lease: NextProfileLease, sinkFactory: (() -> AudioSink)?,
+            microphone: (suspend () -> MicInput?)?, windows: NextWindowsAudio?, mac: NextMacAudio?): NextBackend {
             val files = NextFileLocations()
             val decoder = DesktopOriginalAudioDecoder()
-            val shared = try { EditorBackend.create(directory,
+            val shared = EditorBackend.create(directory,
                 engine = { compiler -> JavaSoundEnginePort(compiler, sinkFactory ?: windows?.let { it::openOutput } ?: mac?.let { it::openOutput } ?: { JavaSoundSink.open() }) },
                 files = { assets, compiler ->
                     val original = OriginalAudioImportPort(assets, files::resolve, decoder)
@@ -167,14 +197,13 @@ class NextBackend private constructor(private val shared: EditorBackend, val fil
                         }
                     }
                     HostFileServices(named,
-                    FileProjectPort(assets, files::resolve), WavExportPort(compiler, files::resolve), FileStemExportPort(compiler, files::resolve)) }, decoder = decoder) }
-                catch (failure: Throwable) { try { windows?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }; throw failure }
+                        FileProjectPort(assets, files::resolve), WavExportPort(compiler, files::resolve), FileStemExportPort(compiler, files::resolve))
+                }, decoder = decoder)
             val voice = try { VoiceTakes(shared.assets, directory.resolve("voice-scratch"), durableTakes = true,
                 recoveredProject = shared.studio.document.value.project, recoveredRevision = shared.studio.document.value.revision, cancelNativeOpening = { mac?.cancelOpening() },
                 microphone = microphone ?: { when { windows != null -> windows.openMicrophone(); mac != null -> mac.openMicrophone(); else -> JavaSoundMicInput.open() } }) }
                 catch (failure: Throwable) {
                     try { runBlocking { shared.shutdown(flush = false) } } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
-                    try { windows?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
                     throw failure
                 }
             val system = try { when {
@@ -184,10 +213,9 @@ class NextBackend private constructor(private val shared: EditorBackend, val fil
             } } catch (failure: Throwable) {
                 try { runBlocking { voice.close() } } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
                 try { runBlocking { shared.shutdown(flush = false) } } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
-                try { windows?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
                 throw failure
             }
-            return NextBackend(shared, files, voice, system, decoder, windows, mac)
+            return NextBackend(shared, files, voice, system, decoder, lease, windows, mac)
         }
 
         fun patternFrames(project: Project, pattern: Pattern): Int = EditorBackend.patternFrames(project, pattern)

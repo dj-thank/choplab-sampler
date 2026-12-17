@@ -150,7 +150,10 @@ try {
     $start.Environment['TEMP'] = $temporary
     $start.Environment['TMP'] = $temporary
     $start.Environment['JAVA_TOOL_OPTIONS'] = "-Duser.home=`"$profileRoot`" -Djava.io.tmpdir=`"$temporary`""
-    if ($SilentAudio) { $start.Environment['JAVA_TOOL_OPTIONS'] += ' -Dchoplab.silentSmoke=true' }
+    if ($SilentAudio) {
+        $cleanupToken = [guid]::NewGuid().ToString('N')
+        $start.Environment['JAVA_TOOL_OPTIONS'] += " -Dchoplab.silentSmoke=true -Dchoplab.cleanupToken=$cleanupToken"
+    }
     $process = [Diagnostics.Process]::Start($start)
     $owned.Add([pscustomobject]@{ Process = $process; StartedAt = $process.StartTime.ToUniversalTime() })
     $stdoutTask = $process.StandardOutput.ReadToEndAsync()
@@ -189,6 +192,9 @@ try {
         $exitCode = $owner.Process.ExitCode
         if ($null -eq $exitCode) { throw "Exit code unavailable for owned packaged process $($owner.Process.Id)" }
         if ($exitCode -ne 0) { throw "Owned packaged process $($owner.Process.Id) exited with $exitCode" }
+    }
+    if ($SilentAudio -and -not (Test-Path -LiteralPath (Join-Path $temporary "next-cleanup-$cleanupToken.ok") -PathType Leaf)) {
+        throw 'Packaged editor exited before completing session cleanup'
     }
     $passed = $true
 } catch {

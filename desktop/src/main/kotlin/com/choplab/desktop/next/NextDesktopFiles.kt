@@ -42,29 +42,30 @@ internal fun installNextFileDrop(
     window: Window,
     state: () -> ContinuousEditorState,
     files: NextFileLocations,
+    canEdit: () -> Boolean,
     onAction: (ContinuousEditorAction) -> Unit,
     rejected: () -> Unit,
 ): AutoCloseable {
     val previous = window.dropTarget
     val target = DropTarget(window, DnDConstants.ACTION_COPY, object : DropTargetAdapter() {
         override fun dragEnter(event: DropTargetDragEvent) {
-            if (event.isDataFlavorSupported(DataFlavor.javaFileListFlavor) && window.ownedWindows.none { it.isVisible } &&
+            if (canEdit() && event.isDataFlavorSupported(DataFlavor.javaFileListFlavor) && window.ownedWindows.none { it.isVisible } &&
                 (canUseNextFile(state(), ContinuousCapability.IMPORT_AUDIO) || canUseNextFile(state(), ContinuousCapability.OPEN_PROJECT)))
                 event.acceptDrag(DnDConstants.ACTION_COPY)
             else event.rejectDrag()
         }
         override fun drop(event: DropTargetDropEvent) {
-            if (!event.isDataFlavorSupported(DataFlavor.javaFileListFlavor) || window.ownedWindows.any { it.isVisible }) {
+            if (!canEdit() || !event.isDataFlavorSupported(DataFlavor.javaFileListFlavor) || window.ownedWindows.any { it.isVisible }) {
                 event.rejectDrop(); return
             }
             event.acceptDrop(DnDConstants.ACTION_COPY)
             val accepted = runCatching {
                 val selected = nextDroppedFile(event.transferable.getTransferData(DataFlavor.javaFileListFlavor) as? List<*> ?: emptyList<Any>())
-                if (selected == null || !canUseNextFile(state(), selected.capability)) false
+                if (!canEdit() || selected == null || !canUseNextFile(state(), selected.capability)) false
                 else { onAction(selected.action(files)); true }
             }.getOrDefault(false)
             event.dropComplete(accepted)
-            if (!accepted) rejected()
+            if (!accepted && canEdit()) rejected()
         }
     }, true)
     return AutoCloseable { if (window.dropTarget === target) window.dropTarget = previous }
