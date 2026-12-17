@@ -343,9 +343,43 @@ class EditorBackendTest {
         } finally { first.shutdown() }
         val second = EditorBackend.create(profile, ::silentEngine, CountingFiles()::services)
         try {
+            waitUntil { second.studio.work.value.preparationId == null }
             assertEquals(saved.project, second.studio.document.value.project)
             assertEquals(saved.revision, second.studio.document.value.revision)
+            assertFalse(second.studio.document.value.padAudioPending)
+            assertFalse(second.studio.document.value.canUndo)
+            assertEquals(saved.revision, second.engine.snapshot().programRevision)
         } finally { second.shutdown() }
+
+        // On the first tap after a cold start, no intervening edit should be needed to hear PAD 1.
+        val heard = java.util.concurrent.atomic.AtomicBoolean(false)
+        val third = EditorBackend.create(profile, { compiler ->
+            StreamingEnginePort(compiler, { object : AudioSink {
+                override val encoding = SinkEncoding.FLOAT32
+                override fun write(bytes: ByteArray, offset: Int, length: Int): Int {
+                    if (!heard.get()) {
+                        for (index in offset until offset + length step 4) {
+                            val bits = (bytes[index].toInt() and 255) or ((bytes[index + 1].toInt() and 255) shl 8) or
+                                ((bytes[index + 2].toInt() and 255) shl 16) or (bytes[index + 3].toInt() shl 24)
+                            if (kotlin.math.abs(Float.fromBits(bits)) > .0001f) { heard.set(true); break }
+                        }
+                    }
+                    java.util.concurrent.locks.LockSupport.parkNanos(length.toLong() / 8 * 1_000_000_000L / 48_000)
+                    return length
+                }
+                override fun close() = Unit
+            } })
+        }, CountingFiles()::services)
+        try {
+            waitUntil { third.engine.status.value.phase == DriverPhase.ATTACHED && third.studio.work.value.preparationId == null }
+            assertFalse(third.studio.document.value.padAudioPending)
+            assertFalse(third.engine.snapshot().playing)
+            assertFalse(heard.get(), "Recovery must not start playback")
+            assertTrue(third.studio.dispatch(Action.Trigger(0)).accepted)
+            waitUntil { heard.get() }
+            assertEquals(saved.revision, third.studio.document.value.revision)
+            assertFalse(third.studio.document.value.canUndo)
+        } finally { third.shutdown(); dir.toFile().deleteRecursively() }
     }
 
     @Test fun firstEditAfterRecoveryAutosavesWithoutASecondActionOrFlush() = runBlocking<Unit> {

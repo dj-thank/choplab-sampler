@@ -73,6 +73,9 @@ class AppleStudioFlowTest {
             host = IosBackend.create("$directory/profile")
             try {
                 inspectOutput(host, "restart")
+                withTimeout(15_000) { host.studio.work.first { it.preparationId == null } }
+                assertFalse(host.studio.document.value.padAudioPending)
+                assertEquals(host.studio.document.value.revision, host.engine.snapshot().programRevision)
                 assertEquals(saved, host.studio.document.value.project)
                 assertFalse(host.studio.document.value.canUndo)
                 edit(host, Intent.Rename("Changed after restart"))

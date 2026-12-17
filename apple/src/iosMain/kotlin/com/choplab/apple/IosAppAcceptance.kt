@@ -89,6 +89,11 @@ private suspend fun runAppAcceptance(host: IosBackend, mode: AppAcceptanceMode, 
         check(studio.document.value.project.title == "App acceptance fixture")
         check(!studio.document.value.canUndo)
         val restored = studio.document.value.project
+        withTimeout(15_000) { studio.work.first { it.preparationId == null } }
+        check(!studio.document.value.padAudioPending && studio.document.value.revision == host.engine.snapshot().programRevision)
+        check(!host.engine.snapshot().playing && !studio.document.value.canUndo)
+        check(studio.dispatch(Action.Trigger(0)).accepted)
+        check(studio.dispatch(Action.Stop).accepted)
         stage("reopen")
         completeAppOperation(studio, Action.Open(host.files.register(HostFile(savedPath, "fixture.choplab"))), Operation.OPEN)
         check(studio.document.value.project == restored)

@@ -99,7 +99,7 @@ internal class IosBackend private constructor(
             try {
                 val services = Services(assets, IosImportPort(assets, files), IosProjectPort(assets, files), IosExportPort(compiler, files, pcm), engine)
                 progress?.invoke("studio-init")
-                val studio = Studio(jobs, services, recovered?.project ?: Project(), recovered?.revision ?: 0)
+                val studio = Studio(jobs, services, recovered?.project ?: Project(), recovered?.revision ?: 0, restorePadAudio = recovered != null)
                 return IosBackend(studio, engine, assets, pcm, IosRendering(assets, pcm), IosSourceAudition(engine, pcm, jobs), files,
                     directory, autosave, jobs, recovered?.revision, preserved)
             } catch (failure: Throwable) {

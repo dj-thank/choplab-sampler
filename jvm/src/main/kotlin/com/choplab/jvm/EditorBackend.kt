@@ -255,7 +255,7 @@ class EditorBackend private constructor(
                 val services = files(assets, compiler)
                 val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scope = it }
                 val studio = Studio(jobs, Services(assets, services.importer, services.projects, services.exporter, output, services.stems),
-                    recovered?.project ?: Project(), recovered?.revision ?: 0)
+                    recovered?.project ?: Project(), recovered?.revision ?: 0, restorePadAudio = recovered != null)
                 return EditorBackend(studio, output, assets, pcm, jobs, SourceAuditionController(output, pcm, jobs), services.stems != null, autosave, decoder, recovered?.revision)
             } catch (failure: Throwable) {
                 scope?.cancel()
