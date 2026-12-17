@@ -14,6 +14,46 @@ class ArrangementContractTest {
         if (i % 2 == 0) value else -value / 2
     })
 
+    @Test fun offlineBlocksKeepTiedStartsAndExcludeFinishedOrFuturePageWindows() {
+        val resident = source(64)
+        val pages = PagedPcm(256, pageFrames = 256, maximumPages = 4)
+        assertTrue(pages.publish(0, FloatArray(512) { .1f }))
+        val paged = PcmAsset.paged(pages)
+        val clips = listOf(
+            ArrangementClip("later", resident, 15),
+            ArrangementClip("a", paged, 10, 20, 25),
+            ArrangementClip("b", paged, 10, 40, 60),
+            ArrangementClip("first", resident, 0, 0, 10),
+        )
+        val arrangement = Arrangement(clips)
+        assertTrue(arrangement.hasPagedClips)
+        val engine = EngineCore(EngineProgram(arrangement = arrangement), EngineConfig(outputMode = EngineOutputMode.EXPORT))
+        try {
+            engine.controls.offer(EngineCommand.StartSequence(0, 0))
+            fun block(frames: Int, vararg windows: PcmWindow) {
+                assertEquals(OfflinePcmBlock(frames, windows.toList()), engine.prepareOfflineBlock(32))
+                engine.render(FloatArray(frames * 2))
+            }
+            block(10)
+            block(5, PcmWindow(paged, 20, 25), PcmWindow(paged, 40, 45))
+            block(32, PcmWindow(paged, 45, 60))
+            block(32)
+        } finally { engine.close(); pages.close() }
+    }
+
+    @Test fun offlineBoundarySearchMatchesTheLinearScheduleWithSilenceAndSimultaneousClips() {
+        val pcm = source(1)
+        for (count in listOf(0, 1, 2, 31, 32, 257, Arrangement.MAX_CLIPS)) {
+            val clips = List(count) { i -> ArrangementClip("clip-$i", pcm, (i / 16) * 5L) }
+            val arrangement = Arrangement(clips.reversed(), Arrangement.MAX_DURATION_FRAMES)
+            assertFalse(arrangement.hasPagedClips)
+            for (frame in -1L..330L) {
+                assertEquals(clips.count { it.timelineStartFrame <= frame }, arrangement.firstClipAfter(frame))
+            }
+            assertEquals(count, arrangement.firstClipAfter(Arrangement.MAX_DURATION_FRAMES))
+        }
+    }
+
     @Test fun validatesImmutableClipsBoundsAndExplicitSilenceWithoutPadCoercion() {
         val pcm = source()
         val clips = mutableListOf(ArrangementClip("later", pcm, 13, 20, 40, trackIndex = 63),
