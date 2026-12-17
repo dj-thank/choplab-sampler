@@ -8,6 +8,7 @@ MEDIA_POLICY_FILES = (
     "config/mac-media-tool-files-20261015.txt",
     "config/mac-media-tool-files-20261024.txt",
     "config/mac-media-tool-files-20261025.txt",
+    "config/mac-media-tool-files-20261217.txt",
 )
 
 

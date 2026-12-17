@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.install_mac_preview import install_package, require_idle, verify_package
+from scripts.install_mac_preview import install_package, require_idle, verify_for_host, verify_package
 
 
 class MacPreviewInstallTest(unittest.TestCase):
@@ -45,6 +46,43 @@ class MacPreviewInstallTest(unittest.TestCase):
         self.assertEqual(b'new bytes', (self.target / 'audio.jar').read_bytes())
         self.assertEqual(self.manifest.read_bytes(), self.sidecar.read_bytes())
         self.assertEqual(b'keep production', (self.profile / 'private-project').read_bytes())
+
+    def add_plist(self, identifier='com.choplab.sampler.preview.next', minimum='14.10'):
+        info = self.source / 'Contents' / 'Info.plist'
+        info.parent.mkdir(exist_ok=True)
+        data = plistlib.dumps({'CFBundleIdentifier': identifier, 'LSMinimumSystemVersion': minimum})
+        info.write_bytes(data)
+        manifest = json.loads(self.manifest.read_text())
+        manifest['minimum_system_version'] = '14.10'
+        manifest['files']['Contents/Info.plist'] = {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+        self.manifest.write_text(json.dumps(manifest))
+
+    def test_older_macos_refuses_before_install_and_preserves_both_old_files(self):
+        self.old()
+        self.add_plist()
+        before = self.sidecar.read_bytes()
+        with patch('scripts.install_mac_preview.subprocess.check_output', return_value='14.9.1\n'), \
+                self.assertRaisesRegex(RuntimeError, 'Requires macOS 14.10'):
+            self.install(verify=verify_for_host)
+        self.assertEqual(b'old bytes', (self.target / 'audio.jar').read_bytes())
+        self.assertEqual(before, self.sidecar.read_bytes())
+        self.assertFalse((self.destination / '.choplab-install-lock').exists())
+
+    def test_version_components_compare_numerically_and_check_all_three_copies(self):
+        self.add_plist()
+        with patch('scripts.install_mac_preview.subprocess.check_output', return_value='14.10.0\n') as check:
+            self.install(verify=verify_for_host)
+        self.assertEqual(3, check.call_count)
+        self.assert_current()
+
+    def test_wrong_signed_profile_or_system_requirement_and_malformed_host_are_rejected(self):
+        with patch('scripts.install_mac_preview.subprocess.check_output', return_value='unknown'):
+            for changes, error in [({'identifier': 'com.choplab.sampler.preview'}, 'identifier'),
+                                   ({'minimum': '13.0'}, 'disagree'), ({}, 'Invalid macOS')]:
+                self.add_plist(**changes)
+                with self.subTest(changes=changes), self.assertRaisesRegex(RuntimeError, error):
+                    self.install(verify=verify_for_host)
+                self.assertFalse(self.target.exists())
 
     def test_first_install_has_exact_app_and_manifest(self):
         receipt = self.install()

@@ -171,4 +171,4 @@ if __name__ == '__main__':
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument("--audio-only", action="store_true", help="Only local audio codecs and their approved dependencies")
     args = parser.parse_args()
-    prepare(args.out.resolve(), args.audio_only)
+    prepare(args.out.absolute(), args.audio_only)

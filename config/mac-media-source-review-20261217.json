@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 1,
+  "reviewedOn": "2026-12-17",
+  "scope": "Mac preview dependency review against the 40 files observed on Apple Silicon. Seven formulae changed 13 filenames. Eight additional formulae changed archives without a filename change.",
+  "policy": "config/mac-media-tool-files-20261217.txt",
+  "observation": "https://github.com/dj-thank/choplab-sampler/actions/runs/49994058762/job/154104351748",
+  "baseline": "https://github.com/Homebrew/homebrew-core/tree/bed60148717a449139f904b19296f84552eb1a8f",
+  "previousReview": "config/mac-media-source-review-20261025.json",
+  "sources": [
+    {
+      "name": "svt-av1",
+      "version": "4.3.0",
+      "license": "BSD-3-Clause",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/s/svt-av1.rb",
+      "source": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v4.3.0/SVT-AV1-v4.3.0.tar.bz2",
+      "sourceSha256": "9223ce06e6172ad41357ed23b3b00f036e03794b86b0e20ea9ccb3f648b8955d",
+      "abiEvidence": "https://github.com/AOMediaCodec/SVT-AV1/blob/v4.3.0/Source/Lib/CMakeLists.txt#L129-L130",
+      "files": [
+        "libSvtAv1Enc.4.3.0.dylib"
+      ]
+    },
+    {
+      "name": "ffmpeg",
+      "version": "9.1",
+      "license": "GPL-3.0-or-later",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/f/ffmpeg.rb",
+      "source": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+      "sourceSha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
+      "abiEvidence": "https://github.com/FFmpeg/FFmpeg/tree/n9.1",
+      "files": [
+        "libavcodec.63.24.100.dylib",
+        "libavdevice.63.5.100.dylib",
+        "libavfilter.12.8.100.dylib",
+        "libavformat.63.16.100.dylib",
+        "libavutil.61.19.100.dylib",
+        "libswresample.7.6.100.dylib",
+        "libswscale.10.5.100.dylib"
+      ]
+    },
+    {
+      "name": "libnghttp3",
+      "version": "1.19.0",
+      "license": "MIT",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/lib/libnghttp3.rb",
+      "source": "https://github.com/ngtcp2/nghttp3/releases/download/v1.19.0/nghttp3-1.19.0.tar.xz",
+      "sourceSha256": "228e17f5cc3d4de7bfced9912bd09de30e7f45741cc47503cf88d3fa9209e155",
+      "abiEvidence": "https://github.com/ngtcp2/nghttp3/blob/v1.19.0/configure.ac#L45-L47",
+      "files": [
+        "libnghttp3.9.9.1.dylib"
+      ]
+    },
+    {
+      "name": "simdjson",
+      "version": "5.4.1",
+      "license": "Apache-2.0",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/s/simdjson.rb",
+      "source": "https://github.com/simdjson/simdjson/archive/refs/tags/v5.4.1.tar.gz",
+      "sourceSha256": "69441a278d01f834d3af21b6298ed7943afebfd04053b3830d584b2c4149f646",
+      "abiEvidence": "https://github.com/simdjson/simdjson/blob/v5.4.1/CMakeLists.txt#L32-L33",
+      "files": [
+        "libsimdjson.39.0.0.dylib"
+      ]
+    },
+    {
+      "name": "sqlite",
+      "version": "3.55.0",
+      "license": "blessing",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/s/sqlite.rb",
+      "source": "https://www.sqlite.org/2026/sqlite-autoconf-3550000.tar.gz",
+      "sourceSha256": "1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8",
+      "abiEvidence": "https://github.com/sqlite/sqlite/blob/version-3.55.0/VERSION",
+      "files": [
+        "libsqlite3.3.55.0.dylib"
+      ]
+    },
+    {
+      "name": "x265",
+      "version": "4.4",
+      "license": "GPL-2.0-or-later",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/x/x265.rb",
+      "source": "https://github.com/Multicorewareinc/x265/releases/download/4.4/x265_4.4.tar.gz",
+      "sourceSha256": "b33b181351b004994cc02a92b4d24f389c2d666caf5edb8a96a43422e0989aee",
+      "abiEvidence": "https://github.com/Multicorewareinc/x265/blob/4.4/source/CMakeLists.txt#L40-L41",
+      "files": [
+        "libx265.224.dylib"
+      ]
+    },
+    {
+      "name": "zstd",
+      "version": "1.6.0",
+      "license": "(BSD-3-Clause OR GPL-2.0-only) AND BSD-2-Clause AND MIT",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/z/zstd.rb",
+      "source": "https://github.com/meta/zstd/archive/refs/tags/v1.6.0.tar.gz",
+      "sourceSha256": "289bb207935e5b4f241239f9832e665fa6b9636c3f87f479e125371e13842b8e",
+      "abiEvidence": "https://github.com/meta/zstd/blob/v1.6.0/lib/zstd.h#L112-L114",
+      "files": [
+        "libzstd.1.6.0.dylib"
+      ]
+    }
+  ],
+  "unchangedFilenames": [
+    {
+      "name": "node@24",
+      "version": "24.24.0",
+      "license": "MIT",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/n/node@24.rb",
+      "source": "https://nodejs.org/dist/v24.24.0/node-v24.24.0.tar.xz",
+      "sourceSha256": "8ee4652b61182ed3770d20d2d2e3ac9cdab571328ebd3f0289359ae2392fbbdd",
+      "abiEvidence": "https://github.com/nodejs/node/blob/v24.24.0/src/node_version.h#L95-L99",
+      "files": [
+        "libnode.137.dylib",
+        "node"
+      ]
+    },
+    {
+      "name": "openssl@4",
+      "version": "4.1.1",
+      "license": "Apache-2.0",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/o/openssl@4.rb",
+      "source": "https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz",
+      "sourceSha256": "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62",
+      "abiEvidence": "https://github.com/openssl/openssl/blob/openssl-4.1.1/VERSION.dat#L7",
+      "files": [
+        "libcrypto.4.dylib",
+        "libssl.4.dylib"
+      ]
+    },
+    {
+      "name": "dav1d",
+      "version": "1.5.5",
+      "license": "BSD-2-Clause",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/d/dav1d.rb",
+      "source": "https://code.videolan.org/videolan/dav1d/-/archive/1.5.5/dav1d-1.5.5.tar.bz2",
+      "sourceSha256": "afc5378daba30eafd11d7b4f0ec863270d7b175f38393a2e1e0ff76f3a45c8b9",
+      "abiEvidence": "https://github.com/VideoLAN/dav1d/blob/1.5.5/include/dav1d/version.h#L34",
+      "files": [
+        "libdav1d.7.dylib"
+      ]
+    },
+    {
+      "name": "xz",
+      "version": "5.8.5",
+      "license": "0BSD AND GPL-2.0-or-later",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/x/xz.rb",
+      "source": "https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz",
+      "sourceSha256": "7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789",
+      "abiEvidence": "https://github.com/tukaani-project/xz/blob/v5.8.5/src/liblzma/Makefile.am#L23",
+      "files": [
+        "liblzma.5.dylib"
+      ]
+    },
+    {
+      "name": "lame",
+      "version": "4.1",
+      "license": "LGPL-2.0-or-later",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/l/lame.rb",
+      "source": "https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz",
+      "sourceSha256": "9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11",
+      "abiEvidence": "https://github.com/freebsd/freebsd-ports/blob/8b2ae339c4ce8c4c486e6507f63bf4fad85feb9b/audio/lame/Makefile#L42",
+      "files": [
+        "libmp3lame.0.dylib"
+      ]
+    },
+    {
+      "name": "mpg123",
+      "version": "1.34.1",
+      "license": "LGPL-2.1-only",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/m/mpg123.rb",
+      "source": "https://www.mpg123.de/download/mpg123-1.34.1.tar.bz2",
+      "sourceSha256": "e96ff1978a60511fa2e23c06bcd056d81f57e2a11de7d3dcbbaca71975fcb0ad",
+      "abiEvidence": "https://github.com/madebr/mpg123/blob/826ff733d8f2519b47411af0589e9aae94e2ffe8/configure.ac#L64",
+      "files": [
+        "libmpg123.0.dylib"
+      ]
+    },
+    {
+      "name": "libnghttp2",
+      "version": "1.71.0",
+      "license": "MIT",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/lib/libnghttp2.rb",
+      "source": "https://github.com/nghttp2/nghttp2/releases/download/v1.71.0/nghttp2-1.71.0.tar.gz",
+      "sourceSha256": "0cdd35ecec77919b4b7b245f87fe8d2216e3d62da854eb0838c594ff058042fc",
+      "abiEvidence": "https://github.com/nghttp2/nghttp2/blob/v1.71.0/configure.ac#L47-L49",
+      "files": [
+        "libnghttp2.14.dylib"
+      ]
+    },
+    {
+      "name": "libngtcp2",
+      "version": "1.26.0",
+      "license": "MIT",
+      "formula": "https://github.com/Homebrew/homebrew-core/blob/b11bedaf82e160df3cca14e3595ce087098ce640/Formula/lib/libngtcp2.rb",
+      "source": "https://github.com/ngtcp2/ngtcp2/releases/download/v1.26.0/ngtcp2-1.26.0.tar.xz",
+      "sourceSha256": "7804aa0fa1c39942ba322a90805824c37231f7675b08d0c3cc4332858a7b085e",
+      "abiEvidence": "https://github.com/ngtcp2/ngtcp2/blob/v1.26.0/configure.ac#L44-L46",
+      "files": [
+        "libngtcp2.16.dylib"
+      ]
+    }
+  ],
+  "sourceHashes": "Homebrew formula metadata cross-checked with the Mac job. This is not a local source archive download receipt.",
+  "sourcePublicationVerified": false
+}

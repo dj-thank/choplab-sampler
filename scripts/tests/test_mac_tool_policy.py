@@ -1,13 +1,17 @@
+import json
 from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
+from scripts import prepare_mac_media_tools as tools
 from scripts.mac_tool_policy import media_file_sets, matching_policy
 
 
 class MacToolPolicyTest(unittest.TestCase):
     def setUp(self):
         self.policies = media_file_sets(Path(__file__).resolve().parents[2])
-        self.old, self.new, self.openssl4, self.sqlite354, self.oct24, self.oct25 = self.policies.values()
+        self.old, self.new, self.openssl4, self.sqlite354, self.oct24, self.oct25, self.dec17 = self.policies.values()
 
     def test_all_observed_native_dependency_graphs_are_accepted_exactly(self):
         self.assertEqual(40, len(self.old))
@@ -16,8 +20,39 @@ class MacToolPolicyTest(unittest.TestCase):
         self.assertEqual(40, len(self.sqlite354))
         self.assertEqual(40, len(self.oct24))
         self.assertEqual(40, len(self.oct25))
+        self.assertEqual(40, len(self.dec17))
         for name, files in self.policies.items():
             self.assertEqual(name, matching_policy(files, self.policies))
+
+    def test_december_graph_requires_the_complete_observed_set_and_source_evidence(self):
+        root = Path(__file__).resolve().parents[2]
+        review = json.loads((root / "config/mac-media-source-review-20261217.json").read_text(encoding="utf-8"))
+        self.assertEqual(self.dec17, self.policies[review["policy"]])
+        self.assertFalse(review["sourcePublicationVerified"])
+        added = self.dec17 - self.oct25
+        removed = self.oct25 - self.dec17
+        self.assertEqual(13, len(added))
+        self.assertEqual(added, {name for row in review["sources"] for name in row["files"]})
+        for row in review["sources"] + review["unchangedFilenames"]:
+            self.assertRegex(row["sourceSha256"], r"^[0-9a-f]{64}$")
+            self.assertTrue(row["license"] and row["source"].startswith("https://"))
+            self.assertTrue(set(row["files"]) <= self.dec17)
+        for old, new in zip(sorted(removed), sorted(added)):
+            self.assertIsNone(matching_policy(self.dec17 - {new} | {old}, self.policies))
+
+    def test_cached_media_needs_the_upstream_digest_even_with_a_consistent_manifest(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(tools.platform, 'system', return_value='Darwin'):
+            root = Path(directory)
+            for name in self.dec17:
+                (root / name).write_bytes(name.encode())
+            files = {name: {"sha256": tools.sha(root / name)} for name in self.dec17}
+            manifest = {"platform": "macos-" + tools.platform.machine(), "versions": {"yt-dlp": tools.YTDLP_VERSION},
+                        "native_policy": "config/mac-media-tool-files-20261217.txt", "files": files}
+            (root / 'manifest.json').write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(RuntimeError, 'hash-verified'):
+                tools.prepare(root)
+            with patch.object(tools, 'YTDLP_SHA256', files['yt-dlp']['sha256']):
+                tools.prepare(root)
 
     def test_change_is_limited_to_the_two_reviewed_node_dependencies(self):
         self.assertEqual({'libhdr_histogram.6.3.3.dylib', 'libsimdjson.33.0.0.dylib'}, self.old - self.new)

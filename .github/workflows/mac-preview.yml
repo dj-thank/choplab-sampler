@@ -69,8 +69,10 @@ jobs:
           brew info --json=v2 --installed | python3 -c '
           import json, sys
           for item in json.load(sys.stdin)["formulae"]:
-              stable = item["urls"].get("stable") or {}
-              print(item["name"], item["versions"]["stable"], stable.get("url"), stable.get("checksum"), item.get("license"))
+              if item["name"] in {"ffmpeg", "node@24", "svt-av1", "x265", "zstd", "libnghttp3", "simdjson",
+                                 "sqlite", "openssl@4", "dav1d", "xz", "lame", "mpg123", "libnghttp2", "libngtcp2"}:
+                  stable = item["urls"].get("stable") or {}
+                  print(item["name"], item["versions"]["stable"], stable.get("url"), stable.get("checksum"), item.get("license"))
           '
 
       - name: Measure the 16 and 64 track mixer on this Mac runner
@@ -89,6 +91,9 @@ jobs:
           ./gradlew --no-daemon --max-workers=1 --console=plain --rerun-tasks \
             :engine:desktopTest --tests com.choplab.engine.LargeArrangementAllocationTest \
             | tee dist/mixer-render/gradle.log
+          grep -E 'LARGE_ARRANGEMENT|PCM_ASSET_SCALE' \
+            engine/build/test-results/desktopTest/TEST-com.choplab.engine.LargeArrangementAllocationTest.xml | tee dist/mixer-render/metrics.txt
+          grep -q 'PCM_ASSET_SCALE' dist/mixer-render/metrics.txt
 
       - name: Upload mixer measurements including failures
         if: always()

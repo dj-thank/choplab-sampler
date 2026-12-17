@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import re
 import shutil
@@ -45,6 +46,33 @@ def verify_package(app, manifest_path):
             raise RuntimeError('The app bytes differ from its manifest')
     subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)],
                    check=True, capture_output=True, timeout=60)
+    return manifest
+
+
+def macos_version(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,3}){1,2}', value):
+        raise RuntimeError('macOS のバージョンを確認できません / Invalid macOS version')
+    parts = tuple(int(component) for component in value.split('.'))
+    return parts + (0,) * (3 - len(parts))
+
+
+def verify_for_host(app, manifest_path):
+    manifest = verify_package(app, manifest_path)
+    info = app / 'Contents' / 'Info.plist'
+    if info.is_symlink() or not info.is_file() or info.stat().st_size > 1024 * 1024:
+        raise RuntimeError('Missing or invalid app Info.plist')
+    with info.open('rb') as source:
+        plist = plistlib.load(source)
+    expected = {'preview': 'com.choplab.sampler.preview', 'preview-next': 'com.choplab.sampler.preview.next'}
+    if not isinstance(plist, dict) or plist.get('CFBundleIdentifier') != expected[manifest['profile']]:
+        raise RuntimeError('The signed app identifier does not match its Preview profile')
+    required = manifest.get('minimum_system_version')
+    minimum = macos_version(required)
+    if plist.get('LSMinimumSystemVersion') != required:
+        raise RuntimeError('The signed app and manifest disagree on the minimum macOS version')
+    host = subprocess.check_output(['/usr/bin/sw_vers', '-productVersion'], text=True, timeout=10).strip()
+    if macos_version(host) < minimum:
+        raise RuntimeError(f'macOS {required} 以降が必要です。現在は {host} です。 / Requires macOS {required} or later')
     return manifest
 
 
@@ -160,8 +188,8 @@ def main():
     parser.add_argument('--destination', type=Path, default=Path.home() / 'Applications')
     args = parser.parse_args()
     try:
-        receipt = install_package(args.app, args.manifest, args.destination)
-    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        receipt = install_package(args.app, args.manifest, args.destination, verify=verify_for_host)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, plistlib.InvalidFileException, subprocess.SubprocessError) as error:
         print('インストールできませんでした / Installation could not finish: ' + str(error))
         print('開いているアプリを保存して終了し、空き容量とアクセス権を確認して再試行してください。')
         print('既存の制作データは変更していません。 / Existing project data was not changed.')
