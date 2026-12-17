@@ -7,8 +7,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import platform.Foundation.NSProcessInfo
-import kotlin.math.PI
-import kotlin.math.sin
 
 internal fun appAcceptanceMode(): AppAcceptanceMode? {
     val env = NSProcessInfo.processInfo.environment
@@ -22,21 +20,38 @@ internal fun createAppBackend(): IosBackend {
     return runBlocking {
         run {
             val root = IosPaths.applicationSupport() + "/ChopLab/acceptance-" + mode.profile
-            ensureDirectory(root)
-            val host = IosBackend.create("$root/profile")
-            var stage = "output"
+            var stage = "backend"
+            var owned: IosBackend? = null
+            fun progress(value: String) {
+                stage = value
+                writeFileAtomically(IosPaths.documents() + "/.simulator-progress.json", buildJsonObject {
+                    put("token", mode.token); put("stage", stage)
+                }.toString().encodeToByteArray())
+            }
             try {
-                withTimeout(60_000) { runAppAcceptance(host, mode, root) { stage = it } }
+                progress("backend")
+                ensureDirectory(root)
+                val host = IosBackend.create("$root/profile", progress = ::progress).also { owned = it }
+                progress("output")
+                withTimeout(60_000) { runAppAcceptance(host, mode, root, ::progress) }
+                progress("compose")
                 host
             } catch (error: Throwable) {
                 withContext(NonCancellable) {
-                    try { withTimeout(15_000) { host.shutdown() } } finally {
+                    try {
                         writeFileAtomically(IosPaths.documents() + "/.simulator-smoke-error.json", buildJsonObject {
                             put("token", mode.token); put("phase", mode.phase)
                             put("stage", stage); put("errorType", error::class.simpleName ?: "Unknown")
                             put("failure", "studio-acceptance-failed")
+                            owned?.let { host ->
+                                val status = host.engine.status.value
+                                put("driverPhase", status.phase.name)
+                                put("driverFault", status.fault.name)
+                                host.engine.lastOutputCapability()?.let { put("audioStage", it.stage.name) }
+                                put("pcmPeakBytes", host.pcm.memory.peakBytes)
+                            }
                         }.toString().encodeToByteArray())
-                    }
+                    } finally { owned?.let { host -> withTimeout(15_000) { host.shutdown() } } }
                 }
                 throw error
             }
@@ -54,14 +69,7 @@ private suspend fun runAppAcceptance(host: IosBackend, mode: AppAcceptanceMode, 
         stage("import")
         // A fresh random run ID is mandatory. Existing data is preserved rather than replaced.
         check(studio.document.value.project.assets.isEmpty() && regularFileSize(sourcePath) == null && regularFileSize(savedPath) == null)
-        val fixture = ArrayOutput()
-        IosWav.FloatWriter(fixture, 96_000).apply {
-            write(FloatArray(192_000) { i ->
-                val wave = sin(2 * PI * 440 * (i / 2) / 48_000).toFloat()
-                if (i % 2 == 0) wave * .3f else wave * -.15f
-            }); finish()
-        }
-        FileWriter(sourcePath).use { it.write(fixture.toByteArray()); it.syncAndClose() }
+        FileWriter(sourcePath).use { it.write(StudioAudioProbe.original()); it.syncAndClose() }
         completeAppOperation(studio, Action.Import(host.files.register(HostFile(sourcePath, "fixture.wav"))), Operation.IMPORT)
         check(studio.dispatch(Action.Edit(Intent.Rename("App acceptance fixture"))).accepted)
         check(studio.dispatch(Action.Edit(Intent.EqualChop(4))).accepted)
@@ -81,8 +89,15 @@ private suspend fun runAppAcceptance(host: IosBackend, mode: AppAcceptanceMode, 
         check(studio.document.value.project.title == "App acceptance fixture")
         check(!studio.document.value.canUndo)
         val restored = studio.document.value.project
+        withTimeout(15_000) { studio.work.first { it.preparationId == null } }
+        check(!studio.document.value.padAudioPending && studio.document.value.revision == host.engine.snapshot().programRevision)
+        check(!host.engine.snapshot().playing && !studio.document.value.canUndo)
+        check(studio.dispatch(Action.Trigger(0)).accepted)
+        check(studio.dispatch(Action.Stop).accepted)
+        stage("reopen")
         completeAppOperation(studio, Action.Open(host.files.register(HostFile(savedPath, "fixture.choplab"))), Operation.OPEN)
         check(studio.document.value.project == restored)
+        stage("undo-redo")
         check(studio.dispatch(Action.Edit(Intent.Rename("New edit after app restart"))).accepted)
         check(studio.dispatch(Action.Undo).accepted && studio.document.value.project == restored)
         check(studio.dispatch(Action.Redo).accepted && studio.document.value.project.title == "New edit after app restart")
@@ -111,9 +126,7 @@ private suspend fun runAppAcceptance(host: IosBackend, mode: AppAcceptanceMode, 
     completeAppOperation(studio, Action.Export(ExportRequest(host.files.register(HostFile(exported, "export.wav")),
         96_000, bits = 24, tailMode = ExportTailMode.EXACT), PlaybackTarget.Arrangement()), Operation.EXPORT)
     val wav = FileReader(exported).use { IosWav.read(it.asInput()) }
-    check(wav.info.bits == 24 && wav.info.frames == 96_000L)
-    check(wav.samples.filterIndexed { i, _ -> i % 2 == 0 }.any { it > .01f })
-    check(wav.samples.filterIndexed { i, _ -> i % 2 == 1 }.any { it < -.01f })
+    StudioAudioProbe.verifyExport(wav)
     stage("autosave")
     host.flushAutosave()
     check(!host.persistenceFailure.value)
@@ -121,6 +134,7 @@ private suspend fun runAppAcceptance(host: IosBackend, mode: AppAcceptanceMode, 
         put("phase", mode.phase); put("originalHash", asset.hash); put("originalBytesPreserved", true)
         put("songSourceHandIndependent", true); put("consumedFramesDelta", requireNotNull(host.engine.outputConsumedFrames()) - before)
         put("exportBits", wav.info.bits); put("exportFrames", wav.info.frames)
+        put("pcmPeakBytes", host.pcm.memory.peakBytes); put("pcmLimitBytes", host.pcm.memory.limit)
         put("autosaveFlushed", true); put("archiveVerified", true); put("newUndoRedoAfterRestart", mode.phase == "relaunch")
         put("livePlayback", "verified-real-output"); put("physicalSoundVerified", false)
     }

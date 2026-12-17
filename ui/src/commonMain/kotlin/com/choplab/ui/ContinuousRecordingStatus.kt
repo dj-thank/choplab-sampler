@@ -52,7 +52,12 @@ import org.jetbrains.compose.resources.stringResource
             }
         }
         if (state.pendingRecording && !active) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(if (state.pendingRecordingApplied) Res.string.ce_recording_added_pending else Res.string.ce_recording_pending), Modifier.testTag("ce-recording-pending").semantics { liveRegion = LiveRegionMode.Polite })
+            val message = when {
+                state.pendingPadPass -> Res.string.ce_pad_pass_pending
+                state.pendingRecordingApplied -> Res.string.ce_recording_added_pending
+                else -> Res.string.ce_recording_pending
+            }
+            Text(stringResource(message), Modifier.testTag("ce-recording-pending").semantics { liveRegion = LiveRegionMode.Polite })
             CEButton(stringResource(Res.string.ce_retry_recording), { onAction(ContinuousEditorAction.RetryRecordingSave) }, tag = "ce-retry-recording")
             if (state.pendingRecordingCanRecoverSource && !state.pendingRecordingApplied) CEButton(stringResource(Res.string.ce_recover_as_source),
                 { recoverAsSource = true }, tag = "ce-recover-as-source")

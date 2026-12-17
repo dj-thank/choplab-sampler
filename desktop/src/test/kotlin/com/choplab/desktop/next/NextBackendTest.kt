@@ -267,8 +267,12 @@ class NextBackendTest {
         } finally { first.shutdown() }
         val second = NextBackend.create(profile, sinkFactory = { error("No device") })
         try {
+            waitUntil { second.studio.work.value.preparationId == null }
             assertEquals(saved.project, second.studio.document.value.project)
             assertEquals(saved.revision, second.studio.document.value.revision)
+            assertFalse(second.studio.document.value.padAudioPending)
+            assertFalse(second.studio.document.value.canUndo)
+            assertEquals(saved.revision, second.engine.snapshot().programRevision)
         } finally { second.shutdown() }
     }
 

@@ -8,10 +8,15 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from scripts.release_metadata import load_release_metadata
+
 MODULES = 'java.base,java.desktop,java.instrument,java.logging,java.management,java.net.http,java.naming,jdk.httpserver,jdk.unsupported,jdk.crypto.ec,jdk.localedata,jdk.charsets'
 
 
@@ -68,6 +73,40 @@ def minimum_system_version(app):
     return max(versions, key=lambda version: tuple(int(part) for part in version.split('.')))
 
 
+def publish_generated_pair(app, destination, manifest):
+    """Publish only the generated app and manifest. Keep the prior pair recoverable on failure."""
+    parent = destination.parent
+    target = parent / 'manifest.json'
+    if (parent.is_symlink() or destination.is_symlink() or target.is_symlink()
+            or (destination.exists() and not destination.is_dir()) or (target.exists() and not target.is_file())):
+        raise RuntimeError('Unexpected generated Mac package destination')
+    parent.mkdir(parents=True, exist_ok=True)
+    pending = app.parent / 'manifest.json'
+    pending.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    # Outside the disposable build stage, so even a second error during rollback preserves the old app.
+    recovery = Path(tempfile.mkdtemp(prefix='.previous-mac-', dir=parent))
+    backup = recovery / destination.name
+    try:
+        if destination.exists():
+            destination.rename(backup)
+        try:
+            app.rename(destination)
+            try:
+                pending.replace(target)
+            except BaseException:
+                destination.rename(app)
+                raise
+        except BaseException:
+            if backup.exists():
+                backup.rename(destination)
+            raise
+    except BaseException:
+        if not backup.exists():
+            recovery.rmdir()
+        raise
+    shutil.rmtree(recovery)
+
+
 def build(java_home, tools, signed=False, linked=False):
     if signed and linked:
         raise RuntimeError('The linked editor Preview is built only as a local ad-hoc app')
@@ -86,9 +125,10 @@ def build(java_home, tools, signed=False, linked=False):
     for name in ('ffmpeg', 'ffprobe', 'yt-dlp', 'node', 'manifest.json'):
         if tools is None or not (tools / name).is_file():
             raise RuntimeError(f'Prepare the complete Mac tools bundle first: missing {name}')
+    release = load_release_metadata(ROOT / 'gradle.properties')
+    version = release.version
+    build_number = str(release.build_number)
     run('python3', ROOT / 'scripts/prepare_separator_model.py', '--out', ROOT / 'work/separator-models')
-    version = re.search(r'^choplabVersion=(.+)$', (ROOT / 'gradle.properties').read_text(), re.M).group(1)
-    build_number = re.search(r'^choplabBuildNumber=(\d+)$', (ROOT / 'gradle.properties').read_text(), re.M).group(1)
     build_root = ROOT / 'desktop/build'
     # The linked editor is a separate app beside the existing Preview: its own name, identifier and output folder.
     parent = build_root / ('mac-linked-preview-app-image' if linked else 'mac-signed-preview-app-image' if signed else 'mac-preview-app-image')
@@ -173,7 +213,7 @@ def build(java_home, tools, signed=False, linked=False):
         manifest = {
             'source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
             'working_tree_dirty': bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT, text=True).strip()),
-            'version': version, 'profile': 'preview-next' if linked else 'preview',
+            'version': version, 'build_number': build_number, 'profile': 'preview-next' if linked else 'preview',
             'signing': 'developer-id' if signed else 'local-ad-hoc', 'notarized': False,
             'minimum_system_version': minimum_os,
             'files': {},
@@ -186,19 +226,8 @@ def build(java_home, tools, signed=False, linked=False):
             if path.is_file():
                 with path.open('rb') as stream:
                     digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-                manifest['files'][str(path.relative_to(app))] = {'sha256': digest, 'bytes': path.stat().st_size}
-        parent.mkdir(parents=True, exist_ok=True)
-        # Generated app-only destination; never touches Application Support or installed apps.
-        backup = stage / 'previous.app'
-        if destination.exists():
-            destination.rename(backup)
-        try:
-            app.rename(destination)
-        except BaseException:
-            if backup.exists():
-                backup.rename(destination)
-            raise
-        (parent / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+                manifest['files'][path.relative_to(app).as_posix()] = {'sha256': digest, 'bytes': path.stat().st_size}
+        publish_generated_pair(app, destination, manifest)
     print(json.dumps({'app': str(destination), 'files': len(manifest['files']),
                       'bytes': sum(item['bytes'] for item in manifest['files'].values()),
                       'signing': manifest['signing'], 'notarized': False}))

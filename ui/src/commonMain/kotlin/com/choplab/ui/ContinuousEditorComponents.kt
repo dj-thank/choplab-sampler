@@ -116,7 +116,7 @@ internal object CEColor {
         val interaction = remember { MutableInteractionSource() }
         val colors = SliderDefaults.colors(thumbColor = CEColor.Orange, activeTrackColor = CEColor.Orange,
             inactiveTrackColor = CEColor.Tan, activeTickColor = CEColor.Tan, inactiveTickColor = CEColor.Tan)
-        Slider(shown.coerceIn(range.start, range.endInclusive), { next -> if (commitOnRelease) pending = next else onValue(next) },
+        EditorValueSlider(shown.coerceIn(range.start, range.endInclusive), { next -> if (commitOnRelease) pending = next else onValue(next) },
             Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag).semantics { contentDescription = label },
             enabled = enabled, valueRange = range, interactionSource = interaction,
             onValueChangeFinished = { if (commitOnRelease) pending?.let(onValue) },
@@ -273,7 +273,8 @@ internal data class CEPaddedDrag(val padId: Int, val rootPosition: Offset)
                     val selected = id == state.selectedPadId
                     val filled = pad.kind != ContinuousPadKind.EMPTY
                     val keyboardMode = capture != null || hit != null || state.noteRepeat != ContinuousNoteRepeat.OFF
-                    val keyboardAllowed = capture != null || (filled && state.permits(ContinuousCapability.PAD_AUDITION))
+                    val canAudition = filled && state.permits(ContinuousCapability.PAD_AUDITION)
+                    val keyboardAllowed = capture != null || canAudition
                     val keyboard = remember(id, capture != null, hit != null, filled, pad.mode, state.noteRepeat, keyboardAllowed) {
                         CEPadKeyGesture(id, capture != null, pad.mode == ContinuousPadMode.GATE,
                             state.noteRepeat != ContinuousNoteRepeat.OFF,
@@ -292,11 +293,11 @@ internal data class CEPaddedDrag(val padId: Int, val rootPosition: Offset)
                                 val frame = latestCapture?.invoke()
                                 if (tryAwaitRelease() && frame != null) latestAction(ContinuousEditorAction.CapturePad(id, frame))
                             })
-                        } else if (hit != null || state.noteRepeat != ContinuousNoteRepeat.OFF) Modifier.pointerInput(id, filled, pad.mode, state.noteRepeat) {
+                        } else if (hit != null || state.noteRepeat != ContinuousNoteRepeat.OFF) Modifier.pointerInput(id, pad.mode, state.noteRepeat, canAudition, hit != null) {
                             // As a tap plays it: a one-shot plays out and a loop keeps looping; a PAD that sounds while
                             // held stops when let go.
                             val whileHeld = pad.mode == ContinuousPadMode.GATE || state.noteRepeat != ContinuousNoteRepeat.OFF
-                            if (filled && state.permits(ContinuousCapability.PAD_AUDITION)) detectTapGestures(onPress = {
+                            if (canAudition) detectTapGestures(onPress = {
                                 val gesture = latestHit?.invoke()?.let { ContinuousHitGesture(id, it) }
                                 if (gesture != null) latestAction(ContinuousEditorAction.BeginHit(gesture))
                                 latestAction(if (whileHeld) ContinuousEditorAction.HoldPad(id) else ContinuousEditorAction.TapPad(id))
@@ -307,8 +308,8 @@ internal data class CEPaddedDrag(val padId: Int, val rootPosition: Offset)
                                 }
                             })
                         } else Modifier.combinedClickable(interactionSource = interaction, indication = null,
-                            onClick = { onAction(ContinuousEditorAction.SelectPad(id)); if (filled && state.permits(ContinuousCapability.PAD_AUDITION)) onAction(ContinuousEditorAction.TapPad(id)) },
-                            onLongClick = if (filled && state.permits(ContinuousCapability.PAD_AUDITION)) ({ if (!held) { held = true; onAction(ContinuousEditorAction.HoldPad(id)) } }) else null))
+                            onClick = { onAction(ContinuousEditorAction.SelectPad(id)); if (canAudition) onAction(ContinuousEditorAction.TapPad(id)) },
+                            onLongClick = if (canAudition) ({ if (!held) { held = true; onAction(ContinuousEditorAction.HoldPad(id)) } }) else null))
                         .then(if (keyboardMode) Modifier.onKeyEvent { event ->
                             keyboardAllowed && keyboard.key(event)
                         }.focusable(enabled = keyboardAllowed) else Modifier)
@@ -328,20 +329,24 @@ internal data class CEPaddedDrag(val padId: Int, val rootPosition: Offset)
                                 }
                             }
                         }
-                        .semantics {
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            if (keyboardMode && !keyboardAllowed) disabled()
                             contentDescription = description; this.selected = selected
                             // A screen reader user cuts at the moment the PAD is activated.
                             if (capture != null) onClick(cutLabel) {
                                 latestCapture?.invoke()?.let { latestAction(ContinuousEditorAction.CapturePad(id, it)) }; true
                             }
                             // A screen reader user plays and records the PAD at the moment it is activated.
-                            if (hit != null && filled) onClick(if (state.noteRepeat == ContinuousNoteRepeat.OFF) playLabel else repeatLabel) {
+                            if (hit != null && canAudition) onClick(if (state.noteRepeat == ContinuousNoteRepeat.OFF) playLabel else repeatLabel) {
                                 latestHit?.invoke()?.let { frame ->
                                     latestAction(ContinuousEditorAction.BeginHit(ContinuousHitGesture(id, frame)))
-                                    latestAction(ContinuousEditorAction.TapPad(id))
-                                }; true
+                                }
+                                // A count-in suppresses recording but the performer can still audition the pad.
+                                latestAction(ContinuousEditorAction.TapPad(id))
+                                true
                             }
-                            else if (capture == null && filled && state.noteRepeat != ContinuousNoteRepeat.OFF && state.permits(ContinuousCapability.PAD_AUDITION)) onClick(repeatLabel) {
+                            else if (capture == null && canAudition && state.noteRepeat != ContinuousNoteRepeat.OFF) onClick(repeatLabel) {
                                 latestAction(ContinuousEditorAction.TapPad(id)); true
                             }
                         }

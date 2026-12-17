@@ -190,6 +190,46 @@ class ContinuousEditorPresenterTest {
         } finally { failAck = false; releaseAcknowledgement.complete(Unit); h.close() }
     }
 
+    @Test fun closeDuringTransportResetNeverOpensAnInputAfterCancellation() = runBlocking<Unit> {
+        for (action in listOf(ContinuousEditorAction.RecordSource, ContinuousEditorAction.RecordSystemSource,
+            ContinuousEditorAction.RecordVoice)) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var systemStarts = 0
+            val system = object : SystemAudioCapture by FakeSystemCapture() {
+                override suspend fun start(maxSeconds: Int): SystemAudioCapture.Start {
+                    systemStarts++
+                    return SystemAudioCapture.Start.UNAVAILABLE
+                }
+            }
+            val h = Harness(voice = true, system = system, decoratePorts = { base -> object : ContinuousEditorPorts by base {
+                override suspend fun resetOriginal(): Boolean {
+                    entered.complete(Unit)
+                    release.await()
+                    return base.resetOriginal()
+                }
+            } })
+            try {
+                val before = h.studio.document.value
+                val opening = async { h.presenter.dispatch(action) }
+                withTimeout(5_000) { entered.await() }
+                val closing = async(start = CoroutineStart.UNDISPATCHED) { h.presenter.prepareForQuit() }
+                release.complete(Unit)
+                assertFalse(withTimeout(5_000) { opening.await() })
+                assertEquals(ContinuousEditorPresenter.QuitReadiness.READY, withTimeout(5_000) { closing.await() })
+                assertTrue(h.ports.voiceStarts.isEmpty(), "No microphone permission request after quit")
+                assertEquals(0, systemStarts)
+                assertEquals(before, h.studio.document.value)
+                h.until { it.closing && !it.startingVoiceRecording && !it.startingSourceRecording &&
+                    !it.recordingSource && !it.recordingVoice }
+                h.presenter.cancelClose()
+                assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordSource), "An aborted quit can retry")
+                assertEquals(1, h.ports.voiceStarts.size)
+                assertTrue(h.presenter.dispatch(ContinuousEditorAction.DiscardSourceRecording))
+            } finally { release.complete(Unit); h.close() }
+        }
+    }
+
     @Test fun closeCancelsAnInputOpeningWithoutWaitingForTheChooserOrMutex() = runBlocking<Unit> {
         val entered = CompletableDeferred<Unit>(); val answer = CompletableDeferred<VoiceStart>()
         var cancellations = 0
@@ -285,6 +325,104 @@ class ContinuousEditorPresenterTest {
     }
 
 
+    @Test fun recoveredPadAudioHoldsTheWavPickerUntilTheProgramIsReady() = runBlocking<Unit> {
+        val release = CompletableDeferred<Unit>()
+        val h = Harness(recoveryGate = release) { p ->
+            p.copy(tracks = frozenListOf(Track("a", "A", TrackKind.BANK)),
+                clips = frozenListOf(Clip("first", "a", p.assets[1].hash, FrameRange(0, 48_000), timelineStartFrame = 0)))
+        }
+        try {
+            val waiting = h.until { it.original != null }
+            assertNotNull(h.studio.work.value.preparationId)
+            assertFalse(waiting.permits(ContinuousCapability.EXPORT_WAV))
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.ExportWav))
+            assertEquals(0L, h.ports.exportFrames, "Do not ask for a destination while loading")
+            assertNull(h.exportTarget)
+            release.complete(Unit)
+            h.until { it.permits(ContinuousCapability.EXPORT_WAV) }
+            assertFalse(h.studio.document.value.padAudioPending)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.ExportWav))
+            h.until { it.status == ContinuousStatus.EXPORTED }
+            assertEquals(48_000L, h.ports.exportFrames)
+            assertEquals(PlaybackTarget.Arrangement(), h.exportTarget)
+            assertEquals(h.initial, h.studio.document.value.project)
+        } finally { release.complete(Unit); h.close() }
+    }
+
+    @Test fun recoveredPadAudioCanBeRetriedWithoutAnEditOrAPlaybackStart() = runBlocking<Unit> {
+        val h = Harness(restoreWithFailure = true)
+        try {
+            val failed = h.until { it.padAudioNeedsReload && it.permits(ContinuousCapability.RELOAD_AUDIO) }
+            assertFalse(failed.permits(ContinuousCapability.PAD_AUDITION))
+            assertTrue(failed.permits(ContinuousCapability.SAVE_PROJECT))
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.ReloadAudio))
+            assertTrue(h.studio.document.value.padAudioPending)
+            h.engine.refuses = { false }
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.ReloadAudio))
+            val ready = h.until { !it.padAudioNeedsReload && it.permits(ContinuousCapability.PAD_AUDITION) }
+            assertFalse(ready.canUndo)
+            assertEquals(failed.documentRevision, ready.documentRevision)
+            assertFalse(ready.songPlaying)
+            assertEquals(h.initial, h.studio.document.value.project)
+            assertEquals(1, h.engine.commands.count { it is EngineCommand.SwapProgram })
+            assertTrue(h.engine.commands.none { it is EngineCommand.Trigger || it is EngineCommand.StartSequence })
+        } finally { h.close() }
+    }
+
+    @Test fun rejectedSourceRangePredecessorCannotBeReplacedByUndoAtThePredictedRevision() = runBlocking<Unit> {
+        val h = Harness()
+        try {
+            val first = ContinuousEditorAction.SetSourceRange(1200, 96_000, 0)
+            assertTrue(h.presenter.dispatch(first))
+            val second = ContinuousEditorAction.SetSourceRange(1200, 48_000, 1,
+                ContinuousRangeOrigin(h.original.hash, 1200, 96_000, 0))
+            assertTrue(h.presenter.dispatch(second))
+            // The user queues Undo and two drags from the same still-visible revision.
+            val dragA = ContinuousEditorAction.SetSourceRange(1200, 96_000, 2)
+            val dragB = second.copy(expectedRevision = 3)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.Undo))
+            val undone = h.studio.document.value
+            assertEquals(3L, undone.revision)
+            assertEquals(FrameRange(1200, 96_000), undone.project.source!!.range)
+            assertFalse(h.presenter.dispatch(dragA))
+            assertFalse(h.presenter.dispatch(dragB), "Even matching bounds must not revive a rejected gesture chain")
+            val sameRevision = requireNotNull(dragB.predecessor)
+            assertFalse(h.presenter.dispatch(dragB.copy(predecessor = sameRevision.copy(assetHash = h.chopped.hash, rejections = 2))))
+            assertFalse(h.presenter.dispatch(dragB.copy(predecessor = sameRevision.copy(startFrame = 1234, rejections = 3))))
+            assertEquals(undone, h.studio.document.value)
+            assertTrue(h.presenter.dispatch(dragB.copy(predecessor = null)), "A fresh gesture can still use the restored revision")
+            assertEquals(FrameRange(1200, 48_000), h.studio.document.value.project.source!!.range)
+        } finally { h.close() }
+    }
+
+    @Test fun rejectedSourceRangeGesturesAreReportedEvenWhenTheSameStatusRepeats() = runBlocking<Unit> {
+        val h = Harness()
+        try {
+            val before = h.studio.document.value
+            val move = ContinuousEditorAction.SetSourceRange(1_200, 48_000)
+            val prepares = h.engine.prepares
+            h.engine.refuses = { true }
+            for (attempt in 1L..2L) {
+                h.presenter.onAction(move.copy(endFrame = h.original.frames + 1))
+                h.until { it.sourceRangeRejections == attempt && it.status == ContinuousStatus.FAILED }
+                assertEquals(before, h.studio.document.value)
+            }
+            h.presenter.onAction(move)
+            val accepted = h.until { it.documentRevision == before.revision + 1 }
+            assertEquals(2L, accepted.sourceRangeRejections)
+            assertEquals(1_200L, accepted.original?.rangeStartFrame)
+            assertEquals(48_000L, accepted.original?.rangeEndFrame)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.Undo))
+            assertEquals(before.project, h.studio.document.value.project)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.Redo))
+            assertEquals(prepares, h.engine.prepares, "An original selection must not suspend input for a rebuild")
+            val current = h.studio.document.value
+            assertFalse(h.presenter.dispatch(move.copy(startFrame = 600, expectedRevision = before.revision)))
+            assertEquals(current, h.studio.document.value, "A stale slider release cannot change a later revision")
+            h.until { it.sourceRangeRejections == 3L }
+        } finally { h.close() }
+    }
+
     @Test fun historyStopsSourceOnlyWhenAssetChangesAndRefusesFailedStop() = runBlocking<Unit> {
         val h = Harness()
         try {
@@ -328,6 +466,97 @@ class ContinuousEditorPresenterTest {
             assertEquals(1, h.ports.plays)
             assertFalse(h.engine.commands.any { it is EngineCommand.Resume }, "SOURCE start never starts song")
         } finally { h.close() }
+    }
+
+    @Test fun stoppingWithThePickerOpenDoesNotCancelTheSaveConfirmedAfterwards() = runBlocking<Unit> {
+        val entered = CompletableDeferred<Unit>()
+        val closed = CompletableDeferred<Location?>()
+        val h = Harness(decoratePorts = { base -> object : ContinuousEditorPorts by base {
+            override suspend fun chooseSave(): Location? { entered.complete(Unit); return closed.await() }
+        } })
+        try {
+            h.saveGate = CompletableDeferred()
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlacePad(0, null, 0)))
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlaySong))
+            h.presenter.onAction(ContinuousEditorAction.SaveProject)
+            withTimeout(5_000) { entered.await() }
+            h.presenter.onAction(ContinuousEditorAction.StopAll)
+            withTimeout(5_000) { while (h.engine.transport.playing) delay(5) }
+            h.presenter.onAction(ContinuousEditorAction.Navigate(ContinuousStage.SAVE))
+            closed.complete(Location("save"))
+            h.until { it.stage == ContinuousStage.SAVE }
+            assertEquals(Operation.SAVE, h.studio.work.value.operation)
+            h.saveGate!!.complete(Unit)
+            h.until { it.status == ContinuousStatus.SAVED }
+            assertEquals(1, h.saveCount)
+        } finally { closed.complete(null); h.saveGate?.complete(Unit); h.close() }
+    }
+
+    @Test fun stoppingDuringSaveBeforeNewProjectSilencesTheSongWithoutCancellingTheSave() = runBlocking<Unit> {
+        val h = Harness()
+        try {
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlacePad(0, null, 0)))
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlaySong))
+            assertTrue(h.engine.transport.playing)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.NewProject))
+            val revision = h.studio.document.value.revision
+            h.saveGate = CompletableDeferred()
+            h.presenter.onAction(ContinuousEditorAction.ConfirmNewProject(true, revision))
+            h.until { it.status == ContinuousStatus.SAVING }
+            val job = assertNotNull(h.studio.work.value.jobId)
+            // A refused edit for a different revision is not the terminal receipt for this save.
+            val other = h.studio.dispatchForResult(Action.Edit(Intent.Rename("Stale"), revision - 1))
+            assertEquals(Notice.StaleCompletion, other.notice)
+            h.presenter.onAction(ContinuousEditorAction.StopAll)
+            withTimeout(5_000) { while (h.engine.transport.playing) delay(5) }
+            assertEquals(job, h.studio.work.value.jobId)
+            assertEquals(Operation.SAVE, h.studio.work.value.operation)
+            h.saveGate!!.complete(Unit)
+            h.until { it.newProjectRevision == null && it.original == null }
+            assertEquals(1, h.saveCount)
+        } finally { h.saveGate?.complete(Unit); h.close() }
+    }
+
+    @Test fun stoppingPlaybackProtectsTheExportUntilAnExplicitMatchingCancel() = runBlocking<Unit> {
+        val h = Harness()
+        try {
+            h.exportGate = CompletableDeferred()
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlacePad(0, null, 0)))
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.ExportWav))
+            val job = requireNotNull(h.until { it.exportJobId != null }.exportJobId)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.StopAll))
+            assertEquals(job, h.studio.work.value.jobId)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.CancelExport(job + 1)))
+            assertEquals(job, h.studio.work.value.jobId)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.CancelExport(job)))
+            h.until { it.exportJobId == null && it.status == ContinuousStatus.CANCELLED }
+            assertNull(h.studio.work.value.jobId)
+        } finally { h.exportGate?.complete(Unit); h.close() }
+    }
+
+    @Test fun quitLeavesAnAcceptedSaveOrExportRunningUntilItsReceiptArrives() = runBlocking<Unit> {
+        for (export in listOf(false, true)) {
+            val h = Harness()
+            val gate = CompletableDeferred<Unit>()
+            try {
+                assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlacePad(0, null, 0)))
+                if (export) h.exportGate = gate else h.saveGate = gate
+                val operation = if (export) Operation.EXPORT else Operation.SAVE
+                val action = if (export) ContinuousEditorAction.ExportWav else ContinuousEditorAction.SaveProject
+                assertTrue(h.presenter.dispatch(action))
+                val job = assertNotNull(h.studio.work.value.jobId)
+                assertEquals(operation, h.studio.work.value.operation)
+                assertEquals(ContinuousEditorPresenter.QuitReadiness.WRITING_FILE,
+                    withTimeout(5_000) { h.presenter.prepareForQuit() })
+                assertEquals(job, h.studio.work.value.jobId)
+                assertFalse(gate.isCancelled)
+                h.presenter.cancelClose()
+                gate.complete(Unit)
+                h.until { !it.closing && it.status == (if (export) ContinuousStatus.EXPORTED else ContinuousStatus.SAVED) }
+                assertNull(h.studio.work.value.jobId)
+                assertEquals(ContinuousEditorPresenter.QuitReadiness.READY, h.presenter.prepareForQuit())
+            } finally { gate.complete(Unit); h.close() }
+        }
     }
 
     @Test fun busyFileEntriesDoNotOpenDialogsOrCancelSavingAndSaveHasSpecificStatus() = runBlocking<Unit> {
@@ -1529,7 +1758,8 @@ class ContinuousEditorPresenterTest {
             assertEquals(before, h.studio.document.value.project)
             h.ports.storeFails = true
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordSource))
-            assertFalse(h.presenter.finishRecording(), "The host must not report a successful final save")
+            assertEquals(ContinuousEditorPresenter.QuitReadiness.RECORDING_UNSAVED, h.presenter.prepareForQuit())
+            h.presenter.cancelClose()
             h.until { !it.recordingSource && it.status == ContinuousStatus.VOICE_NOT_SAVED }
             assertEquals(before, h.studio.document.value.project)
             h.ports.storeFails = false
@@ -2306,6 +2536,52 @@ class ContinuousEditorPresenterTest {
         } finally { h.close() }
     }
 
+    @Test fun quitDuringCountInReportsAStopTimeoutAndAllowsReturningToTheEditor() = runBlocking<Unit> {
+        val h = Harness(voice = true, decoratePorts = { base -> object : ContinuousEditorPorts by base {
+            override val recordingCue = object : RecordingCuePort {
+                override suspend fun startArmedVoice(maxSeconds: Int) = base.startVoice(maxSeconds)
+                override fun cueVoiceAt(engineFrame: Long) = engineFrame > 0
+                override fun armingTimedOut() = false
+            }
+            override suspend fun discardVoice(): Unit = error("The microphone did not stop within its deadline")
+        } })
+        try {
+            h.until { it.permits(ContinuousCapability.RECORD_VOICE) }
+            val before = h.studio.document.value
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordingGuide(RecordingGuideAction.CountInBars(1))))
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordVoice))
+            h.until { it.recordingVoice && it.recordingGuide.beatsRemaining > 0 }
+            assertEquals(ContinuousEditorPresenter.QuitReadiness.RECORDING_UNSAVED, h.presenter.prepareForQuit())
+            h.presenter.cancelClose()
+            h.until { !it.closing && !it.recordingVoice && it.status == ContinuousStatus.VOICE_NOT_SAVED }
+            assertEquals(before, h.studio.document.value)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.SelectPad(1)))
+        } finally { h.close() }
+    }
+
+    @Test fun quitKeepsAnEmptyTakePendingUntilItsFailedCleanupCanBeRetried() = runBlocking<Unit> {
+        var failOnce = true
+        val h = Harness(voice = true, decoratePorts = { base -> object : ContinuousEditorPorts by base {
+            override suspend fun discardVoice() {
+                if (failOnce) { failOnce = false; error("Device busy") }
+                base.discardVoice()
+            }
+        } })
+        try {
+            h.ports.takeFrames = null
+            h.until { it.permits(ContinuousCapability.RECORD_VOICE) }
+            val before = h.studio.document.value
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordVoice))
+            assertEquals(ContinuousEditorPresenter.QuitReadiness.RECORDING_UNSAVED, h.presenter.prepareForQuit())
+            h.presenter.cancelClose()
+            h.until { !it.closing && it.pendingRecording && it.status == ContinuousStatus.VOICE_NOT_SAVED }
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
+            h.until { !it.pendingRecording && it.status == ContinuousStatus.VOICE_EMPTY }
+            assertEquals(before, h.studio.document.value)
+            assertEquals(1, h.ports.discards)
+        } finally { h.close() }
+    }
+
     @Test fun theFirstVoiceTakeNeedsNoPadsAndClearsItsClockAfterSaveUndoOrOutputLoss() = runBlocking<Unit> {
         val h = Harness(voice = true) { Project() }
         try {
@@ -2534,6 +2810,83 @@ class ContinuousEditorPresenterTest {
         } finally { h.close() }
     }
 
+    @Test fun aRefusedPadPassSurvivesQuitCancellationAndRetriesOnceWithOneUndo() = runBlocking<Unit> {
+        val revealed = mutableListOf<Location>()
+        val h = Harness(decoratePorts = { base -> object : ContinuousEditorPorts by base {
+            override val outputRevealAvailable = true
+            override fun outputDisplayName(location: Location) = "current.choplab"
+            override suspend fun revealOutput(location: Location): Boolean { revealed += location; return true }
+        } })
+        try {
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlacePad(1, null, 0)))
+            h.until { it.permits(ContinuousCapability.RECORD_HITS) }
+            val before = h.studio.document.value
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordHits))
+            h.until { it.recordingHits }
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.CaptureHit(0, 25_920)))
+            h.engine.refuses = { it.clips.size > 1 }
+            repeat(2) {
+                assertEquals(ContinuousEditorPresenter.QuitReadiness.RECORDING_UNSAVED, h.presenter.prepareForQuit())
+                h.presenter.cancelClose()
+                h.until { !it.closing && !it.recordingHits && it.pendingRecording && it.pendingPadPass }
+                assertEquals(before, h.studio.document.value)
+                assertFalse(h.presenter.dispatch(ContinuousEditorAction.RecordHits))
+                assertFalse(h.presenter.dispatch(ContinuousEditorAction.Undo))
+            }
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
+            assertEquals(before, h.studio.document.value)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.SaveProject))
+            h.until { it.completedOutputName == "current.choplab" && it.pendingPadPass }
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RevealCompletedOutput))
+            assertEquals(listOf(Location("save")), revealed)
+            assertTrue(h.presenter.state.value.pendingPadPass)
+            h.engine.refuses = { false }
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
+            val result = h.until { !it.pendingRecording && it.clips.size == 2 }
+            assertEquals(listOf(0L, 24_000L), result.clips.map { it.timelineStartFrame }.sorted())
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.Undo))
+            assertEquals(before.project, h.studio.document.value.project)
+            assertEquals(ContinuousEditorPresenter.QuitReadiness.READY, h.presenter.prepareForQuit())
+        } finally { h.close() }
+    }
+
+    @Test fun quitPreservesTheWholePassWhenOnlyOnePadCannotRender() = runBlocking<Unit> {
+        checkPartiallyRenderedPass(quit = true)
+    }
+
+    @Test fun stopPreservesTheWholePassWhenOnlyOnePadCannotRender() = runBlocking<Unit> {
+        checkPartiallyRenderedPass(quit = false)
+    }
+
+    private suspend fun checkPartiallyRenderedPass(quit: Boolean) {
+        val h = Harness(render = true) { p -> p.copy(pads = p.pads.map { if (it.id == 0) it.copy(pitchSemitones = 12.0) else it }.frozen()) }
+        try {
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlacePad(1, null, 0)))
+            h.until { it.permits(ContinuousCapability.RECORD_HITS) }
+            val before = h.studio.document.value
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordHits))
+            h.until { it.recordingHits }
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.CaptureHit(0, 1_920)))
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.CaptureHit(1, 25_920)))
+            h.ports.renderFails = true
+            if (quit) {
+                assertEquals(ContinuousEditorPresenter.QuitReadiness.RECORDING_UNSAVED, h.presenter.prepareForQuit())
+                h.presenter.cancelClose()
+            } else assertFalse(h.presenter.dispatch(ContinuousEditorAction.StopHits))
+            h.until { it.pendingPadPass }
+            assertEquals(before, h.studio.document.value)
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
+            assertEquals(before, h.studio.document.value, "Retry must not silently keep only the renderable PAD")
+            h.until { it.pendingPadPass }
+            h.ports.renderFails = false
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
+            h.until { !it.pendingRecording && it.clips.size == 3 }
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.Undo))
+            assertEquals(before.project, h.studio.document.value.project)
+        } finally { h.close() }
+    }
+
     @Test fun aPassEndedByTheSongReportsWhatGoesWrongInsteadOfThrowing() = runBlocking<Unit> {
         // Seventeen tracks are valid. Reject only preparation of the added pass so this
         // checks failure recovery without relying on the former sixteen-track limit.
@@ -2549,6 +2902,12 @@ class ContinuousEditorPresenterTest {
             h.engine.transport = h.engine.transport.copy(playing = false, sequencePaused = false)
             h.until { !it.recordingHits && it.status == ContinuousStatus.FAILED }
             assertEquals(before, h.studio.document.value, "A refused pass leaves the song and Undo revision intact")
+            h.until { it.pendingPadPass && it.pendingRecording }
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.RecordHits), "A new pass cannot replace a pending one")
+            val discards = h.ports.discards
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.DiscardPendingRecording))
+            assertEquals(discards, h.ports.discards, "A PAD pass never discards any microphone recording")
+            h.until { !it.pendingRecording }
             // The poll goes on: another pass still ends with the song.
             h.engine.transport = h.engine.transport.copy(playing = true)
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordHits))
@@ -3315,16 +3674,21 @@ class ContinuousEditorPresenterTest {
                           lyricProposal: LyricProposalPort? = null,
                           decoratePorts: (ContinuousEditorPorts) -> ContinuousEditorPorts = { it },
                           presenterDispatcher: CoroutineDispatcher = Dispatchers.Default,
-                          rescue: Notice.Rescued? = null, adjust: (Project) -> Project = { it }) {
+                          rescue: Notice.Rescued? = null, restoreWithFailure: Boolean = false,
+                          recoveryGate: CompletableDeferred<Unit>? = null, adjust: (Project) -> Project = { it }) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val original = Asset("a".repeat(64), "wav", 100, 48_000, 2, originalFrames, "Original")
         val chopped = Asset("b".repeat(64), "wav", 100, 48_000, 2, 48_000, "Chop")
         val initial = adjust(Project(assets = frozenListOf(original, chopped), source = Source(original.hash, FrameRange(0, 96_000)),
             pads = (0..127).map { if (it < 2) Pad(it, chopped.hash, FrameRange(0, 48_000), mode = PlayMode.GATE) else Pad(it) }.frozen()))
-        val engine = FakeEngine()
+        val engine = FakeEngine().also { engine ->
+            if (restoreWithFailure) engine.refuses = { true }
+            if (recoveryGate != null) engine.duringPrepare = { recoveryGate.await() }
+        }
         @Volatile var exportTarget: PlaybackTarget? = null
         @Volatile var saveFails = false
         @Volatile var saveGate: CompletableDeferred<Unit>? = null
+        @Volatile var exportGate: CompletableDeferred<Unit>? = null
         @Volatile var saveCount = 0
         val studio = Studio(scope, Services(object : AssetStore {
             override suspend fun containsVerified(asset: Asset) = true
@@ -3340,9 +3704,10 @@ class ContinuousEditorPresenterTest {
                 override suspend fun export(project: Project, patternId: String, request: ExportRequest): ExportReceipt = error("Must select arrangement explicitly")
                 override suspend fun export(project: Project, target: PlaybackTarget, request: ExportRequest): ExportReceipt {
                     exportTarget = target
+                    exportGate?.await()
                     return ExportReceipt(request.frames.toLong(), 48_000, 2, request.bits)
                 }
-            }, engine), initial)
+            }, engine), initial, restorePadAudio = restoreWithFailure || recoveryGate != null)
         val ports = FakePorts(kits, voice, render).also { it.engine = engine; it.system = system; it.lyricProposal = lyricProposal }
         /** Waits for [condition]; generous, since a loaded CI runner can take a while, and a wait that never ends fails. */
         suspend fun until(condition: (ContinuousEditorState) -> Boolean) = withTimeout(5000) { presenter.state.first(condition) }
@@ -3379,7 +3744,10 @@ class ContinuousEditorPresenterTest {
             // The song's transport as the engine would report it.
             transport = when (command) {
                 is EngineCommand.Resume -> transport.copy(playing = true, sequencePaused = false)
-                is EngineCommand.Pause -> transport.copy(playing = false, sequencePaused = true)
+                is EngineCommand.CountInAndResume -> transport.copy(countInBeatsRemaining = command.bars * 4,
+                    recordingStartFrame = transport.frame + command.bars * 96_000L, playing = command.bars == 0,
+                    recordingStartedFrame = if (command.bars == 0) transport.frame else -1)
+                is EngineCommand.Pause -> transport.copy(playing = false, sequencePaused = true, countInBeatsRemaining = 0)
                 is EngineCommand.Stop -> {
                     // A successful safety Stop drains/fences the full queue; later route effects can be acknowledged.
                     refuseReleases = false

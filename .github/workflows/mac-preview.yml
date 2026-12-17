@@ -9,24 +9,26 @@ on:
     paths:
       - '.github/workflows/mac-preview.yml'
       - 'engine/**'
-      - 'scripts/package_mac_app.py'
-      - 'scripts/stage_mac_preview_distribution.py'
-      - 'scripts/install_mac_preview.py'
+      - 'core/**'
+      - 'ui/**'
+      - 'shared/**'
+      - 'jvm/**'
+      - 'jvm-core/**'
+      - 'desktop/**'
+      - 'gradle/**'
+      - 'gradle.properties'
+      - 'gradlew'
+      - '*.gradle.kts'
+      - 'config/**'
+      - 'licenses/**'
+      - 'NOTICE.md'
+      - 'scripts/*mac*.py'
+      - 'scripts/run_mac_next.sh'
       - 'scripts/tests/test_mac_*.py'
-      - 'scripts/prepare_mac_media_tools.py'
-      - 'config/mac-audio-tool-files.txt'
-      - 'config/mac-media-tool-files*.txt'
-      - 'scripts/mac_tool_policy.py'
-      - 'scripts/run_mac_next_acceptance.py'
       - 'scripts/acceptance/MacPreviewLifecycle.java'
+      - 'scripts/prepare_source_notices.py'
+      - 'scripts/release_metadata.py'
       - 'scripts/check_public_surface.py'
-      - 'desktop/build.gradle.kts'
-      - 'jvm/src/main/kotlin/com/choplab/jvm/FileAssetStore.kt'
-      - 'jvm/src/main/kotlin/com/choplab/jvm/AssetStaging.kt'
-      - 'jvm/src/test/kotlin/com/choplab/jvm/AssetStagingRecoveryTest.kt'
-      - 'jvm/src/test/kotlin/com/choplab/jvm/PersistenceTest.kt'
-      - 'jvm/src/main/kotlin/com/choplab/jvm/ai/SourceVocalPreview.kt'
-      - 'jvm/src/test/kotlin/com/choplab/jvm/ai/SourceVocalPreviewTest.kt'
   workflow_dispatch:
 
 permissions:
@@ -48,23 +50,35 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 21
-        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Prepare the local audio build dependency
         run: |
           brew update
           brew install ffmpeg node@24
+          brew list --versions ffmpeg node@24
+          brew deps --installed --tree ffmpeg node@24
+          brew info --json=v2 --installed | python3 -c '
+          import json, sys
+          for item in json.load(sys.stdin)["formulae"]:
+              if item["name"] in {"ffmpeg", "node@24", "svt-av1", "x265", "zstd", "libnghttp3", "simdjson",
+                                 "sqlite", "openssl@4", "dav1d", "xz", "lame", "mpg123", "libnghttp2", "libngtcp2"}:
+                  stable = item["urls"].get("stable") or {}
+                  print(item["name"], item["versions"]["stable"], stable.get("url"), stable.get("checksum"), item.get("license"))
+          '
 
       - name: Measure the 16 and 64 track mixer on this Mac runner
-        timeout-minutes: 5
+        timeout-minutes: 10
         shell: bash
         run: |
           set -o pipefail
@@ -77,30 +91,76 @@ jobs:
           printf 'ImageOS=%s\nImageVersion=%s\nRunnerOS=%s\nRunnerArch=%s\n' \
             "$ImageOS" "$ImageVersion" "$RUNNER_OS" "$RUNNER_ARCH" > dist/mixer-render/runner-image.txt
           ./gradlew --no-daemon --max-workers=1 --console=plain --rerun-tasks \
-            :engine:desktopTest --tests com.choplab.engine.LargeArrangementAllocationTest \
+            :engine:desktopTest --tests com.choplab.engine.LargeArrangementAllocationTest --tests com.choplab.engine.ResamplingCostTest \
+            --tests com.choplab.engine.DspContractTest --tests com.choplab.engine.PagedPcmTest --tests com.choplab.engine.MixerContractTest --tests com.choplab.engine.ArrangementContractTest --tests com.choplab.engine.EngineContractTest \
             | tee dist/mixer-render/gradle.log
+          grep -E 'LARGE_ARRANGEMENT|PCM_ASSET_SCALE' \
+            engine/build/test-results/desktopTest/TEST-com.choplab.engine.LargeArrangementAllocationTest.xml | tee dist/mixer-render/metrics.txt
+          grep -q 'PCM_ASSET_SCALE' dist/mixer-render/metrics.txt
+          grep -E 'FIR_WORKER' \
+            engine/build/test-results/desktopTest/TEST-com.choplab.engine.ResamplingCostTest.xml | tee -a dist/mixer-render/metrics.txt
 
       - name: Upload mixer measurements including failures
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: choplab-mac-mixer-render-evidence
           if-no-files-found: warn
           path: |
             dist/mixer-render/
             engine/build/test-results/desktopTest/TEST-com.choplab.engine.LargeArrangementAllocationTest.xml
+            engine/build/test-results/desktopTest/TEST-com.choplab.engine.ResamplingCostTest.xml
           retention-days: 7
 
       - name: Verify Mac process ownership, crash recovery and SOURCE preview
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           ./gradlew --no-daemon :jvm:test \
             --tests com.choplab.jvm.AssetStagingRecoveryTest \
             --tests com.choplab.jvm.PersistenceTest \
+            --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.StreamFileServicesTest \
+            --tests com.choplab.jvm.EditorBackendTest --tests com.choplab.jvm.CacheAndStreamingTest \
+            --tests com.choplab.jvm.GlobalPcmBudgetTest \
             --tests com.choplab.jvm.ai.SourceVocalPreviewTest
 
       - name: Package the linked editor as a local ad-hoc Mac app
-        run: ./gradlew --no-daemon --stacktrace :desktop:packageMacLinkedPreview
+        run: |
+          ./gradlew --no-daemon --stacktrace \
+            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.rejectedSourceRange*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.recoveredPadAudio*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aStopWhileTheTake*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aSongThatRefusesTheTake*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.anEditCancelledWhileItIsPrepared*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.anImmediateOpenKeepsItsNotice*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.quit*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aRefusedPadPass*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPassEndedByTheSong*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopPreservesTheWholePass*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopping*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.adjustingOneThumb*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.changingBothRangeThumbs*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.changingSourcesWithTheSameLength*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.rapid*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.recoveredPad*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.sliderDrags*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.onlyAnActiveExport*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.recordingReadoutAndPending*' \
+            :core:desktopTest --tests com.choplab.core.StudioTest \
+            :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
+              --tests 'com.choplab.desktop.next.NextLyricsTest.closingCancels*' \
+              --tests 'com.choplab.desktop.next.NextBackendTest.autosaveRestores*' \
+              --tests com.choplab.desktop.next.NextEmptyRecordingTest --tests com.choplab.desktop.next.NextNoteRepeatTest \
+              --tests 'com.choplab.desktop.next.NextLoopOverdubTest.nextPassAudio*' \
+              --tests 'com.choplab.desktop.next.NextLoopOverdubTest.twoMixedBanks*' \
+            --tests com.choplab.desktop.next.JavaSoundMicInputTest \
+            --tests com.choplab.desktop.next.NextMacAudioTest \
+            --tests com.choplab.desktop.next.NextStartupTest \
+            --tests com.choplab.desktop.next.NextProfileLeaseTest \
+            --tests com.choplab.desktop.next.NextQuickStartHostTest \
+            --tests com.choplab.desktop.next.NextDesktopFilesTest \
+            :desktop:prepareMacAudioTools :desktop:packageMacLinkedPreview
 
       - name: Archive and check the app, manifest and installer
         run: |
@@ -136,7 +196,7 @@ jobs:
           codesign -dvvv "$app/Contents/runtime" 2>&1 || true
 
       - name: Upload the Mac app
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: choplab-mac-next-preview
           if-no-files-found: error

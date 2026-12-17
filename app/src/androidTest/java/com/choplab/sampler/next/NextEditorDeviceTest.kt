@@ -2,7 +2,13 @@ package com.choplab.sampler.next
 
 import android.net.Uri
 import android.os.SystemClock
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -10,12 +16,14 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.choplab.core.Action
 import com.choplab.core.Notice
 import com.choplab.core.kits.DrumKits
 import com.choplab.jvm.DriverDiagnostics
+import com.choplab.jvm.writeDocument
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -27,6 +35,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import java.io.File
 import java.nio.ByteBuffer
@@ -42,7 +51,13 @@ import java.util.concurrent.TimeUnit
  */
 @RunWith(AndroidJUnit4::class)
 class NextEditorDeviceTest {
-    @get:Rule
+    @get:Rule(order = 0)
+    val isolatedWorkspace: ExternalResource = object : ExternalResource() {
+        override fun before() { NextSession.isolateDeviceTest = true }
+        override fun after() { NextSession.isolateDeviceTest = false }
+    }
+
+    @get:Rule(order = 1)
     val rule = createAndroidComposeRule<NextActivity>()
 
     @Test
@@ -51,7 +66,7 @@ class NextEditorDeviceTest {
         val studio = session.backend.studio
         val before = studio.document.value
 
-        val file = File(rule.activity.cacheDir, "next-device-test.wav").apply { writeBytes(stereoWav(4_800)) }
+        val file = File(session.backend.assets.directory.parent.parent.toFile(), "next-device-test.wav").apply { writeBytes(stereoWav(4_800)) }
         val location = session.documents.opened(Uri.fromFile(file))
         val project = EditorTrace(session).use { trace ->
             val started = runBlocking { studio.dispatch(Action.Import(location)) }
@@ -66,13 +81,59 @@ class NextEditorDeviceTest {
         assertEquals(4_800L, project.asset(source.assetHash).frames)
 
         runBlocking { session.backend.flushAutosave() }
-        val autosave = File(rule.activity.filesDir, "next-v10/autosave")
+        val autosave = session.backend.assets.directory.parent.resolve("autosave").toFile()
         assertTrue("No autosave in $autosave", autosave.listFiles().orEmpty().any { it.name.startsWith("autosave.") })
 
-        // Leave the developer's NEXT document as it was.
+        // Exercise both adjustable thumbs through AndroidX's runtime, including Undo.
+        // A compile-only check missed the old binary linkage between material3 versions.
+        rule.onNodeWithTag("ce-nav-CHOP").performClick()
+        val range = hasTestTag("ce-source-range")
+        rule.waitUntil(10_000) { rule.onAllNodes(range).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(range).performScrollTo()
+        fun awaitThumb(current: Float, limits: ClosedFloatingPointRange<Float>): androidx.compose.ui.test.SemanticsMatcher {
+            val thumb = hasAnyAncestor(range) and isEnabled() and hasProgressBarRangeInfo(ProgressBarRangeInfo(current, limits, 0))
+            try {
+                rule.waitUntil(10_000) { rule.onAllNodes(thumb, useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+            } catch (timeout: ComposeTimeoutException) {
+                val visible = rule.onAllNodes(hasAnyAncestor(range), useUnmergedTree = true).fetchSemanticsNodes()
+                    .mapNotNull { it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) }
+                val ui = session.presenter.state.value
+                val doc = studio.document.value
+                throw AssertionError("Expected $current in $limits, thumbs=$visible, " +
+                    "editor=${ui.documentRevision} (${ui.original?.rangeStartFrame}..${ui.original?.rangeEndFrame}), " +
+                    "document=${doc.revision} (${doc.project.source?.range})", timeout)
+            }
+            return thumb
+        }
+        fun adjust(current: Float, limits: ClosedFloatingPointRange<Float>, next: Float) {
+            rule.onNode(awaitThumb(current, limits), useUnmergedTree = true).performSemanticsAction(SemanticsActions.SetProgress) {
+                assertTrue("The range thumb refused a new value", it(next))
+            }
+        }
+        fun waitForRange(start: Long, end: Long) {
+            rule.waitUntil(10_000) {
+                val selected = studio.document.value.project.source?.range
+                studio.work.value.jobId == null && selected != null && selected.start == start && selected.end == end
+            }
+        }
+        adjust(0f, 0f..1f, .25f)
+        waitForRange(1_200, 4_800)
+        adjust(1f, .25f..1f, .75f)
+        waitForRange(1_200, 3_600)
+        assertTrue(runBlocking { studio.dispatch(Action.Undo) }.accepted)
+        waitForRange(1_200, 4_800)
+        awaitThumb(1f, .25f..1f)
+        assertTrue(runBlocking { studio.dispatch(Action.Undo) }.accepted)
+        waitForRange(0, 4_800)
+        awaitThumb(0f, 0f..1f)
+        awaitThumb(1f, 0f..1f)
+        assertEquals(project, studio.document.value.project)
+
+        // Exercise Undo even though the test profile is disposable.
         val undone = runBlocking { studio.dispatch(Action.Undo) }
         assertTrue("Undo was refused: $undone", undone.accepted)
         rule.waitUntil(10_000) { studio.document.value.project == before.project }
+        runBlocking { session.backend.flushAutosave() }
         file.delete()
     }
 
@@ -90,7 +151,7 @@ class NextEditorDeviceTest {
             rule.onNodeWithTag("ce-add-drums").performScrollTo().performClick()
             trace.waitUntil("The kit chooser did not open", 10_000) { rule.onAllNodesWithTag("ce-kit-dusty-jazz").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithTag("ce-kit-dusty-jazz").performClick()
-            // A developer's own sounds on BANK B are replaced only after this explicit answer; Undo restores them below.
+            // Confirm replacement only in the isolated test profile.
             trace.waitUntil("The kit was neither asked about nor installed") {
                 rule.onAllNodesWithTag("ce-kit-question").fetchSemanticsNodes().isNotEmpty() || studio.document.value.revision != before.revision
             }
@@ -107,6 +168,24 @@ class NextEditorDeviceTest {
         val undone = runBlocking { studio.dispatch(Action.Undo) }
         assertTrue("Undo was refused: $undone", undone.accepted)
         rule.waitUntil(10_000) { studio.document.value.project == before.project }
+        runBlocking { session.backend.flushAutosave() }
+    }
+
+    @Test
+    fun aFinishedDocumentCannotBeReopenedOrDiscardedThroughItsOldOutputHandle() {
+        val session = startedSession()
+        val file = File(session.backend.assets.directory.parent.parent.toFile(), "delivered.wav")
+        val documents = session.documents
+        val output = documents.created(Uri.fromFile(file))
+        val wav = stereoWav(1024)
+        documents.writeDocument(output) { it.write(wav) }
+        val reused = runCatching { documents.writeDocument(output) { it.write(1) } }
+        assertTrue("Output handle should expire after publication", reused.isFailure)
+        documents.discard(output)
+        documents.abandonUnpublished(output)
+        val source = documents.opened(Uri.fromFile(file))
+        assertTrue(runCatching { documents.writeDocument(source) { it.write(2) } }.isFailure)
+        assertTrue(wav.contentEquals(documents.openInput(source).use { it.readBytes() }))
     }
 
     private fun startedSession(): NextSession {
@@ -116,6 +195,9 @@ class NextEditorDeviceTest {
         assertTrue("NEXT did not start: $startup", startup is NextViewModel.Startup.Ready)
         rule.waitUntil(30_000) { rule.onAllNodesWithTag("next-editor").fetchSemanticsNodes().isNotEmpty() }
         val session = (startup as NextViewModel.Startup.Ready).session
+        val root = session.backend.assets.directory.parent.parent.toFile().canonicalFile
+        assertEquals(rule.activity.cacheDir.canonicalFile, root.parentFile)
+        assertTrue("Refusing to edit a regular profile", root.name.startsWith("next-device-test-"))
         rule.waitUntil(10_000) { !session.quickStart.state.value.loading }
         if (session.quickStart.state.value.open) {
             rule.onNodeWithTag("next-help-close").performClick()

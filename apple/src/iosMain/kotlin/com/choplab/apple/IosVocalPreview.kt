@@ -50,6 +50,9 @@ internal class IosVocalPreview(private val studio: Studio, private val engine: I
         }
         jobs.launch {
             while (isActive) {
+                if (state.value.phase != VocalPreviewPhase.PLAYING) {
+                    state.first { it.phase == VocalPreviewPhase.PLAYING }
+                }
                 if (state.value.phase == VocalPreviewPhase.PLAYING) {
                     when (val readout = engine.originalPlaybackProbe()) {
                         is OriginalPlaybackProbe.Ready -> if (!readout.playback.playing) restore(null)

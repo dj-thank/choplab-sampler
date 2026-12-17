@@ -41,7 +41,7 @@ class SourceImportViewModel(application:Application):AndroidViewModel(applicatio
     val spotify=SpotifyImportSession(REDIRECT_URI, { link ->
         application.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }, defaultClientId=com.choplab.sampler.BuildConfig.SPOTIFY_CLIENT_ID)
-    /** Liked tracks import automatically after login; search additions queue behind that import. */
+    /** Connecting starts no download. The user selects tracks or explicitly requests a new sync. */
     val spotifySync=SpotifyFavoritesAutoImport(spotify.state,hub,spotify::loadAllFavorites,
         isConnected={it.connected},isBusy={it.busy},libraryRevision={it.libraryRevision},libraryTracks={it.tracks})
     private val visibleState=MutableStateFlow(false)

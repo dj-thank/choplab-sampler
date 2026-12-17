@@ -171,14 +171,13 @@ class PcmPrefetchWorker : Closeable {
         source.read(first, end) { !context.isActive || !scope.isActive }
     }
 
-    override fun close() {
+    internal suspend fun shutdown() {
         synchronized(lifecycle) { scope.cancel() }
-        runBlocking {
-            worker.join()
-            for ((id, source) in sources) if (sources.remove(id, source)) {
-                source.pages.get()?.close()
-                source.close(releaseStorage = true)
-            }
+        worker.join()
+        for ((id, source) in sources) if (sources.remove(id, source)) {
+            source.pages.get()?.close()
+            source.close(releaseStorage = true)
         }
     }
+    override fun close() = runBlocking { shutdown() }
 }

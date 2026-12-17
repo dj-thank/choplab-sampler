@@ -189,12 +189,51 @@ class PersistenceTest {
         assertTrue(autosave.save(project, 1, mapOf(asset.hash to bytes)))
         repeat(3) { assertTrue(autosave.save(project.copy(title = "Generation ${it + 2}"), it + 2L)) }
         assertFalse(autosave.save(project, 3))
-        assertEquals(3L, Files.list(autosave.directory).use { it.count() })
+        assertEquals(setOf("autosave.0.json", "autosave.1.json", "autosave.2.json", AutosaveStore.LOCK_NAME),
+            Files.list(autosave.directory).use { it.map { path -> path.fileName.toString() }.toList().toSet() })
         assertEquals(4L, autosave.recover()!!.revision)
         assertTrue(asset.hash in autosave.protectedAssets(setOf("u".repeat(64)), setOf("j".repeat(64))))
         assertTrue("u".repeat(64) in autosave.protectedAssets(setOf("u".repeat(64))))
         Files.writeString(autosave.directory.resolve("autosave.0.json"), "corrupt")
         assertEquals(3L, autosave.recover()!!.revision)
+    }
+
+    @Test fun recoveryStopsAtFirstVerifiedGenerationButProtectionVisitsAllThreeSlots() {
+        val root = directory()
+        try {
+            val inspected = mutableListOf<String>()
+            val codec = object : OriginalAudioDecoder {
+                override fun inspect(path: Path, hash: String, cancelled: () -> Boolean): WavInfo {
+                    inspected += hash
+                    return WavInfo(48_000, 2, 2, 32, true)
+                }
+                override fun decode(path: Path, hash: String, cancelled: () -> Boolean): WavAudio = error("No PCM required")
+            }
+            val assets = FileAssetStore(root.resolve("assets"), decoder = codec)
+            val saves = AutosaveStore(root.resolve("documents"), assets)
+            val items = (1..4).map { n ->
+                val bytes = "encoded-$n".toByteArray()
+                val asset = Asset(sha256(bytes), "flac", bytes.size.toLong(), 48_000, 2, 2, "fixture.flac")
+                assertTrue(saves.save(Fixtures.project(asset), n.toLong(), mapOf(asset.hash to bytes)))
+                asset
+            }
+            inspected.clear()
+            assertEquals(4L, saves.recover()!!.revision)
+            assertEquals(listOf(items.last().hash), inspected)
+            inspected.clear()
+            assertFalse(saves.save(Fixtures.project(items.last()), 4))
+            assertTrue(inspected.isEmpty(), "A skipped duplicate does not require another decode")
+            saves.ensureSaved(Fixtures.project(items.last()), 4)
+            assertEquals(listOf(items.last().hash), inspected, "Final acknowledgement verifies durable audio")
+            assertEquals(items.drop(1).map { it.hash }.toSet(), saves.protectedAssets())
+
+            val newest = items.last()
+            Files.write(assets.directory.resolve("${newest.hash}.flac"), ByteArray(newest.byteCount.toInt()))
+            inspected.clear()
+            assertEquals(3L, saves.recover()!!.revision)
+            assertEquals(listOf(items[2].hash), inspected)
+            assertEquals(setOf(items[1].hash, items[2].hash), saves.protectedAssets())
+        } finally { root.toFile().deleteRecursively() }
     }
 
     @Test fun interruptedAutosaveKeepsPriorDocumentAndPublishedAssetForRetry() {
@@ -206,9 +245,43 @@ class PersistenceTest {
         assertFailsWith<IOException> { failing.save(project, 2, mapOf(asset.hash to bytes)) }
         assertEquals(Project(), initial.recover()!!.project)
         assertTrue(assets.verified(asset))
-        assertEquals(1L, Files.list(initial.directory).use { it.count() })
+        assertEquals(setOf("autosave.0.json", AutosaveStore.LOCK_NAME),
+            Files.list(initial.directory).use { it.map { path -> path.fileName.toString() }.toList().toSet() })
         assertTrue(initial.save(project, 2))
         assertEquals(project, initial.recover()!!.project)
+    }
+
+    @Test fun fallbackKeepsUnreadableBytesBeforeReusingTheirSlot() {
+        val root = directory()
+        try {
+            val assets = FileAssetStore(root.resolve("assets"))
+            val directory = root.resolve("documents")
+            val original = Project(title = "First take")
+            assertTrue(AutosaveStore(directory, assets).save(original, 1))
+            val future = ProjectJson.encode(Project(title = "Future")).decodeToString()
+                .replace("\"schemaVersion\":${ProjectLimits.SCHEMA}", "\"schemaVersion\":999").encodeToByteArray()
+            val bytes = ProjectJson.encodeElement(obj("generation" to num(1), "revision" to num(10),
+                "documentHash" to str(sha256(future)), "project" to ProjectJson.parse(future)))
+            val next = directory.resolve("autosave.1.json")
+            Files.write(next, bytes)
+            val interrupted = AutosaveStore(directory, assets) { throw IOException("power loss") }
+            assertEquals(original, interrupted.recover()!!.project)
+            val edited = original.copy(title = "Resumed")
+            assertFailsWith<IOException> { interrupted.save(edited, 2) }
+            assertContentEquals(bytes, Files.readAllBytes(next))
+            val reopened = AutosaveStore(directory, assets)
+            assertEquals(original, reopened.recover()!!.project)
+            assertTrue(reopened.save(edited, 2))
+            val retained = Files.list(directory).use { stream ->
+                stream.filter { it.fileName.toString().startsWith("retained-unreadable-") }.toList().single()
+            }
+            assertContentEquals(bytes, Files.readAllBytes(retained))
+            assertEquals(edited, AutosaveStore(directory, assets).recover()!!.project)
+            assertTrue(reopened.save(edited.copy(title = "Another take"), 3))
+            assertTrue(reopened.save(edited.copy(title = "Fourth"), 4))
+            assertTrue(reopened.save(edited.copy(title = "Fifth"), 5))
+            assertContentEquals(bytes, Files.readAllBytes(retained))
+        } finally { root.toFile().deleteRecursively() }
     }
 
     @Test fun unavailableNewestAssetRestoresOlderDocument() {
@@ -218,6 +291,173 @@ class PersistenceTest {
         autosave.save(Fixtures.project(asset), 2, mapOf(asset.hash to bytes))
         Files.write(assets.directory.resolve("${asset.hash}.wav"), byteArrayOf(0))
         assertEquals(1L, autosave.recover()!!.revision)
+    }
+
+    @Test fun rotatingPastAnOfflineSongKeepsItsExactDocumentEvenAcrossRestarts() {
+        for (restoreEarly in listOf(true, false)) {
+            val root = directory()
+            try {
+                val assets = FileAssetStore(root.resolve("assets"))
+                val directory = root.resolve("documents")
+                val bytes = Fixtures.wav()
+                val asset = Fixtures.asset(bytes)
+                val saves = AutosaveStore(directory, assets)
+                assertTrue(saves.save(Project(title = "Earlier"), 2))
+                assertTrue(saves.save(Fixtures.project(asset), 100, mapOf(asset.hash to bytes)))
+                val envelope = Files.readAllBytes(directory.resolve("autosave.1.json"))
+                val path = assets.verifiedPath(asset)
+                val held = Files.move(path, root.resolve("offline.wav"))
+                for (revision in 3L..5L) {
+                    val restarted = AutosaveStore(directory, assets)
+                    assertEquals(revision - 1, restarted.recover()?.revision)
+                    if (restoreEarly && revision == 5L) Files.move(held, path)
+                    assertTrue(restarted.save(Project(title = "Edit $revision"), revision))
+                }
+                val retained = Files.list(directory).use { stream ->
+                    stream.filter { it.fileName.toString().startsWith("retained-unreadable-") }.toList()
+                }
+                if (restoreEarly) assertTrue(retained.isEmpty()) else {
+                    assertContentEquals(envelope, Files.readAllBytes(retained.single()))
+                    Files.move(held, path)
+                }
+                assertEquals(Recovery(Project(title = "Edit 5"), 5, 4), AutosaveStore(directory, assets).recover())
+                assertContentEquals(bytes, Files.readAllBytes(path))
+            } finally { root.toFile().deleteRecursively() }
+        }
+    }
+
+    @Test fun editingAfterFallbackSurvivesTemporaryAssetLossAndRestoration() {
+        for (restoreBeforeSave in listOf(false, true)) {
+            val root = directory()
+            try {
+                val assets = FileAssetStore(root.resolve("assets"))
+                val saves = AutosaveStore(root.resolve("documents"), assets)
+                val bytes = Fixtures.wav()
+                val asset = Fixtures.asset(bytes)
+                val song = Fixtures.project(asset)
+                assertTrue(saves.save(Project(title = "Recovered"), 2))
+                assertTrue(saves.save(song, 99, mapOf(asset.hash to bytes)))
+                assertTrue(saves.save(song.copy(title = "Previous"), 100))
+                val path = assets.verifiedPath(asset)
+                val held = Files.move(path, root.resolve("held.wav"))
+                var interrupt = true
+                val reopened = AutosaveStore(saves.directory, assets) {
+                    if (interrupt) throw IOException("Synthetic interrupted edit")
+                }
+                assertEquals(2L, reopened.recover()!!.revision)
+                if (restoreBeforeSave) Files.move(held, path)
+                val fresh = Project(title = "New edit")
+                assertFailsWith<IOException> { reopened.save(fresh, 3) }
+                interrupt = false
+                assertTrue(reopened.save(fresh, 3))
+                if (!restoreBeforeSave) Files.move(held, path)
+                assertEquals(Recovery(fresh, 3, 3), AutosaveStore(saves.directory, assets).recover())
+                assertContentEquals(bytes, Files.readAllBytes(path))
+                assertFalse(reopened.save(Project(title = "Stale"), 2))
+            } finally { root.toFile().deleteRecursively() }
+        }
+    }
+
+    @Test fun autosaveRefusesRecursivePublicationAndPreservesAnUnknownLockFile() {
+        val root = directory()
+        try {
+            val assets = FileAssetStore(root.resolve("assets"))
+            val documents = root.resolve("documents")
+            val nested = AutosaveStore(documents, assets)
+            val primary = AutosaveStore(documents, assets) {
+                assertFailsWith<IllegalStateException> { nested.save(Project(title = "Nested"), 2) }
+            }
+            assertTrue(primary.save(Project(title = "Original"), 1))
+            val lock = documents.resolve(AutosaveStore.LOCK_NAME)
+            Files.writeString(lock, "unknown")
+            assertFailsWith<IllegalArgumentException> { nested.save(Project(title = "Blocked"), 2) }
+            assertEquals("unknown", Files.readString(lock))
+            assertEquals("Original", primary.recover()?.project?.title)
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun exactAutosaveAcknowledgementRejectsConflictingDocumentsAndAcceptsRetries() {
+        val root = directory()
+        try {
+            val saves = AutosaveStore(root.resolve("documents"), FileAssetStore(root.resolve("assets")))
+            val first = Project(title = "First")
+            saves.ensureSaved(first, 4)
+            saves.ensureSaved(first, 4)
+            assertFailsWith<IllegalStateException> { saves.ensureSaved(Project(title = "Other"), 4) }
+            assertEquals(Recovery(first, 4, 0), saves.recover())
+            saves.ensureSaved(first, 5)
+            assertFailsWith<IllegalStateException> { saves.ensureSaved(first, 4) }
+            assertEquals(Recovery(first, 5, 1), saves.recover())
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun reusedGenerationWithTheSameRevisionCannotAuthorizeAStaleWindow() {
+        val root = directory()
+        try {
+            val assets = FileAssetStore(root.resolve("assets"))
+            val first = AutosaveStore(root.resolve("documents"), assets)
+            assertTrue(first.save(Project(title = "Base"), 1))
+            assertTrue(first.save(Project(title = "Missing"), 2))
+            Files.move(first.directory.resolve("autosave.1.json"), root.resolve("offline.json"))
+            val second = AutosaveStore(first.directory, assets)
+            assertEquals(1L, second.recover()?.revision)
+            val replacement = Project(title = "Replacement")
+            assertTrue(second.save(replacement, 2))
+            assertFalse(first.save(Project(title = "Late edit"), 3))
+            assertFailsWith<IllegalStateException> { first.ensureSaved(Project(title = "Late edit"), 3) }
+            assertEquals(Recovery(replacement, 2, 1), first.recover())
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun fallbackNeverOverridesAnotherWritersNewerGeneration() {
+        val root = directory()
+        try {
+            val assets = FileAssetStore(root.resolve("assets"))
+            val saves = AutosaveStore(root.resolve("documents"), assets)
+            val bytes = Fixtures.wav()
+            val asset = Fixtures.asset(bytes)
+            assertTrue(saves.save(Project(), 1))
+            assertTrue(saves.save(Fixtures.project(asset), 10, mapOf(asset.hash to bytes)))
+            val path = assets.verifiedPath(asset)
+            val held = Files.move(path, root.resolve("held.wav"))
+            assertEquals(1L, saves.recover()!!.revision)
+            Files.move(held, path)
+            val other = AutosaveStore(saves.directory, assets)
+            val newProject = Project(title = "Other writer")
+            assertTrue(other.save(newProject, 11))
+            assertFalse(saves.save(Project(title = "Late"), 2))
+            assertEquals(Recovery(newProject, 11, 2), saves.recover())
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun aSecondOutageCannotReviveAnOlderBranchOrRejectTheActiveEdit() {
+        val root = directory()
+        try {
+            val assets = FileAssetStore(root.resolve("assets"))
+            val old = AutosaveStore(root.resolve("documents"), assets)
+            val firstBytes = Fixtures.wav()
+            val secondBytes = Fixtures.wav(samples = shortArrayOf(9, 8, 7, 6, 5, 4, 3, 2))
+            val first = Fixtures.asset(firstBytes)
+            val second = Fixtures.asset(secondBytes)
+            val original = Fixtures.project(first)
+            assertTrue(old.save(Project(), 2))
+            assertTrue(old.save(original, 100, mapOf(first.hash to firstBytes)))
+            assertEquals(100L, old.recover()?.revision)
+            val firstFile = assets.verifiedPath(first)
+            val firstHeld = Files.move(firstFile, root.resolve("held-first.wav"))
+            val active = AutosaveStore(old.directory, assets)
+            assertEquals(2L, active.recover()?.revision)
+            assertTrue(active.save(Fixtures.project(second), 3, mapOf(second.hash to secondBytes)))
+            Files.move(firstHeld, firstFile)
+            assertFailsWith<IllegalStateException> { old.ensureSaved(original, 100) }
+            assertFalse(old.save(original.copy(title = "Late edit"), 101))
+            val secondFile = assets.verifiedPath(second)
+            val secondHeld = Files.move(secondFile, root.resolve("held-second.wav"))
+            val latest = Project(title = "New clean project")
+            active.ensureSaved(latest, 4)
+            Files.move(secondHeld, secondFile)
+            assertEquals(Recovery(latest, 4, 3), AutosaveStore(old.directory, assets).recover())
+        } finally { root.toFile().deleteRecursively() }
     }
 
     @Test fun cancelledAtomicOutputLeavesTheExistingFileAndNoPendingBytes() {

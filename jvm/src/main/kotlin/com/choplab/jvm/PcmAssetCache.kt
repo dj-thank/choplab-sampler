@@ -23,6 +23,7 @@ data class PcmCacheStats(val retainedBytes: Long, val entries: Int, val pendingL
 class PcmAssetCache(
     val maxBytes: Long = EngineFormat.MAX_RESIDENT_BYTES,
     private val maximumPending: Int = ProjectLimits.MAX_ASSETS,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : Closeable {
     private data class Identity(
         val hash: String, val extension: String, val bytes: Long, val rate: Int,
@@ -35,7 +36,7 @@ class PcmAssetCache(
     }
     private val guard = Mutex()
     private val decodeSlot = Semaphore(1)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val entries = LinkedHashMap<Identity, PcmAsset>()
     private val flights = mutableMapOf<Identity, Flight>()
     private var retained = 0L
@@ -109,6 +110,11 @@ class PcmAssetCache(
                             withContext(NonCancellable) { guard.withLock { if (flights[identity] === created) flights.remove(identity) } }
                         }
                     }
+                    // Closing between start() and the first dispatcher turn skips the body,
+                    // including its catch/finally. Wake every waiter even in that case.
+                    created.job.invokeOnCompletion { failure ->
+                        if (failure != null) created.result.completeExceptionally(failure)
+                    }
                 }
             }).also { it.waiters++; it.job.start() }
         }
@@ -120,6 +126,7 @@ class PcmAssetCache(
                 guard.withLock {
                     waiting.waiters--
                     if (waiting.waiters == 0) {
+                        if (flights[identity] === waiting) flights.remove(identity)
                         if (!waiting.result.isCompleted) waiting.job.cancel()
                         else if (!waiting.result.isCancelled) waiting.result.await().close()
                     }
@@ -130,11 +137,15 @@ class PcmAssetCache(
 
     suspend fun statistics(): PcmCacheStats = guard.withLock { PcmCacheStats(retained, entries.size, flights.size) }
     suspend fun clear() = guard.withLock { entries.clear(); retained = 0L }
-    override fun close() {
-        scope.cancel()
-        runBlocking {
-            scope.coroutineContext[Job]!!.join()
-            guard.withLock { legacy.forEach { it.close() }; legacy.clear(); entries.clear(); retained = 0L }
+    internal suspend fun shutdown() {
+        scope.coroutineContext[Job]!!.cancelAndJoin()
+        guard.withLock {
+            legacy.forEach { it.close() }
+            legacy.clear()
+            flights.clear()
+            entries.clear()
+            retained = 0L
         }
     }
+    override fun close() = runBlocking { shutdown() }
 }

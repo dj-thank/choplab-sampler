@@ -4,7 +4,7 @@
 
 ## 共通engineの契約
 
-EngineCoreをAndroid、Windows、offline exportで共用します。内部は48kHz stereo float32、時間は音声frame、範囲は `[start, end)`。左右とfloat headroomを保ち、非有限値を拒否します。元bytesを残して不要な再圧縮/量子化を避け、16/24bit整数化の最後でだけTPDFディザを適用します。
+EngineCoreをMac、Windows、Android、iPadOSとオフライン書き出しで共用します。内部は48kHz stereo float32、時間は音声frame、範囲は `[start, end)`。左右とfloat headroomを保ち、非有限値を拒否します。元bytesを残して不要な再圧縮/量子化を避け、16/24bit整数化の最後でだけTPDFディザを適用します。
 
 初期案は32voice＋16fade枠。scratch/preview/metronomeも予算に含め、満杯時のsteal/release規則を試験します。Stop/Panicはqueue満杯でも消失させず、鳴り続けやstale voiceを防ぎます。1.5ms lookaheadと-1dBFS sample ceilingはlimiter候補であり、遅延・tailを全経路で扱います。
 
@@ -25,6 +25,10 @@ loop overdubは再生位置を含む1–8小節のframe範囲を固定して折�
 解析はworkerでPCM leaseを保持し、4096frame以下の読出窓と検出scratchを共有128MiBへ予約する。取消後も実読出しが戻るまでその窓の予約とworker枠を返さない。生成・設定変更・試聴は文書と元bytesを変更せず、明示適用だけが切れ目を1Undoで置換する。PADは別の明示割当で区間を参照する。古revision、録音中、別の制作処理中は適用を拒否する。区間試聴は共通SOURCEのCHOP ownerを取得し、engineの範囲終端で停止、終了時に元の位置・ピッチ・音量へ戻して停止を保つ。HAND・他のSOURCEツールと所有を競合させず、制作音声や書出しへ混ぜない。検出の聴感評価と物理入力遅延は別受入とする。
 
 ## 固定するfixtureと試験
+
+サンプルレート変換は左右で同じ補間係数を使い、各チャンネルの加算順序を保つ。全4,096位相で左右を個別に計算した値とビット単位で比較する。ピッチ変更の10帯域は初期化中だけKaiser窓を共有し、全512位相で帯域別に作った表と照合する。Mac CIの `FIR_WORKER` は同一JVM内で順番を交互に替えた7回のスレッドCPU時間の中央値を示す。実機の入出力遅延は別に測定する。
+
+書き出し時は開始順に並べたクリップから、現在位置を厳密に超える最初の開始フレームを二分探索する。同時に始まる全クリップを含め、終点に達したものは除く。全音源が常駐ならページ読み込みのための走査を省く。無音中もミキサーのRMS分母、残響、ステム出力を維持し、音が消えた直後とプログラム交換時に古い値が残らないことを確認する。
 
 段階2A着手前にrevision、seed、rate、level、channel、初期状態、命令、測定窓を固定します。合成/許諾素材を使い、結果を見て都合のよい条件だけを選び直しません。
 

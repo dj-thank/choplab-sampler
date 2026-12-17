@@ -13,6 +13,41 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class DspContractTest {
+    @Test fun silentBypassFramesClearStemsWithoutResettingBlockMeters() {
+        val mixer = MixerDsp()
+        val meter = MixerSnapshot()
+        val stems = FloatArray(MixerProgram.STEM_COUNT * 2)
+        try {
+            mixer.beginBlock()
+            mixer.beginFrame(); mixer.add(0, .5, -.25); mixer.process(.5, -.25)
+            mixer.writeStems(stems, 0)
+            assertEquals(.5f, stems[0])
+            repeat(3) {
+                mixer.beginFrame(); mixer.process(0.0, -0.0)
+                mixer.writeStems(stems, 0)
+                assertTrue(stems.all { it.toRawBits() == 0 })
+                assertEquals(0.0.toRawBits(), mixer.outputLeft.toRawBits())
+                assertEquals((-0.0).toRawBits(), mixer.preMasterRight.toRawBits())
+            }
+            mixer.endBlock(4, 4)
+            assertTrue(mixer.readout.copyInto(meter))
+            assertContentEquals(floatArrayOf(.5f, .25f), meter.masterPeak)
+            assertContentEquals(floatArrayOf(.25f, .125f), meter.masterRms)
+            assertEquals(.5f, meter.peak[0])
+            assertEquals(.125f, meter.rms[1])
+            mixer.beginBlock()
+            mixer.beginFrame(); mixer.add(0, .5, -.25); mixer.add(1, -.5, .25); mixer.process(0.0, 0.0)
+            mixer.writeStems(stems, 0)
+            assertEquals(.5f, stems[0])
+            assertEquals(-.5f, stems[2])
+            mixer.beginFrame(); mixer.process(.5, .25)
+            mixer.endBlock(6, 2)
+            assertTrue(mixer.readout.copyInto(meter))
+            assertContentEquals(floatArrayOf(.5f, .25f), meter.masterPeak)
+            assertEquals(.5f, meter.peak[2])
+        } finally { mixer.close() }
+    }
+
     private fun amplitude(samples: FloatArray, rate: Int, frequency: Double, start: Int, end: Int, channel: Int = 0): Double {
         var sine = 0.0; var cosine = 0.0
         for (frame in start until end) {
@@ -26,6 +61,51 @@ class DspContractTest {
         var value = 0.0
         for (f in frequencies) value += level * sin(2 * PI * f * (index / 2) / rate)
         (if (index % 2 == 0) value else -value * .5).toFloat()
+    }
+
+    @Test fun sharedPitchWindowMatchesIndependentTablesForAllBandsAndPhases() {
+        val speeds = doubleArrayOf(1.0, 1.125, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 6.0, 8.0)
+        val bank = SincTable.forPitch(speeds)
+        val asset = PcmAsset.fromInterleaved(FloatArray(700) { ((it * 37) % 257 - 128) / 128f })
+        for (band in speeds.indices) {
+            val reference = SincTable(128, 512, 0.45 / speeds[band], 10.0)
+            for (phase in 0 until 512) {
+                val position = 96 + phase % 149 + (phase + .375) / 512.0
+                val before = reference.read(asset, position, phase % 2, 0, asset.frameCount, false)
+                val after = bank[band].read(asset, position, phase % 2, 0, asset.frameCount, false)
+                assertEquals(before.toRawBits(), after.toRawBits(), "band=$band phase=$phase")
+            }
+        }
+    }
+
+    @Test fun stereoFirMatchesTwoIndependentReadsAtEdgesAndEveryPhase() {
+        val kernel = SincTable(512, 4096, .457, 14.0)
+        val output = FloatArray(6) { -42f }
+        for (frames in listOf(1, 19, 1021)) {
+            val samples = FloatArray(frames * 2) { ((it * 79) % 509 - 254) / 256f }
+            val asset = PcmAsset.fromInterleaved(samples)
+            for (phase in 0 until 4096) {
+                val position = phase % frames + (phase + .625) / 4096.0
+                kernel.readStereo(samples, position, output, 2)
+                for (channel in 0..1) {
+                    val before = kernel.read(asset, position, channel, 0, frames, false).toFloat()
+                    assertEquals(before.toRawBits(), output[2 + channel].toRawBits(), "frames=$frames phase=$phase channel=$channel")
+                }
+            }
+        }
+        assertEquals(-42f, output[1])
+        assertEquals(-42f, output[4])
+    }
+
+    @Test fun cancellationCanInterruptOfflineTablePreparationBeforeTheFirstFrame() {
+        var polls = 0
+        val failure = assertFailsWith<IllegalStateException> {
+            OfflineResampler.resample(floatArrayOf(0f, 0f), 44_100) {
+                if (++polls == 4) error("stop preparing")
+            }
+        }
+        assertEquals("stop preparing", failure.message)
+        assertEquals(4, polls)
     }
 
     @Test fun resamplingMeasuresPassbandAndStopbandForAllRequiredRatePairs() {
@@ -179,5 +259,42 @@ class DspContractTest {
         val asymmetry = floatArrayOf(.5f, -.25f, -.5f, .25f)
         meter.measure(asymmetry)
         assertEquals(.5, meter.rmsLeft); assertEquals(.25, meter.rmsRight)
+    }
+    @Test fun limiterMatchesDirectStereoWindowsAcrossWrapsAndReset() {
+        val limiter = MasterLimiter()
+        val delay = MasterLimiter.LOOKAHEAD_FRAMES
+        val ceiling = MasterLimiter.CEILING
+        val release = kotlin.math.exp(-1.0 / (0.050 * EngineFormat.SAMPLE_RATE))
+        val left = DoubleArray(8_192) { i -> when {
+            i < 512 -> if (i % 29 == 0) 3.0 else -.125
+            i < 2_000 -> 4.0 - i * .001
+            i == 2_000 -> 100.0
+            i < 2_500 -> .125
+            i % 101 == 0 -> Double.NaN
+            else -> 2.0 * sin(i * .137)
+        } }
+        val right = DoubleArray(left.size) { i -> when {
+            i < 2_500 -> -ceiling
+            i % 97 == 0 -> Double.POSITIVE_INFINITY
+            else -> 3.0 * cos(i * .213)
+        } }
+        fun clean(value: Double) = if (value.isFinite()) value else 0.0
+        var start = 0
+        var gain = 1.0
+        for (i in left.indices) {
+            if (i == 2_001) { limiter.reset(); start = i; gain = 1.0 }
+            limiter.process(left[i], right[i])
+            // Direct scan over the input timeline, independent of ring layout and cached peaks.
+            var peak = 0.0
+            for (j in maxOf(start, i - delay)..i) {
+                peak = maxOf(peak, abs(clean(left[j])), abs(clean(right[j])))
+            }
+            val target = if (peak > ceiling) ceiling / peak else 1.0
+            gain = if (target < gain) target else target + release * (gain - target)
+            fun expected(samples: DoubleArray) = if (i - delay < start) 0f else
+                (clean(samples[i - delay]) * gain).coerceIn(-ceiling, ceiling).toFloat()
+            assertEquals(expected(left).toRawBits(), limiter.outputLeft.toRawBits(), "left frame $i")
+            assertEquals(expected(right).toRawBits(), limiter.outputRight.toRawBits(), "right frame $i")
+        }
     }
 }

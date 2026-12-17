@@ -4,13 +4,16 @@ Only application bundles and installer-owned sidecars/backups are touched. Produ
 profiles, music libraries, running processes and system security settings are never changed.
 """
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -36,7 +39,7 @@ def verify_package(app, manifest_path):
         raise RuntimeError('The app and manifest profiles do not match')
     if not re.fullmatch(r'[0-9a-f]{40}', manifest.get('source', '')) or manifest.get('working_tree_dirty') is not False:
         raise RuntimeError('The package must identify a clean source revision')
-    actual = {str(p.relative_to(app)) for p in app.rglob('*') if p.is_file() and not p.is_symlink()}
+    actual = {p.relative_to(app).as_posix() for p in app.rglob('*') if p.is_file() and not p.is_symlink()}
     if actual != set(manifest['files']):
         raise RuntimeError('The app file list differs from its manifest')
     for name, expected in manifest['files'].items():
@@ -45,6 +48,37 @@ def verify_package(app, manifest_path):
             raise RuntimeError('The app bytes differ from its manifest')
     subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)],
                    check=True, capture_output=True, timeout=60)
+    return manifest
+
+
+def macos_version(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,3}){1,2}', value):
+        raise RuntimeError('macOS のバージョンを確認できません / Invalid macOS version')
+    parts = tuple(int(component) for component in value.split('.'))
+    return parts + (0,) * (3 - len(parts))
+
+
+def verify_for_host(app, manifest_path):
+    manifest = verify_package(app, manifest_path)
+    info = app / 'Contents' / 'Info.plist'
+    if info.is_symlink() or not info.is_file() or info.stat().st_size > 1024 * 1024:
+        raise RuntimeError('Missing or invalid app Info.plist')
+    with info.open('rb') as source:
+        plist = plistlib.load(source)
+    expected = {'preview': 'com.choplab.sampler.preview', 'preview-next': 'com.choplab.sampler.preview.next'}
+    if not isinstance(plist, dict) or plist.get('CFBundleIdentifier') != expected[manifest['profile']]:
+        raise RuntimeError('The signed app identifier does not match its Preview profile')
+    for field, key in [('version', 'CFBundleShortVersionString'), ('build_number', 'CFBundleVersion')]:
+        if field in manifest and (not isinstance(manifest[field], str) or not manifest[field]
+                                  or manifest[field] != plist.get(key)):
+            raise RuntimeError('The signed app and manifest disagree on ' + field)
+    required = manifest.get('minimum_system_version')
+    minimum = macos_version(required)
+    if plist.get('LSMinimumSystemVersion') != required:
+        raise RuntimeError('The signed app and manifest disagree on the minimum macOS version')
+    host = subprocess.check_output(['/usr/bin/sw_vers', '-productVersion'], text=True, timeout=10).strip()
+    if macos_version(host) < minimum:
+        raise RuntimeError(f'macOS {required} 以降が必要です。現在は {host} です。 / Requires macOS {required} or later')
     return manifest
 
 
@@ -77,19 +111,75 @@ def plain_directory(path):
     path.mkdir(parents=True, exist_ok=True)
 
 
+@contextmanager
+def installation_lock(destination):
+    """Serialize updates, including old installers which create a directory at this path."""
+    lock = destination / '.choplab-install-lock'
+    busy = '別のインストールが実行中です。 / Another installation is active.'
+    if lock.is_symlink():
+        raise RuntimeError('The installation lock must not be a symbolic link')
+    if lock.is_dir():
+        # Older installers used an empty directory with no owner record. Its age
+        # cannot distinguish a stalled copy from a running installer.
+        raise RuntimeError(busy + ' 旧版のロックが残る場合は「はじめに.txt」を確認してください。')
+    if os.name == 'nt':
+        # The packaging tests also run on Windows. Delete on last handle close.
+        try:
+            fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_TEMPORARY, 0o600)
+        except FileExistsError:
+            raise RuntimeError(busy) from None
+        try:
+            yield
+        finally:
+            os.close(fd)
+        return
+
+    import fcntl
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size
+                or info.st_uid != os.geteuid()):
+            raise RuntimeError('Unexpected installation lock. No changes made.')
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError(busy) from None
+        # Another finisher could have unlinked our inode between open and flock.
+        if not os.path.samestat(info, lock.lstat()):
+            raise RuntimeError('The installation lock changed. Please retry.')
+        try:
+            yield
+        finally:
+            # Remove the name only after all writes, while still holding the lock.
+            # A killed process leaves an unlocked file that the next run can claim.
+            try:
+                if os.path.samestat(info, lock.lstat()):
+                    lock.unlink()
+            except FileNotFoundError:
+                pass
+    finally:
+        os.close(fd)
+
+
 def install_package(source, manifest_path, destination, *, verify=verify_package,
                     idle=require_idle, copy_bundle=copy_app, replace=os.replace):
     source = Path(source).absolute()
     manifest_path = Path(manifest_path).absolute()
     destination = Path(destination).expanduser().absolute()
     verify(source, manifest_path)
+    plain_directory(destination)
+    with installation_lock(destination):
+        return install_locked(source, manifest_path, destination, verify, idle, copy_bundle, replace)
+
+
+def install_locked(source, manifest_path, destination, verify, idle, copy_bundle, replace):
     target = destination / source.name
     if target.is_symlink() or (target.exists() and not target.is_dir()):
         raise RuntimeError('The existing application is not a regular bundle')
     if target.resolve() == source.resolve():
         raise RuntimeError('Select the app in the extracted ZIP or mounted DMG, not the installed app')
     idle(target)
-    plain_directory(destination)
     manifests = destination / '.choplab-manifests'
     backups = destination / '.choplab-backups'
     plain_directory(manifests)
@@ -97,11 +187,6 @@ def install_package(source, manifest_path, destination, *, verify=verify_package
     installed_manifest = manifests / (source.name + '.json')
     if installed_manifest.is_symlink() or (installed_manifest.exists() and not installed_manifest.is_file()):
         raise RuntimeError('The installed manifest is not a regular file')
-    lock = destination / '.choplab-install-lock'
-    try:
-        lock.mkdir()
-    except FileExistsError:
-        raise RuntimeError('Another installation is active. Keep its backups and finish it before retrying.') from None
     stage = None
     try:
         stage = Path(tempfile.mkdtemp(prefix='.choplab-stage-', dir=destination))
@@ -139,6 +224,7 @@ def install_package(source, manifest_path, destination, *, verify=verify_package
                 installed_manifest.unlink()
             raise
         receipt = {'application': target.name, 'source': verified['source'], 'profile': verified['profile'],
+                   'version': verified.get('version'), 'build_number': verified.get('build_number'),
                    'backup': str(backup), 'previousApplicationPreserved': had_app,
                    'previousManifestPreserved': had_manifest, 'files': len(verified['files'])}
         # The receipt is advisory; the exact manifest beside the installed app remains authoritative.
@@ -150,7 +236,6 @@ def install_package(source, manifest_path, destination, *, verify=verify_package
     finally:
         if stage is not None:
             shutil.rmtree(stage, ignore_errors=True)
-        lock.rmdir()
 
 
 def main():
@@ -160,14 +245,17 @@ def main():
     parser.add_argument('--destination', type=Path, default=Path.home() / 'Applications')
     args = parser.parse_args()
     try:
-        receipt = install_package(args.app, args.manifest, args.destination)
-    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        receipt = install_package(args.app, args.manifest, args.destination, verify=verify_for_host)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, plistlib.InvalidFileException, subprocess.SubprocessError) as error:
         print('インストールできませんでした / Installation could not finish: ' + str(error))
         print('開いているアプリを保存して終了し、空き容量とアクセス権を確認して再試行してください。')
         print('既存の制作データは変更していません。 / Existing project data was not changed.')
         return 1
     print('インストール完了 / Installed: ' + str(args.destination / receipt['application']))
-    print('旧アプリと検証情報の保存先 / Previous app and manifest: ' + receipt['backup'])
+    if receipt.get('version') and receipt.get('build_number'):
+        print(f"Version {receipt['version']} (build {receipt['build_number']})")
+    if receipt['previousApplicationPreserved'] or receipt['previousManifestPreserved']:
+        print('旧アプリと検証情報の保存先 / Previous app and manifest: ' + receipt['backup'])
     print('Applications内のアプリを開いてください。 / Open the app in Applications.')
     return 0
 

@@ -32,13 +32,13 @@ class WindowedResampler(val inputRate: Int, val sourceFrames: Int, val outputRat
         val last = inputEnd(outputStart + frameCount)
         require(input.size == (last - first) * 2 && input.all { it.isFinite() })
         if (table == null) return input.copyOf()
-        val window = PcmAsset.fromInterleaved(input)
+        require(input.size.toLong() * 4 <= EngineFormat.MAX_RESIDENT_BYTES)
+        val window = input.copyOf()
         val output = FloatArray(frameCount * 2)
         for (frame in 0 until frameCount) {
             // Subtract only the integer window origin. Fractional phases retain the full-file oracle's clock.
             val position = (outputStart.toLong() + frame).toDouble() * inputRate / outputRate - first
-            output[frame * 2] = table.read(window, position, 0, 0, window.frameCount, false).toFloat()
-            output[frame * 2 + 1] = table.read(window, position, 1, 0, window.frameCount, false).toFloat()
+            table.readStereo(window, position, output, frame * 2)
         }
         return output
     }

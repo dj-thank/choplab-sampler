@@ -177,7 +177,8 @@ class ContinuousKeyboardAccessibilityTest {
         try {
             scene.focus("ce-scratch-platter")
             repeat(3) { scene.key(Key.DirectionLeft, KeyEventType.KeyDown) }
-            scene.key(Key.DirectionLeft, KeyEventType.KeyUp)
+            scene.sendKeyEvent(KeyEvent(Key.DirectionLeft, KeyEventType.KeyUp, isMetaPressed = true))
+            scene.settle()
             scene.key(Key.DirectionRight, KeyEventType.KeyDown); scene.key(Key.DirectionRight, KeyEventType.KeyUp)
             assertEquals(listOf<ContinuousEditorAction>(ContinuousEditorAction.ScratchNudge(false), ContinuousEditorAction.ScratchNudge(true)), actions)
             assertTrue(state.value.originalPlaying)

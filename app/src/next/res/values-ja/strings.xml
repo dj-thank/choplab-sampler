@@ -2,6 +2,9 @@
     <string name="next_app_name">おとひろい NEXT</string>
     <string name="next_loading">編集画面を開いています…</string>
     <string name="next_start_failed">編集画面を開けませんでした。保存済みの作業は残っています。アプリを再起動するか、空き容量を増やしてからもう一度お試しください。</string>
+    <string name="next_close_writing">保存または書き出しが終わってから、もう一度「戻る」を押してください。</string>
+    <string name="next_close_take_title">録音を保存できませんでした</string>
+    <string name="next_close_take_message">このまま閉じると、録音や未保存の編集内容が失われることがあります。閉じますか？</string>
     <string name="next_close_title">自動保存できませんでした</string>
     <string name="next_close_message">このまま閉じると、最後に自動保存できた後の変更は失われます。閉じますか？</string>
     <string name="next_close_confirm">閉じる</string>

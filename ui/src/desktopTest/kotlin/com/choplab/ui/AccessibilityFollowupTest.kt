@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.choplab.core.DocumentState
 import com.choplab.core.model.*
 import com.choplab.core.chop.*
@@ -33,6 +34,9 @@ class AccessibilityFollowupTest {
         try {
             scene.settle()
             scene.node("ce-clip-${clip.id}").config[SemanticsActions.RequestFocus].action!!.invoke()
+            scene.sendKeyEvent(KeyEvent(Key.Backspace, KeyEventType.KeyDown, isMetaPressed = true))
+            scene.sendKeyEvent(KeyEvent(Key.Backspace, KeyEventType.KeyUp, isMetaPressed = true))
+            assertTrue(actions.none { it is ContinuousEditorAction.DeleteClip })
             scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyDown))
             scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyUp)); scene.settle()
             assertEquals(ContinuousEditorAction.MoveClip(clip.id, "drums", 288_001), actions.last())
@@ -41,6 +45,77 @@ class AccessibilityFollowupTest {
             scene.invoke("ce-clip-track"); scene.invoke("ce-clip-track-voice")
             assertEquals(ContinuousEditorAction.MoveClip(clip.id, "voice", 288_001), actions.last())
             assertEquals(clip, state.clips.single())
+        } finally { scene.close() }
+    }
+
+    @Test fun dividerFollowsWindowWidthAndKeepsThePreferredSplitUntilEdited() = runBlocking<Unit> {
+        val width = mutableStateOf(1800.dp)
+        val state = mutableStateOf(ContinuousEditorFixture.state().copy(paneFraction = .8f))
+        val actions = mutableListOf<ContinuousEditorAction>()
+        val scene = ImageComposeScene(1800, 1024, Density(1f), coroutineContext = coroutineContext) {
+            CETheme {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.width(width.value).fillMaxHeight()) {
+                        CEBeatWorkspace(state.value, actions::add, ContinuousEditorFixture::readout, 0L, compact = false)
+                    }
+                }
+            }
+        }
+        fun divider() = scene.node("ce-divider").config[SemanticsProperties.ProgressBarRangeInfo]
+        try {
+            for (preferred in listOf(.8f, .2f)) {
+                state.value = state.value.copy(paneFraction = preferred)
+                scene.settle()
+                assertEquals(preferred, divider().current)
+                width.value = 960.dp
+                scene.settle()
+                val info = divider()
+                assertTrue(info.range.start > .3f)
+                assertEquals(preferred.coerceIn(info.range), info.current)
+                val bounds = scene.node("ce-divider").boundsInWindow
+                assertTrue(bounds.left >= 299f && 960f - bounds.right >= 299f, "bounds=$bounds")
+                assertTrue(actions.isEmpty(), "Resizing the window must preserve the stored preference")
+                assertTrue(scene.node("ce-divider").config[SemanticsActions.RequestFocus].action!!.invoke())
+                scene.settle()
+                val progress = requireNotNull(scene.node("ce-divider").config[SemanticsActions.SetProgress].action)
+                assertFalse(progress(Float.NaN))
+                assertFalse(progress(Float.POSITIVE_INFINITY))
+                val key = if (preferred > .5f) Key.DirectionLeft else Key.DirectionRight
+                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown, isMetaPressed = true))
+                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp, isMetaPressed = true))
+                assertTrue(actions.isEmpty())
+                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
+                scene.settle()
+                val resized = assertIs<ContinuousEditorAction.ResizePanes>(actions.single())
+                val delta = if (preferred > .5f) -.02f else .02f
+                assertEquals(info.current + delta, resized.fraction, .0001f)
+                actions.clear()
+                width.value = 1800.dp
+                scene.settle()
+                assertEquals(preferred, divider().current)
+            }
+        } finally { scene.close() }
+    }
+
+    @Test fun focusedClipKeepsItsKeyboardActionsWhenAnEarlierClipDisappears() = runBlocking<Unit> {
+        val state = mutableStateOf(ContinuousEditorFixture.state())
+        val actions = mutableListOf<ContinuousEditorAction>()
+        val scene = ImageComposeScene(1440, 1024, Density(1f), coroutineContext = coroutineContext) {
+            ContinuousEditor(state.value, actions::add, ContinuousEditorFixture::readout)
+        }
+        try {
+            scene.settle()
+            val tag = "ce-clip-warm-1"
+            assertTrue(scene.node(tag).config[SemanticsActions.RequestFocus].action!!.invoke())
+            scene.settle()
+            state.value = state.value.copy(clips = state.value.clips.filterNot { it.id == "piano" })
+            scene.settle()
+            assertTrue(scene.node(tag).config[SemanticsProperties.Focused])
+            actions.clear()
+            scene.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyUp))
+            assertEquals(ContinuousEditorAction.NudgeClip("warm-1", forward = true), actions.last())
         } finally { scene.close() }
     }
 

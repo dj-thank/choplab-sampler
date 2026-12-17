@@ -27,6 +27,7 @@ internal class IosBackend private constructor(
     val directory: String,
     private val autosave: IosAutosave,
     private val scope: CoroutineScope,
+    restoredRevision: Long?,
     /** Unreadable autosave files moved aside at startup, kept for diagnosis; null when recovery succeeded. */
     val preservedUnreadableAutosave: String?,
 ) {
@@ -36,6 +37,8 @@ internal class IosBackend private constructor(
     init {
         scope.launch(Dispatchers.Default) {
             studio.document.map { it.revision to it.project }.distinctUntilChanged().collectLatest { (revision, project) ->
+                // Only the exact revision just recovered was already verified. The first emission can be a new edit.
+                if (revision == restoredRevision) return@collectLatest
                 delay(300)
                 save(project, revision)
             }
@@ -50,11 +53,12 @@ internal class IosBackend private constructor(
 
     private suspend fun save(project: Project, revision: Long) = withContext(Dispatchers.Default) {
         try {
-            check(autosave.save(project, revision) || autosave.contains(project, revision)) { "Document was not persisted" }
-            persistenceFailed.value = false
+            // save validates retries itself and throws on stale or conflicting documents.
+            autosave.save(project, revision)
+            if (studio.document.value.let { it.revision == revision && it.project == project }) persistenceFailed.value = false
         }
         catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { persistenceFailed.value = true }
+        catch (_: Exception) { if (studio.document.value.let { it.revision == revision && it.project == project }) persistenceFailed.value = true }
     }
 
     suspend fun flushAutosave() { val document = studio.document.value; save(document.project, document.revision) }
@@ -70,11 +74,13 @@ internal class IosBackend private constructor(
 
     companion object {
         fun create(directory: String = IosPaths.applicationSupport() + "/ChopLab/next-v10",
+                   progress: ((String) -> Unit)? = null,
                    openOutput: () -> AudioOutputOpen = { IosAudioOutput.open() }): IosBackend {
             ensureDirectory(directory)
             val memory = PcmAdmission()
             val assets = IosAssetStore("$directory/assets", memory = memory)
             var autosave = IosAutosave("$directory/autosave", assets)
+            progress?.invoke("recover")
             var recovered = autosave.recover()
             var preserved: String? = null
             if (recovered == null && autosave.hasSavedDocument()) {
@@ -86,14 +92,16 @@ internal class IosBackend private constructor(
             }
             val pcm = IosPcmPort(assets, memory)
             val compiler = ProgramCompiler(pcm)
+            progress?.invoke("engine-init")
             val engine = IosEnginePort(compiler, openOutput, memory = memory)
             val files = IosLocations()
             val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 val services = Services(assets, IosImportPort(assets, files), IosProjectPort(assets, files), IosExportPort(compiler, files, pcm), engine)
-                val studio = Studio(jobs, services, recovered?.project ?: Project(), recovered?.revision ?: 0)
+                progress?.invoke("studio-init")
+                val studio = Studio(jobs, services, recovered?.project ?: Project(), recovered?.revision ?: 0, restorePadAudio = recovered != null)
                 return IosBackend(studio, engine, assets, pcm, IosRendering(assets, pcm), IosSourceAudition(engine, pcm, jobs), files,
-                    directory, autosave, jobs, preserved)
+                    directory, autosave, jobs, recovered?.revision, preserved)
             } catch (failure: Throwable) {
                 jobs.cancel()
                 try { engine.close() } finally { pcm.close() }

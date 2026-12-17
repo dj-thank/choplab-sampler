@@ -30,9 +30,9 @@ DUSTY JAZZ、BOOM BAP、VINYL SOUL、LO-FI TAPE、CLEAN STUDIO は、
 | youtubedl-android | [youtubedl-android](https://github.com/yausername/youtubedl-android) / GPL-3.0 | 現在のAndroid取込に同梱。Python/FFmpeg等の条件と対応sourceを含めて扱う |
 | NewPipeExtractor v0.26.5 | [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.26.5) / GPL-3.0-or-later | 新しい取込workerのruntime依存。正確なcommit・JAR/POM/module/source JARのhashと推移依存は `config/newpipe-dependencies.json` に固定。公開時は組合せのライセンス条件、対応sourceとbuild手順、表示を実物に合わせて提供 |
 | NewPipeExtractorの推移依存とAndroid NIO desugar | nanojson、jsoup、jsr305、protobuf-javalite、Rhino、`desugar_jdk_libs_nio`、`desugar_jdk_libs_configuration_nio` | 固定座標・個別license表示・取得物hashは `config/newpipe-dependencies.json` を参照。最終APKに実際に含むものを照合し、必要なlicense本文・表示・source提供条件を満たす |
-| yt-dlp | [yt-dlp](https://github.com/yt-dlp/yt-dlp) / 本体Unlicense、配布EXEの依存には個別条件あり | 固定したReleaseのLICENSEとbinaryの構成を保持 |
+| yt-dlp 2026.12.12 | [本体](https://github.com/yt-dlp/yt-dlp/blob/2026.12.12/README.md#licensing) はUnlicense。Mac・Windows同梱のPyInstaller版はGPL-3.0-or-later | [本体の表示](licenses/yt-dlp-LICENSE.txt)・[第三者の表示](licenses/yt-dlp-THIRD-PARTY.txt)・[GPL全文](licenses/GPL-3.0.txt)を同梱。第三者の表示は行末の空白のみ正規化 |
 | FFmpeg / FFprobe | [FFmpeg](https://ffmpeg.org/legal.html)、[Windows build](https://www.gyan.dev/ffmpeg/builds/) | build構成によりGPL等が適用される。実際の固定buildに対応するlicense/sourceを提供 |
-| Node.js | [Node.js](https://github.com/nodejs/node) / MITおよび同梱部品の条件 | 固定versionのLICENSEをtoolと一緒に保持 |
+| Node.js | [Node.js](https://github.com/nodejs/node) / MITおよび同梱部品の条件 | Mac CIで使用した [v24.24.0の全文](licenses/node-v24.24.0-LICENSE.txt) を同梱。別の版を使う場合は、ツールの記録とその版の表示を照合 |
 | Windows 音声専用 FFmpeg 候補 | [FFmpeg 8.1.2](https://ffmpeg.org/releases/)、[Rubber Band 4.0.0](https://breakfastquay.com/rubberband/)、[MSYS2 CLANG64](https://packages.msys2.org/) | opt-in。GPL-3.0-or-later の FFmpeg tools と固定した音声 codec/TLS の DLL。`config/windows-ffmpeg-audio.json` が元 binary・対応 source archive・派生 files を固定し、`ffmpeg-notices/` と `FFmpeg-SOURCES.json` を保持する。対応 source は app ZIP と別に提供し、公開提供条件の確認は release gate |
 | Windows 音声候補の build tools | [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20260922)、[NASM](https://www.nasm.us/)、[Meson](https://mesonbuild.com/)、[Ninja](https://ninja-build.org/) | build 時だけ使用。LLVM/MinGW runtime notice は候補に保持。compiler/source の hash と手順は上記 manifest と `scripts/build_windows_audio_runtime.py` |
 | cryptography 50.0.2 | [PyCA](https://pypi.org/project/cryptography/50.0.2/) | Apache-2.0 OR BSD-3-Clause。loopback TLS 試験の一時証明書生成用。app へ同梱しない |
@@ -57,7 +57,7 @@ Windowsのドラム専用モデルは初回の明示分離操作時に既存のc
 GPL部品を組み合わせた配布物には、その組合せに適用されるGPL条件と対応するsource/build手順が必要です。
 ChopLab単体のMIT表示だけで、組合せ全体をMIT-onlyと扱いません。
 署名鍵・token・利用者音声は対応sourceへ含めません。
-旧版は `archive/pre-rebuild-v0.18.0` から追跡できます。
+旧版は [元のリポジトリの保存タグ](https://github.com/dj-thank/choplab-sampler/tree/archive/pre-rebuild-v0.18.0) から追跡できます。
 
 Mac media policy `config/mac-media-tool-files-20261024.txt` adds the exact observed 40-file graph with Brotli 1.2.1 (MIT), c-ares 1.34.9 (MIT), HdrHistogram_c 0.12.1 (CC0-1.0 OR BSD-2-Clause), and SQLite 3.54.1 (upstream blessing). Source URLs, publisher-declared source hashes, ABI evidence and the CI observation are recorded in `config/mac-media-source-review-20261024.json` and included in source notices. The c-ares `21:8:19` libtool version maps to `2.19.8`, and HdrHistogram's ABI version is `6.5.4`; neither is the project version. Previous exact graphs remain valid; mixed or unknown library sets are rejected. This reviewed input graph is not a complete corresponding-source or public-release receipt.
 
@@ -116,7 +116,7 @@ ChopLabは独立した製品で、これらの権利者との提携・後援を�
 
 ## Local macOS Preview tools
 
-Mac PreviewはHomebrewのFFmpeg/FFprobe、Nodeとそれらのdylibを私有build領域へ複製し、loader参照を同梱配置へ変更します。元のインストールは変更しません。実version、元bytes/配置変更後のhashはtool manifest、許可するnative集合は `scripts/mac_tool_policy.py` に列挙した日付付きの完全集合が正本です。yt-dlp standaloneは2026.08.19、upstream assetのSHA-256を固定します。
+Mac PreviewはHomebrewのFFmpeg/FFprobe、Nodeとそれらのdylibを私有build領域へ複製し、loader参照を同梱配置へ変更します。元のインストールは変更しません。実version、元bytes/配置変更後のhashはtool manifest、許可するnative集合は `scripts/mac_tool_policy.py` に列挙した日付付きの完全集合が正本です。yt-dlp standaloneは2026.12.12、upstream assetのSHA-256を固定します。
 
 2026-10-06のMac CIでNode共有依存の2ファイルが更新されたため、従来の40ファイル集合に加え、`config/mac-media-tool-files-20261006.txt` の40ファイル集合を明示して扱います。差分は `libhdr_histogram.6.3.3 → 6.4.4` と `libsimdjson.33.0.0 → 34.0.0` のみ。両集合は準備時に完全一致で検査し、混在・追加・欠落を許可しません。選択した集合をtool manifestへ記録します。Homebrewの現行recipeは [HdrHistogram_c 0.12.0](https://github.com/HdrHistogram/HdrHistogram_c/tree/0.12.0)（CC0-1.0 OR BSD-2-Clause）、[simdjson 5.0.2](https://github.com/simdjson/simdjson/tree/v5.0.2)（Apache-2.0）を参照します。これらのsource取得先・宣言licenseと、実bundleの対応source/build/本文配達の完了を区別し、Mac toolsの `NOASSERTION` と公開前の提供条件を維持します。
 
@@ -135,6 +135,6 @@ a legal notice, here is a blessing:
    May you share freely, never taking more than you give.
 ```
 
-Mac NEXTもオンライン音源取得のため同じFFmpeg/FFprobe・Node・yt-dlpとdylibを同梱し、上記の完全一致policyと同じlicense/source条件を適用します。NEXTにも既存Previewと同じcommit/SHA-256固定のドラム分離モデルを同梱し、上記モデルのライセンス条件を適用します。ローカルcodecだけの準備用部分集合は `config/mac-audio-tool-files.txt` に残します。
+Mac NEXTもオンライン音源取得のため同じFFmpeg/FFprobe・Node・yt-dlpとdylibを同梱し、上記の完全一致policyと同じlicense/source条件を適用します。NEXTにも既存Previewと同じcommit/SHA-256固定のドラム分離モデルを同梱し、上記モデルのライセンス条件を適用します。ローカルcodecだけの構成も、旧版と現在の21件を `scripts/mac_tool_policy.py` で個別に確認します。
 
 このローカルbundleは一般配布のlicense適合済みartifactではありません。FFmpegのGPL構成、Nodeの内包/共有library、yt-dlp standalone内の依存のlicense本文・対応source/build手順の提供を、公証/公開前に完了する必要があります。JDKのlegal文書は内容を保ち、bundle内の参照リンクを通常ファイルとして同梱します。

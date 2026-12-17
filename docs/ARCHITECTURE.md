@@ -30,7 +30,15 @@
 
 ## 状態・時刻・仕事の所有
 
-`Project`は不変の保存文書。`Intent → Reducer → EditSession` がrevision、結合キー、最大100段のUndoを管理します。Studioが唯一の振る舞いの持ち主となり、文書・選択・job・playback stateを分離します。coreは文言でなくtyped `Notice`を出します。
+`Project`は不変の保存文書。`Intent → Reducer → EditSession` がrevision、結合キー、最大100段のUndoを管理します。Studioが唯一の振る舞いの持ち主となり、文書・選択・job・playback stateを分離します。coreは型のある `Notice` で結果を伝えます。画面が `dispatchForResult` の返答を直接表示する場合、Studioは同じ返答を画面への通知 `announcements` から除きます。録音の再試行が成功した後、先の取り消しが表示に戻るのを防ぎます。読み込み・保存・書き出しの完了は別途通知し、診断用の `notices` には返答も残します。
+
+AndroidではViewModelが起動中のセッションを受け取るまで、生成側が終了処理を担当します。「戻る」や画面の破棄が先になった場合は音声エンジンを解放し、未使用のセッションから最終保存を行いません。画面の回転ではViewModelを引き継ぎます。
+
+デスクトップとAndroidでは終了時に音声出力を閉じ、未完の読み込みを取り消します。音源の準備とファイル処理の後始末には2秒の猶予を設け、応答の遅い提供元が残るときは終了後に処理を引き継ぎます。デコーダーは利用中の処理が戻ってから閉じます。まだ実行されていない読み込みを取り消した場合も、結果待ちの全リクエストへ通知します。
+
+自動保存からPADのある曲を復元したときは、Studioが最初の再生プログラムを準備します。準備中も停止、終了、曲の切り替えを受け付けます。エンジンから適用完了の応答が来るまではPADを鳴らせません。読み込みが失敗しても文書を開いたまま保存と再試行ができます。復元だけでは再生もUndo履歴の追加も行いません。iPadでは初回の音声出力の初期化を最長15秒待ち、再生指令の応答期限とは分けています。音声出力が無効な場合も編集できます。
+
+原音の選択範囲・マーカーだけの変更と歌詞だけの変更は、文書の版番号を進め、再生プログラムを維持します。範囲変更を続けたときは操作ごとに予期する文書の版番号を添えて送り、別の編集が先に確定した場合は古い操作を拒否します。確定済みの結果がまとめて届いても、原音の識別子・直前の範囲・操作の拒否回数を照合してから後続のドラッグを反映します。先の編集が拒否されたときは、Undoでたまたま同じ版番号と範囲に戻っても、続けて送られた古い操作を適用しません。
 
 - UI/main: intent受付、状態と必要な表示の更新。表示の時計はLiveReadoutを描画へ橋渡しする。
 - Studio/control: producerを一つへ集約。命令に絶対 `effectiveFrame` と順序IDを付ける。
@@ -48,7 +56,7 @@
 - 単音voiceのピッチ補正はclip ID、元資産hashとnative範囲、補正資産hash、key/scale/amount/retune/vibratoとalgorithm versionを保持する。準備・A/B試聴は文書を変えず、明示適用と保存済み原音/補正の切替はそれぞれ1Undo。再補正は保存した原音から行い、元take・配置時刻・左右・長さを保持する。原音と補正資産をarchive/autosave/Undoの参照から保護し、低信頼・無声・補正量0で変更がない候補は派生資産を確定しない。
 - `.choplab`: 先頭 `project.json`、`assets/<sha256>.<許可拡張子>`。元圧縮素材、編集/録音/生成float32 WAV、再生成可能PCM cacheを区別する。manifestから必須/派生/再生成可能を判断し、含まれるbytesをhash検証する。
 - AssetStore: 短いPADはresident、長い伴奏/歌はworkerのprefetch＋paged PCM。共有128MiB ledgerへcache・program/SOURCEのlease・作業copy/窓/ringを先予約し、非active LRUのみ解放。予約失敗はtyped拒否。page missはrenderでI/Oせず無音/typed通知、READY/FAILEDとReloadをhostへ返す。Reloadは文書revision/Undoを変えず自動再生しない。native30,000,000frame・1GiBの資産/disk scratch制限、managed PCMとOS/推論RAMの区別は[AUDIO](AUDIO.md)に従う。
-- Autosave: 資産をtempへ書込み→flush/検証→atomic publish→参照する小さなdocumentを3世代で確定。文書だけが先に残らない順序にする。
+- 自動保存は音源を一時ファイルに書き、同期・検証して確定してから、参照する文書を3世代で更新する。世代を入れ替える際、文書が読めない場合や必須音源が欠けている場合は、元の文書を同じフォルダの `retained-unreadable-*.json` に退避する。退避した文書は自動で開かない。復旧時は音源と文書をまとめて保全し、別の作業場所で確認する。
 - Asset lifetime: Undo/Redo、autosave全世代、実行中jobが参照する資産を保持。GCはrender外で、参照保護・中断復旧の検証後に導入する。
 - NEXTの元資産の許可拡張子はWAV/MP3/FLAC/Ogg/Opus/M4A/AAC/AIFF/AIF/MP4/WebM。コンテナ内の音声を検証し、元bytesを保持する。追加形式を含む制作は、その形式に対応したNEXTで開く（古いNEXT readerは未知の拡張子を拒否する）。
 - Import validation: 未知schema、path traversal、case衝突、重複ID/entry、不整合hash、ZIP bomb、過大size/frame、非有限値を拒否。拡張子・metadataだけを信頼しない。

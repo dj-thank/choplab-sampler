@@ -64,7 +64,8 @@ fun main() {
     val recovery = if (backend.windowsAudio == null) OutputRecovery(backend.engine, scope).apply { start() } else null
     val closedWithoutAutosave = AtomicBoolean(false)
     try {
-        application {
+        // Let Compose close the window, then release recording and document ownership before JVM exit.
+        application(exitProcessOnExit = false) {
             var closing by remember { mutableStateOf(false) }
             val requestClose: () -> Unit = {
                 if (!closing) {
@@ -72,10 +73,16 @@ fun main() {
                     scope.launch {
                         val closed = try {
                             inception.stop()
-                            presenter.prepareToClose()
-                            closeAfterAutosave({ check(presenter.finishRecording()); backend.flushAutosave() },
-                                { ports.confirmCloseWithoutAutosave().also { if (it) closedWithoutAutosave.set(true) } }) {
-                                presenter.close(); exitApplication()
+                            val readiness = presenter.prepareForQuit()
+                            if (readiness == ContinuousEditorPresenter.QuitReadiness.WRITING_FILE) {
+                                ports.showOutputInProgress()
+                                false
+                            } else {
+                                val recordingPending = readiness == ContinuousEditorPresenter.QuitReadiness.RECORDING_UNSAVED
+                                closeAfterAutosave({ check(!recordingPending); backend.flushAutosave() },
+                                    { ports.confirmCloseWithoutAutosave(recordingPending).also { if (it) closedWithoutAutosave.set(true) } }) {
+                                    presenter.close(); exitApplication()
+                                }
                             }
                         } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
                         if (!closed) { presenter.cancelClose(); closing = false }
@@ -137,12 +144,18 @@ fun main() {
                 val vocalTakes by presenter.vocalTakes.collectAsState()
                 val vocalPunch by presenter.vocalPunch.collectAsState()
                 val currentState by rememberUpdatedState(state)
-                val currentClosing by rememberUpdatedState(closing)
+                val guide by quickStart.state.collectAsState()
+                val dialogOpen = editorDialogOpen || guide.open
+                val blocked = closing || dialogOpen
+                val currentBlocked by rememberUpdatedState(blocked)
+                // Read the controller too. A native command can arrive before recomposition.
+                fun canEdit() = !currentBlocked && !quickStart.state.value.open &&
+                    window.ownedWindows.filterIsInstance<java.awt.Dialog>().none { it.isVisible }
                 val dropHelp = stringResource(Res.string.next_drop_help)
                 val dropTitle = stringResource(Res.string.ce_load_audio)
                 DisposableEffect(window, dropHelp, dropTitle) {
-                    val drop = installNextFileDrop(window, { if (currentClosing) currentState.copy(capabilities = emptySet()) else currentState }, backend.files, {
-                        if (!currentClosing) presenter.onAction(it)
+                    val drop = installNextFileDrop(window, { currentState }, backend.files, ::canEdit, {
+                        if (canEdit()) presenter.onAction(it)
                     }, {
                         SwingUtilities.invokeLater { JOptionPane.showMessageDialog(window, dropHelp, dropTitle, JOptionPane.INFORMATION_MESSAGE) }
                     })
@@ -151,10 +164,10 @@ fun main() {
                 MenuBar {
                     NextDesktopMenus(state, closing, onAction = { action ->
                         // A text editor/dialog keeps its own shortcuts and pending edits.
-                        if (action == ContinuousEditorAction.StopAll || window.ownedWindows.filterIsInstance<java.awt.Dialog>().none { it.isVisible }) editorAction(action)
-                    }, dialogOpen = editorDialogOpen)
-                    NextDisplayMenu(display, closing || editorDialogOpen)
-                    NextMacAudioMenus(backend, state, closing || editorDialogOpen)
+                        if (action == ContinuousEditorAction.StopAll || canEdit()) editorAction(action)
+                    }, dialogOpen = dialogOpen)
+                    NextDisplayMenu(display, blocked)
+                    NextMacAudioMenus(backend, state, blocked)
                     backend.windowsAudio?.let { audio ->
                         val route by audio.route.collectAsState()
                         var changing by remember { mutableStateOf(false) }
@@ -163,10 +176,10 @@ fun main() {
                         val javaSound = stringResource(Res.string.next_audio_java_sound)
                         val retry = stringResource(Res.string.next_audio_retry)
                         val refusal = stringResource(Res.string.next_audio_refused)
-                        val allowed = !changing && !state.recordingVoice && !state.startingVoiceRecording && !state.recordingSource &&
+                        val allowed = !blocked && !changing && !state.recordingVoice && !state.startingVoiceRecording && !state.recordingSource &&
                             !state.startingSourceRecording && !state.recordingSystemAudio && !state.recordingHits && !state.liveChopping && !state.vocalPreview
                         fun choose(next: NextAudioRoute) {
-                            if (!allowed) return
+                            if (!allowed || !canEdit()) return
                             changing = true
                             scope.launch {
                                 try {
@@ -191,5 +204,31 @@ fun main() {
                 }
             }
         }
-    } finally { runBlocking { inception.close() }; quickStart.close(); ports.close(); recovery?.stop(); runBlocking { backend.shutdown(flush = !closedWithoutAutosave.get()) }; scope.cancel(); display.close() }
+    } finally {
+        closeNextSession(
+            { runBlocking { inception.close() } }, quickStart::close, ports::close,
+            { recovery?.stop() }, { runBlocking { backend.shutdown(flush = !closedWithoutAutosave.get()) } },
+            { scope.cancel() }, display::close,
+        )
+    }
+    if (java.lang.Boolean.getBoolean("choplab.silentSmoke")) {
+        check(backend.engine.status.value.phase == com.choplab.jvm.DriverPhase.CLOSED)
+        System.getProperty("choplab.cleanupToken")?.let { token ->
+            require(token.matches(Regex("[0-9a-f]{32}")))
+            java.nio.file.Files.createFile(java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "next-cleanup-$token.ok"))
+        }
+    }
+    kotlin.system.exitProcess(0)
+}
+
+/** Try every release, preserving the first error and any later failures for the caller. */
+internal fun closeNextSession(vararg releases: () -> Unit) {
+    var problem: Throwable? = null
+    for (release in releases) {
+        try { release() } catch (failure: Throwable) {
+            val first = problem
+            if (first == null) problem = failure else if (first !== failure) first.addSuppressed(failure)
+        }
+    }
+    problem?.let { throw it }
 }

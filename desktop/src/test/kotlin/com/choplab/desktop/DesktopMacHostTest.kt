@@ -43,6 +43,8 @@ class DesktopMacHostTest {
         assertEquals(File(nodeBin, "node"), split?.javascript)
         assertEquals("node:${File(nodeBin, "node").absolutePath}", split?.javascriptArgument)
         assertEquals(File(bin, "ffmpeg"), split?.ffmpeg)
+        assertEquals(listOf("--ffmpeg-location", bin.absolutePath, "--no-js-runtimes", "--js-runtimes",
+            "node:${File(nodeBin, "node").absolutePath}", "--ignore-config"), split?.importArguments(listOf("--ignore-config")))
         check(root.deleteRecursively())
     }
 
@@ -60,6 +62,8 @@ class DesktopMacHostTest {
             }
             val tools = locateDesktopMediaTools(listOf(root), emptyList(), windows = true)
             assertEquals("quickjs:${File(root, "qjs.exe").absolutePath}", tools?.javascriptArgument)
+            assertEquals(listOf("--ffmpeg-location", root.absolutePath, "--no-js-runtimes", "--js-runtimes",
+                "quickjs:${File(root, "qjs.exe").absolutePath}", "--ignore-config"), tools?.importArguments(listOf("--ignore-config")))
             check(File(root, "qjs.exe").delete())
             val previous = locateDesktopMediaTools(listOf(root), emptyList(), windows = true)
             assertEquals("node:${File(root, "node.exe").absolutePath}", previous?.javascriptArgument)

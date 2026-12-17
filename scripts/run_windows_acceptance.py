@@ -390,7 +390,7 @@ def main():
     parser.add_argument('--version', required=True)
     parser.add_argument('--output', type=Path, required=True, help='A new owned run directory; retained for readback, never an existing profile')
     parser.add_argument('--pwsh', type=Path)
-    parser.add_argument('--ejs-python', type=Path, default=Path(sys.executable), help='Isolated Python with yt-dlp[default]==2026.8.19')
+    parser.add_argument('--ejs-python', type=Path, default=Path(sys.executable), help='Isolated Python with yt-dlp[default]==2026.12.12')
     parser.add_argument('--drum-model', type=Path, help='Optional pinned existing model; copied, never modified')
     parser.add_argument('--allow-drum-model-download', action='store_true', help='Allow the production worker to fetch its pinned public model')
     parser.add_argument('--four-stem-model', type=Path, help='Separate optional pinned four-stem model; verified by its existing production self-test')

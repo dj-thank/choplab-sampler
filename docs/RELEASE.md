@@ -4,7 +4,9 @@
 
 ## 種類・identity・公開
 
-- version/buildNumberは `gradle.properties` の `choplabVersion` / `choplabBuildNumber` 一つから生成。moduleごとに手書きの版数を増やさない。
+- バージョンとビルド番号は `gradle.properties` の `choplabVersion` / `choplabBuildNumber` から生成します。旧タグがない場合も `choplabPreviousVersion` と `choplabPreviousBuildNumber` を下限にします。過去と同じビルド番号は拒否します。
+- 手動の `workflow_dispatch` はタグを選んでも検証専用です。正式な署名と公開は、取得索引と同じリポジトリへの注釈付きリリースタグのpushで、履歴と対象コミットを検証した場合に限ります。
+- 新しいリポジトリではAndroid Preview署名を既定で無効にします。固有の署名鍵と証明書指紋を登録した後に限り、Actions変数 `CHOPLAB_PREVIEW_SIGNING_ENABLED` を `true` にしてください。検証用APKは成果物名でsignedとunsignedを区別し、鍵が不完全な状態で署名を要求した場合は停止します。
 - Preview CI artifactの作成とGitHub Releaseの公開を分ける。PreviewはAndroid `com.choplab.sampler.preview`、ja「おとひろい Preview」/en「Earth Song Preview」、正式版と別の継続署名鍵。authority/OAuth/deep linkとWindowsデータ領域も併存確認。
 - 正式release tagはmain由来の `v${choplabVersion}`。rootが認可された公開範囲を実行し、必要check、差分、対象commit、署名、公開するbytesを直前確認する。既存tag/assetを上書きせず、失敗した公開のversionを再利用しない。
 - 段階1Cでsigned Android APK、Windows zip、SHA-256、依存一覧/SBOM、source manifestを一組にする。secretがなければdebug/unsignedへ黙ってfallbackしない。Windowsのcode-signing状態はAndroid署名と別に明記。
@@ -66,7 +68,7 @@ JDK 21とNDKを明示して実行し、`ffmpeg-audio-receipt.json` と最終APK�
 
 Windowsの初期ZIPにドラム専用モデルを同梱せず、初回の分離操作でcommit/hash/size固定のモデルを取得します。従来画面とNEXTはprofile内の `models` cacheを共有し、別process間の排他・取消・hash不一致・原子的確定を維持します。元音やProject/archiveにmodelを混ぜません。明示指定／既存Mac bundleのモデルを優先する経路は維持します。初回downloadは165,612,636 bytes、必要空き容量はこれに64MiBの余裕を加算。4stemの別モデルと実推論受入は別に扱います。Windows ORTは完全な上流JARから全Java/noticeとwin-x64 nativeを残す再現可能な派生とし、元artifact・entry集合・派生bytesを固定manifestと公開面検査で照合します。Mac/Androidのruntime梱包をこの派生へ置換しません。
 
-WindowsのEJS runtimeは `config/windows-quickjs.json` に固定した公式QuickJS-NG 0.17.0 x64を使用します。Nodeを含む既存の外部tool directoryとMacは従来経路を維持。Windows package gateでは `tools/qjs.exe` のexact bytes、source receipt、同梱MIT本文、`scripts/acceptance/quickjs_offline.py` によるyt-dlp 2026.08.19のhash検証済みEJS fixture、同条件のZIPサイズを確認します。実Windows artifact上で実行した結果とMac上の同version fixtureを区別し、新runtimeでのprovider受入も別に残します。公式EJS実行環境の置換は音声codecを変更しません。
+WindowsのEJS runtimeは `config/windows-quickjs.json` に固定した公式QuickJS-NG 0.17.0 x64を使用します。Nodeを含む既存の外部tool directoryとMacは従来経路を維持。Windows package gateでは `tools/qjs.exe` のexact bytes、source receipt、同梱MIT本文、`scripts/acceptance/quickjs_offline.py` によるyt-dlp 2026.12.12のhash検証済みEJS fixture、同条件のZIPサイズを確認します。実Windows artifact上で実行した結果とMac上の同version fixtureを区別し、新runtimeでのprovider受入も別に残します。公式EJS実行環境の置換は音声codecを変更しません。
 
 Windows の最終 150 MB 目標用に、`config/windows-ffmpeg-audio.json` の FFmpeg 8.1.2 音声専用候補を opt-in で用意します。全 native 音声 codec、既存の外部音声 codec、Media Foundation の音声 encoder、audio filter、demux、GnuTLS/SRT/SSH/ZMQ を維持し、video codec と表示用 filter、不要な debug 情報を同梱対象から外します。Rubber Band は公式 4.0.0 source から構築。compiler と UCRT の DLL/headers、元 package と対応 source、派生 files を固定し、PE import の DLL と名前付き export を照合します。これだけで Windows 実行・音質・150 MB を合格にしません。
 
@@ -89,11 +91,13 @@ python scripts/prepare_next_native_candidate.py unpack-windows `
 
 このworkflowは既定native、正式legacy identity、署名、release公開を変更しません。未知の再build hashは失敗にし、自動的にpinを更新しません。workflow作成・cross build・静的検査だけで対象runtime、実音、provider、公開配布、人の受入を成功と記録しません。rootが同じ全機能の統合sourceと対象runtimeを確認してから既定採用を判断し、署名・source/license提供・公開readbackは別のrelease条件として維持します。
 
-`NextWholeCreationSelfTest` とその制作機能の公開導入で、Windowsの手動workflowに必要な既存5入口を含む全6入口が揃います。helperはrequired classの欠落・重複を実行前に拒否し、全制作を省略するflagや成功への条件分岐は設けません。入口の公開導入と最終Windowsの同一ZIPによる実行受入は別に判定します。source `60cabab2` の実ZIP/全制作・通常終了再開/codec/TLSのsoftware受入は[ROADMAP](ROADMAP.md)に固定bytes/hashと記録し、最新の必須CI/root統合は[PR220](https://github.com/dj-thank/choplab-sampler/pull/220)を参照します。統合sourceから作る同じ最終ZIPに対する既存workflowのcodec/制作/署名観測/公開面・bytes検査を保持し、installer NOT_RUN・正式署名/完全source/実機/Provider/Public/Human未確認をsoftware成功へ含めません。通常CIの既存検査とNEXT ZIP生成はこの手動受入に依存しません。
+`NextWholeCreationSelfTest` とその制作機能の公開導入で、Windowsの手動workflowに必要な既存5入口を含む全6入口が揃います。helperはrequired classの欠落・重複を実行前に拒否し、全制作を省略するflagや成功への条件分岐は設けません。入口の公開導入と最終Windowsの同一ZIPによる実行受入は別に判定します。source `60cabab2` の実ZIP/全制作・通常終了再開/codec/TLSのsoftware受入は[当時の検証記録](https://github.com/dj-thank/choplab-sampler/blob/a34547243b184439759a5e9ff30902c6a0a846f1/docs/ROADMAP.md?plain=1#L123-L131)に固定bytes/hashと記録し、当時の必須CIと統合経緯は[PR220](https://github.com/dj-thank/choplab-sampler/pull/220)を参照します。統合sourceから作る同じ最終ZIPに対する既存workflowのcodec/制作/署名観測/公開面・bytes検査を保持し、installer NOT_RUN・正式署名/完全source/実機/Provider/Public/Human未確認をsoftware成功へ含めません。通常CIの既存検査とNEXT ZIP生成はこの手動受入に依存しません。
 
 Mac NEXT preview（`:desktop:packageMacLinkedPreview`、workflow `mac-preview.yml`、artifact `choplab-mac-next-preview`）は、4工程・大PADと連動する曲配置から取込・ビート・歌/練習・mix/FX・保存再開・出力までの全制作を検証する、ローカルad-hoc署名・未公証のApple Silicon用CI artifact（7日保存）です。固定済みmedia tool・ドラム分離モデル・ScreenCaptureKit helperを同梱し、複数codecの音源取込、オンライン取込、ドラム分離、端末音録音へ接続しています。同梱Javaによる合成全制作と実codec・実モデル・日英TTS・通常終了再開をそれぞれ検査し、fresh packageとインストール先の更新/bytes照合を分けます。各routeの検証範囲はROADMAPに記録し、同梱だけでprovider・録音許可・聴感受入の成功とは扱いません。Spotify情報の接続は専用metadataセッション（`user-library-read`）で扱い、音源・制作と分離します。public Client IDだけを同梱設定へ渡し、tokenはsession内メモリに保持して終了時に破棄します。OAuth/APIの実観測と、製品全体の一般配布条件の適合が確認できるまではPUBLIC_PASSとしません。旧YouTube自動照合は接続しません。専用bundle ID `com.choplab.sampler.preview.next`、データはPreview領域の `next-v10`。音源ブラウザ更新のbuild31はPreview/NEXTを区別して梱包する。Previewは明示選択した曲だけを旧取得経路へ渡し、NEXTはmetadata専用を保持する。ローカルDMGは同じclean sourceのapp/manifestを格納し、全bytes/署名・read-only mountとマウントしたappの隔離受入を確認する。動作中のbundleは置換せず、既存制作と旧bundleを保持する。GitHub Releaseの公開物ではなく、Developer ID署名・公証・PUBLIC_PASSの成功にも数えません。
 
 Mac NEXTのCI ZIPにはappと同じsource/bytesのmanifest、Python 3用installer、最低macOS版を記載した導入手順を含めます。最終ZIPを展開し、隔離したApplicationsへ新規導入→同じpackageで更新→導入先の全制作・通常終了再開を検査します。appだけのbuild出力で成功しても、この配布経路の成功へ置き換えません。インストール先は標準で利用者のホーム内Applications、以前のapp/manifestは同所の `.choplab-backups` に保存し、制作profileは変更しません。
+
+更新時はmacOSのファイルロックで同時実行を防ぎます。処理が強制終了した場合は、同じZIPから再実行できます。旧版の空フォルダによるロックは自動で解除しません。再起動後、インストーラを開く前に同梱の「はじめに.txt」で対処手順を確認してください。
 
 導入直後の一時的なOS読取も含め、bundle内の全open handleがなくなったことを確認してから更新します。idle確認は既存の30秒上限全体を共有して再観測し、使用が続く・検査が失敗する・timeoutする場合は更新を拒否します。process名による除外や強制終了は行いません。
 
@@ -110,7 +114,9 @@ ONNX Runtimeのテレメトリはアプリのプロセス内で停止する。�
 | `CHOPLAB_ANDROID_CERT_SHA256` | 期待するrelease証明書のSHA-256 | 公開可能なfingerprint。private keyと混同しない |
 | `CHOPLAB_SPOTIFY_CLIENT_ID` | 登録したSpotify appの識別子 | public ID。値と適用mode/scopeを確認して設定し、tokenとは別管理 |
 
-Previewの鍵名/証明書は実装PRで明示し、正式鍵を使い回しません。keystoreと復旧情報はoffline暗号backupを保持。鍵の喪失/回転は通常CI変更ではなく製品移行です。秘密値をlog、artifact、サンプル、制作ファイルに入れません。
+Android Previewの署名には、移行先に専用のSecrets `CHOPLAB_PREVIEW_KEYSTORE_BASE64`、`CHOPLAB_PREVIEW_STORE_PASSWORD`、`CHOPLAB_PREVIEW_KEY_ALIAS`、`CHOPLAB_PREVIEW_KEY_PASSWORD`、`CHOPLAB_PREVIEW_CERT_SHA256` を設定します。既存利用者が同じアプリを更新するには、移行元で確認したPreview証明書の継続利用と、最後に署名したAPKを上回るビルド番号が必要です。署名を有効化する前に両方を照合し、同じ番号の別ビルドを複数のリポジトリで配布しないでください。
+
+正式版には別の鍵を使用します。キーストアと復旧情報はオフラインで暗号化して保管し、秘密値をログ、成果物、サンプル、制作ファイルに含めません。
 
 ## 維持する検査能力
 
@@ -150,9 +156,9 @@ noticeの配達は `scripts/prepare_source_notices.py` で共通化します。A
 main/tag rules、CODEOWNERS、review、force-push/delete禁止、secret scanning/push protection、private vulnerability reportingは管理者設定です。設定のreadbackなしに有効と断定しません。404/403は保護存在の証拠になりません。失敗や保護を迂回せず原因を示します。
 
 ```bash
-gh api repos/dj-thank/choplab-sampler/rulesets
-gh api repos/dj-thank/choplab-sampler/branches/main/protection
-gh api repos/dj-thank/choplab-sampler/actions/permissions/workflow
+gh api 'repos/{owner}/{repo}/rulesets'
+gh api 'repos/{owner}/{repo}/branches/main/protection'
+gh api 'repos/{owner}/{repo}/actions/permissions/workflow'
 ```
 
 配布を受け取る人は同梱SHA-256を照合し、attestationがある場合はrepository/sourceと一致するか検証します。attestationはplatform code-signing、脆弱性不存在、実機品質の保証ではありません。

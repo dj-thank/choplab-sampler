@@ -39,6 +39,7 @@ class Arrangement(
     private val entries: Array<ArrangementClip>
     val clipCount: Int get() = entries.size
     val maximumOverlap: Int
+    internal val hasPagedClips: Boolean
     init {
         require(clips.size <= MAX_CLIPS)
         require(durationFrames in 0..MAX_DURATION_FRAMES)
@@ -63,8 +64,20 @@ class Arrangement(
         maximumOverlap = maximum
         entries = clips.sortedWith(compareBy<ArrangementClip> { it.timelineStartFrame }
             .thenBy { it.trackIndex }.thenBy { it.id }).toTypedArray()
+        hasPagedClips = entries.any { it.asset.pages != null }
     }
     fun clip(index: Int): ArrangementClip = entries[index]
+
+    /** Upper bound in the same stable ordering used by the mixer. Simultaneous starts are all active. */
+    internal fun firstClipAfter(frame: Long): Int {
+        var low = 0
+        var high = entries.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (entries[mid].timelineStartFrame <= frame) low = mid + 1 else high = mid
+        }
+        return low
+    }
 
     companion object {
         const val MAX_CLIPS = 1024

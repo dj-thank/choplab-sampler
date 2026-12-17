@@ -9,4 +9,10 @@
 /desktop/src/main/kotlin/com/choplab/desktop/audio/ @dj-thank
 /jvm-core/src/main/kotlin/com/choplab/sampler/ @dj-thank
 /shared/src/commonMain/kotlin/com/choplab/sampler/ @dj-thank
+/engine/ @dj-thank
+/core/ @dj-thank
+/jvm/ @dj-thank
+/ui/ @dj-thank
+/apple/ @dj-thank
+/config/ @dj-thank
 /scripts/ @dj-thank

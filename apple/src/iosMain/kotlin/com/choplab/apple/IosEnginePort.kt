@@ -3,11 +3,13 @@ package com.choplab.apple
 import com.choplab.core.*
 import com.choplab.core.model.Project
 import com.choplab.engine.*
+import kotlinx.cinterop.autoreleasepool
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -104,8 +106,20 @@ internal class IosEnginePort(
         }
     }
 
-    override suspend fun prepare(project: Project, patternId: String, revision: Long): EngineProgram = compiler.compile(project, patternId, revision)
-    override suspend fun prepare(project: Project, target: PlaybackTarget, revision: Long): EngineProgram = compiler.compile(project, target, revision)
+    override suspend fun prepare(project: Project, patternId: String, revision: Long): EngineProgram =
+        prepare(project, PlaybackTarget.Pattern(patternId), revision)
+
+    override suspend fun prepare(project: Project, target: PlaybackTarget, revision: Long): EngineProgram {
+        // The owner opens its first route synchronously. Wait here, outside the command
+        // deadline and before reserving PCM. An unavailable route still permits editing.
+        if (statusValue.value.phase == DriverPhase.STARTING) {
+            check(withTimeoutOrNull(15_000) { status.first { it.phase != DriverPhase.STARTING } } != null) {
+                "Audio route initialization timed out"
+            }
+        }
+        check(!closed && statusValue.value.phase != DriverPhase.CLOSED)
+        return compiler.compile(project, target, revision)
+    }
 
     override suspend fun apply(command: EngineCommand): Boolean {
         var attempt = 0
@@ -317,6 +331,17 @@ internal class IosEnginePort(
                     if (output == null && !command.needsNoDevice()) { complete(request, false); continue }
                     val slot = inFlight.indexOfFirst { it == null }
                     if (slot < 0 || activeEngine.controls.offer(request.wireCommand) != OfferResult.ACCEPTED) { complete(request, false); continue }
+                    // A replaced safety action produces no event of its own. Refuse it once,
+                    // so it cannot time out, reset the output or retry after the newer command.
+                    val superseded = activeEngine.controls.supersededOrderId
+                    if (superseded >= 0) {
+                        val oldSlot = inFlight.indexOfFirst { it?.wireCommand?.orderId == superseded }
+                        if (oldSlot >= 0) {
+                            val older = requireNotNull(inFlight[oldSlot])
+                            inFlight[oldSlot] = null
+                            complete(older, false)
+                        }
+                    }
                     inFlight[slot] = request
                     work = true
                 }
@@ -369,7 +394,14 @@ internal class IosEnginePort(
                 val block = renderedBlocks
                 renderNanos[(block % RENDER_WINDOW).toInt()] = (monotonicNanos() - started).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                 renderedBlocks = block + 1
-                if (!route.write(floats, count)) { resetToEditingOnly(DriverFault.WRITE_FAILED); continue }
+                // An interruption may have stopped the route during awaitSpace or render.
+                // Never enqueue the finished block once that interruption is visible here.
+                if (closed) break
+                if (!outputWanted) { resetToEditingOnly(DriverFault.NONE); continue }
+                if (route.faulted) { resetToEditingOnly(DriverFault.WRITE_FAILED); continue }
+                // This long-lived NSThread has no UIKit run loop to drain temporary
+                // Objective-C objects created while scheduling AVAudioPlayerNode buffers.
+                if (!autoreleasepool { route.write(floats, count) }) { resetToEditingOnly(DriverFault.WRITE_FAILED); continue }
                 writtenFrame = requireNotNull(engineView).offset + activeEngine.frame
             }
         } catch (_: Throwable) {

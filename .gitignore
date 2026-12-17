@@ -1,29 +1,8 @@
-*.iml
-.gradle/
+# Local environment and credentials
 /local.properties
-/.idea/
-.DS_Store
-**/build/
-/dist/
-/captures/
-.externalNativeBuild/
-.cxx/
-__pycache__/
-
-# Native and IDE output
-/.kotlin/
-/.fleet/
-/.vscode/*.log
-**/.clangd/
-compile_commands.json
-
-# Codex/local execution artifacts
-/.codex-log/
-/codex-logs/
-*.apk
-*.aab
-*.ipa
-*.xcarchive
+.env
+.env.*
+!.env.example
 *.jks
 *.keystore
 *.mobileprovision
@@ -34,6 +13,44 @@ compile_commands.json
 *.crt
 *.pem
 *.private
+
+# IDE, native tools and local runs
+*.iml
+.gradle/
+/.idea/
+/.kotlin/
+/.fleet/
+/.vscode/*.log
+**/.clangd/
+compile_commands.json
+.externalNativeBuild/
+.cxx/
+__pycache__/
+.DS_Store
+/.codex-log/
+/codex-logs/
+
+# Generated builds, packages and validation output
+**/build/
+/dist/
+/captures/
+/work/
+/outputs/
+/app/src/test/resources/generated/
+*.apk
+*.aab
+*.ipa
+*.xcarchive
+*.zip.tmp
+*.bundle
+
+# Private projects, recordings, exports and models
+/exports/
+/recordings/
+/projects-local/
+*.choplab
+*.choplib
+*.onnx
 *.wav
 *.mp3
 *.m4a
@@ -43,25 +60,3 @@ compile_commands.json
 *.caf
 *.aiff
 *.opus
-*.zip.tmp
-
-
-# Local environment
-.env
-.env.*
-!.env.example
-
-# User-generated local media/output folders
-/exports/
-/recordings/
-/projects-local/
-/app/src/test/resources/generated/
-
-# Private import runtime and read-only dependency references
-
-# Generated local work and user projects
-/work/
-/outputs/
-*.choplab
-*.choplib
-*.onnx

@@ -3,10 +3,15 @@
     <string name="next_startup_retry">再試行</string>
     <string name="next_startup_folder">保存先を開く</string>
     <string name="next_startup_quit">終了</string>
+    <string name="next_startup_in_use">別のおとひろい NEXT がこの保存先を使用中です。先に開いたアプリで録音や編集を終えてから、そのアプリを終了して再試行してください。</string>
     <string name="next_startup_recovery">保存した制作を復元できませんでした。保存先のファイルをコピーして保全し、バックアップを確認してください。再起動しても空の制作に置き換わることはありません。</string>
     <string name="next_startup_access">保存先にアクセスできません。フォルダーへのアクセス権とドライブの接続を確認して、再試行してください。</string>
     <string name="next_startup_storage">保存先の読み書きができませんでした。ディスクの空き容量とドライブの接続を確認して、再試行してください。</string>
     <string name="next_startup_other">編集画面を起動できませんでした。一度終了して開き直してください。改善しない場合も、保存先のファイルを残したままアプリを入れ直してください。</string>
     <string name="next_startup_preserved">既存の制作は置き換えていません。下のボタンから保存先を確認できます。</string>
     <string name="next_startup_folder_failed">フォルダーを開けませんでした。保存先はこちらです。</string>
+    <string name="next_quit_title">おとひろい NEXTの終了</string>
+    <string name="next_quit_writing_file">保存または書き出しを続けています。完了を確認してから、もう一度終了してください。</string>
+    <string name="next_quit_recording">録音を保存できませんでした。このまま終了すると、録音や未保存の編集が失われるおそれがあります。終了しますか？</string>
+    <string name="next_quit_autosave">自動保存できませんでした。このまま終了すると、最後に自動保存できた後の変更は失われます。終了しますか？</string>
 </resources>

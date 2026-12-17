@@ -15,12 +15,17 @@ internal class PcmOwnership(private val byteLimit: Long, initialProgram: EngineP
         @Volatile var asset: PcmAsset? = null
         @Volatile var acquired = 0L // producer only
         var consumed = 0L // renderer only
-        @Volatile var released = 0L // renderer only
         var liveEpoch = 0L // renderer only
         val state = AtomicInt(0) // 0 free, 1 owned, 2 renderer retirement, 3 producer reservation
     }
     private val slots = Array(MAX_ASSETS) { Slot() }
     private val incoming: Array<PcmAsset?> = arrayOfNulls(EngineFormat.PAD_COUNT + Arrangement.MAX_CLIPS)
+    // Producer scratch only. A failed reservation may leave marks until the next call.
+    private val claimed = BooleanArray(MAX_ASSETS)
+    // Producer-only chains, rebuilt during the existing byte count. They hold indices, never PCM.
+    private val heads = IntArray(MAX_ASSETS)
+    private val next = IntArray(MAX_ASSETS)
+    private val states = IntArray(incoming.size)
     private var epoch = 0L
     var closed = false
         private set
@@ -46,26 +51,41 @@ internal class PcmOwnership(private val byteLimit: Long, initialProgram: EngineP
         reservationBusy = false
         if (closed) { clearIncoming(count); return null }
         val indices = IntArray(count)
-        val states = IntArray(count)
+        claimed.fill(false)
         var bytes = 0L
-        for (slot in slots) if (slot.state.load() != 0) bytes += slot.asset?.residentBytes ?: 0L
+        heads.fill(-1)
+        // Reverse insertion preserves the lowest matching slot. A retiring slot can return
+        // to owned, so index every nonempty entry and recheck state and identity on lookup.
+        for (index in slots.lastIndex downTo 0) {
+            val slot = slots[index]
+            if (slot.state.load() == 0) continue
+            val asset = slot.asset ?: continue
+            bytes += asset.residentBytes
+            val bucket = bucketFor(asset)
+            next[index] = heads[bucket]
+            heads[bucket] = index
+        }
+        var nextFree = 0
         for (i in 0 until count) {
             val asset = incoming[i]!!
             var found = -1
-            for (index in slots.indices) if (slots[index].state.load() == 1 && slots[index].asset === asset) {
-                var claimed = false
-                for (prior in 0 until i) if (indices[prior] == index) { claimed = true; break }
-                if (!claimed) { found = index; break }
+            var candidate = heads[bucketFor(asset)]
+            while (candidate >= 0) {
+                val slot = slots[candidate]
+                if (!claimed[candidate] && slot.state.load() == 1 && slot.asset === asset) {
+                    found = candidate
+                    break
+                }
+                candidate = next[candidate]
             }
             if (found < 0) {
-                for (index in slots.indices) {
-                    if (slots[index].state.load() != 0) continue
-                    var claimed = false
-                    for (prior in 0 until i) if (indices[prior] == index) { claimed = true; break }
-                    if (!claimed) { found = index; break }
+                while (nextFree < slots.size) {
+                    val index = nextFree++
+                    if (!claimed[index] && slots[index].state.load() == 0) { found = index; break }
                 }
             }
             if (found < 0) { clearIncoming(count); return null }
+            claimed[found] = true
             indices[i] = found
             states[i] = if (slots[found].asset === asset) 1 else 0
             if (states[i] == 0) bytes += asset.residentBytes
@@ -103,10 +123,8 @@ internal class PcmOwnership(private val byteLimit: Long, initialProgram: EngineP
     fun retain(index: Int) { if (index >= 0) slots[index].liveEpoch = epoch }
     fun finishRetention() {
         for (slot in slots) {
-            if (slot.state.load() != 1) continue
-            val keep = if (slot.liveEpoch == epoch) 1L else 0L
-            slot.released = slot.consumed - keep
-            if (keep == 0L && slot.consumed == slot.acquired && slot.state.compareAndSet(1, 2)) {
+            if (slot.state.load() != 1 || slot.liveEpoch == epoch) continue
+            if (slot.consumed == slot.acquired && slot.state.compareAndSet(1, 2)) {
                 // Producer may have acquired another lease before the CAS. Recheck under this claim.
                 if (slot.consumed == slot.acquired) {
                     val retired = slot.asset
@@ -127,5 +145,11 @@ internal class PcmOwnership(private val byteLimit: Long, initialProgram: EngineP
             slot.state.store(0)
         }
     }
-    companion object { const val MAX_ASSETS = 4096 }
+    companion object {
+        const val MAX_ASSETS = 4096
+        internal fun bucketFor(asset: PcmAsset): Int {
+            val hash = asset.hashCode()
+            return (hash xor (hash ushr 16)) and (MAX_ASSETS - 1)
+        }
+    }
 }

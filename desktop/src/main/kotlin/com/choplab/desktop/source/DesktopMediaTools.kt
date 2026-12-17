@@ -10,6 +10,10 @@ internal data class DesktopMediaTools(
     val javascriptKind: String = "node",
 ) {
     val javascriptArgument: String get() = "$javascriptKind:${javascript.absolutePath}"
+
+    // Clear the downloader's implicit Deno selection before naming our verified runtime.
+    fun importArguments(arguments: List<String>): List<String> =
+        listOf("--ffmpeg-location", ffmpeg.parentFile.absolutePath, "--no-js-runtimes", "--js-runtimes", javascriptArgument) + arguments
 }
 
 internal fun mediaToolFileName(tool: String, windows: Boolean): String =

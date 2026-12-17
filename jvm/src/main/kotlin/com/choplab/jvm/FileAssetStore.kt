@@ -152,7 +152,10 @@ class FileAssetStore(directory: Path, val maxStoredBytes: Long = ProjectLimits.M
     }
 }
 
-internal class StoreLock { var publishing = false }
+internal class StoreLock {
+    var publishing = false
+    var saving = false
+}
 
 internal object StoreLocks {
     private val locks = ConcurrentHashMap<String, StoreLock>()

@@ -8,7 +8,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 
-data class DocumentState(val project: Project, val revision: Long, val canUndo: Boolean = false, val canRedo: Boolean = false, val savedRevision: Long? = null, val audiblePending: Boolean = true, val undoSourceHash: String? = null, val redoSourceHash: String? = null)
+data class DocumentState(val project: Project, val revision: Long, val canUndo: Boolean = false, val canRedo: Boolean = false, val savedRevision: Long? = null, val audiblePending: Boolean = true, val undoSourceHash: String? = null, val redoSourceHash: String? = null,
+                         /** A recovered PAD bank has not yet been acknowledged by this fresh engine. */
+                         val padAudioPending: Boolean = false)
 data class SelectionState(val padId: Int = 0, val patternId: String = "pattern-1", val slice: Int? = null,
                           val playbackTarget: PlaybackTarget = PlaybackTarget.Pattern(patternId))
 data class WorkState(val jobId: Long? = null, val operation: Operation? = null, val basedOnRevision: Long? = null, val preparationId: Long? = null,
@@ -33,6 +35,9 @@ sealed interface Action {
     data class Export(val request: ExportRequest, val target: PlaybackTarget? = null) : Action
     data class ExportStems(val request: StemExportRequest, val target: PlaybackTarget? = null) : Action
     data object CancelWork : Action
+    /** A transport stop interrupts loading and preparation, never a file the user asked us to write. */
+    data object InterruptPlaybackWork : Action
+    data class CancelExport(val jobId: Long) : Action
     data class Trigger(val padId: Int, val velocity: Float = 1f) : Action
     data class StartLoopOverdub(val take: com.choplab.engine.LoopOverdub) : Action
     data class StartNoteRepeat(val padId: Int, val ticks: Int, val durationFrames: Int? = null) : Action
@@ -66,23 +71,29 @@ data class ActionResult(val accepted: Boolean, val notice: Notice? = null)
  * Worker completions carry job, project-generation and revision fences; cancellation need not cooperate.
  */
 class Studio(scope: CoroutineScope, private val services: Services, initial: Project = Project(), initialRevision: Long = 0,
-             private val preparationDispatcher: CoroutineDispatcher = Dispatchers.Default) {
+             private val preparationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+             restorePadAudio: Boolean = false) {
     private val session = EditSession(initial, initialRevision)
     private val ownerJob = SupervisorJob(scope.coroutineContext[Job])
     private val ownedScope = CoroutineScope(scope.coroutineContext + ownerJob)
     private val mailbox = Channel<Message>(64, onUndeliveredElement = { message ->
         if (message is Message.Prepared) message.result.getOrNull()?.releasePreparation()
     })
-    private val _document = MutableStateFlow(DocumentState(initial, initialRevision))
+    private val _document = MutableStateFlow(DocumentState(initial, initialRevision,
+        padAudioPending = restorePadAudio && initial.pads.any { it.assetHash != null }))
     private val _selection = MutableStateFlow(SelectionState(patternId = initial.patterns.first().id))
     private val _work = MutableStateFlow(WorkState())
     private val _transport = MutableStateFlow(TransportState())
     private val _notices = MutableSharedFlow<Notice>(extraBufferCapacity = 32)
+    private val _announcements = MutableSharedFlow<Notice>(extraBufferCapacity = 32)
     val document: StateFlow<DocumentState> = _document.asStateFlow()
     val selection: StateFlow<SelectionState> = _selection.asStateFlow()
     val work: StateFlow<WorkState> = _work.asStateFlow()
     val transport: StateFlow<TransportState> = _transport.asStateFlow()
+    /** Full diagnostic stream, including replies already delivered through [dispatchForResult]. */
     val notices: SharedFlow<Notice> = _notices.asSharedFlow()
+    /** Host notices and asynchronous completions, without duplicate replies handled by the editor. */
+    val announcements: SharedFlow<Notice> = _announcements.asSharedFlow()
     private var worker: Job? = null
     private var preparation: Preparation? = null
     private var generation = 0L
@@ -93,42 +104,55 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
 
     /** RESCUE opens a new, unsaved document built from an earlier app's file. */
     private enum class Purpose { EDIT, NEW, OPEN, RESCUE, IMPORT, SELECT }
+    private val Purpose.fileOperation: Operation?
+        get() = when (this) {
+            Purpose.IMPORT -> Operation.IMPORT
+            Purpose.OPEN, Purpose.RESCUE -> Operation.OPEN
+            else -> null
+        }
     private class Preparation(
         val id: Long, val generation: Long, val revision: Long, val plan: EditPlan?,
-        val pattern: String, val target: PlaybackTarget, val purpose: Purpose, val answer: CompletableDeferred<ActionResult>?, val workJobId: Long?,
+        val pattern: String, val target: PlaybackTarget, val purpose: Purpose, val request: Message.Request?, val workJobId: Long?,
         val rescued: Notice.Rescued? = null,
     ) { lateinit var job: Job }
 
     private sealed interface Message {
-        data class Request(val action: Action, val answer: CompletableDeferred<ActionResult>) : Message
+        data class Request(val action: Action, val answer: CompletableDeferred<ActionResult>, val handlesReply: Boolean) : Message
         data class Complete(val id: Long, val generation: Long, val revision: Long, val operation: Operation, val result: Result<Any>) : Message
         data class Prepared(val id: Long, val generation: Long, val revision: Long, val result: Result<EngineProgram>) : Message
         data class CancelRequest(val answer: CompletableDeferred<ActionResult>) : Message
         data class StemProgress(val id: Long, val progress: StemExportProgress) : Message
     }
     init {
-        ownedScope.launch {
+        // Set work before exposing a recovered project. The actor stays responsive to Stop,
+        // Close and project replacement while the preparation dispatcher loads the PCM.
+        ownedScope.launch(start = if (_document.value.padAudioPending) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT) {
             try {
+                if (_document.value.padAudioPending) begin(null, null, Purpose.SELECT)
                 for (message in mailbox) when (message) {
                     is Message.Request -> {
                         if (message.answer.isCancelled) continue
-                        val result = try { handle(message.action, message.answer) }
+                        val result = try {
+                            if (_document.value.padAudioPending && message.action.needsPadAudio()) {
+                                rejected(if (preparation != null) Rejection.BUSY else Rejection.ENGINE_REFUSED)
+                            } else handle(message.action, message)
+                        }
                         catch (cancel: CancellationException) { message.answer.cancel(cancel); throw cancel }
                         catch (_: IllegalArgumentException) { rejected(Rejection.INVALID_INPUT) }
                         catch (_: Exception) { failed(Operation.EDIT) }
-                        if (result != null) message.answer.complete(result)
+                        if (result != null) deliver(message, result)
                         if (closed) break
                     }
                     is Message.Complete -> try { complete(message) }
                         catch (cancel: CancellationException) { throw cancel }
                         catch (_: Exception) {
                             if (_work.value.jobId == message.id) _work.value = _work.value.copy(jobId = null, operation = null, basedOnRevision = null, stemProgress = null)
-                            failed(message.operation)
+                            notice(Notice.Failed(message.operation))
                         }
                     is Message.Prepared -> prepared(message)
                     is Message.StemProgress -> if (_work.value.jobId == message.id)
                         _work.value = _work.value.copy(stemProgress = message.progress)
-                    is Message.CancelRequest -> if (preparation?.answer === message.answer) cancelPreparation()
+                    is Message.CancelRequest -> if (preparation?.request?.answer === message.answer) cancelPreparation()
                 }
             } finally {
                 closed = true
@@ -144,9 +168,14 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
             }
         }
     }
-    suspend fun dispatch(action: Action): ActionResult {
+    suspend fun dispatch(action: Action): ActionResult = request(action, handlesReply = false)
+
+    /** This caller owns the returned status. It still receives any later file operation via [announcements]. */
+    suspend fun dispatchForResult(action: Action): ActionResult = request(action, handlesReply = true)
+
+    private suspend fun request(action: Action, handlesReply: Boolean): ActionResult {
         val answer = CompletableDeferred<ActionResult>(currentCoroutineContext()[Job])
-        try { mailbox.send(Message.Request(action, answer)) }
+        try { mailbox.send(Message.Request(action, answer, handlesReply)) }
         catch (_: kotlinx.coroutines.channels.ClosedSendChannelException) {
             val result = ActionResult(false, Notice.Rejected(Rejection.CLOSED)); answer.complete(result); return result
         }
@@ -155,38 +184,44 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
         }
     }
 
-    private suspend fun handle(action: Action, answer: CompletableDeferred<ActionResult>): ActionResult? = when (action) {
+    private fun Action.needsPadAudio() = when (this) {
+        is Action.Trigger, is Action.StartNoteRepeat, is Action.ScratchStart, is Action.StartLoopOverdub,
+        Action.Play, Action.Resume, is Action.CountInAndResume -> true
+        else -> false
+    }
+
+    private suspend fun handle(action: Action, request: Message.Request): ActionResult? = when (action) {
         is Action.Edit -> if (action.expectedRevision != null && action.expectedRevision != session.revision)
-            ActionResult(false, Notice.StaleCompletion).also { notice(Notice.StaleCompletion) }
-            else { beforeEdit(); begin(session.plan(action.intent), answer) }
-        Action.Undo -> { beforeEdit(); val plan = session.planUndo(); if (plan == null) rejected(Rejection.NO_HISTORY) else begin(plan, answer) }
-        Action.Redo -> { beforeEdit(); val plan = session.planRedo(); if (plan == null) rejected(Rejection.NO_HISTORY) else begin(plan, answer) }
+            ActionResult(false, Notice.StaleCompletion)
+            else { beforeEdit(); begin(session.plan(action.intent), request) }
+        Action.Undo -> { beforeEdit(); val plan = session.planUndo(); if (plan == null) rejected(Rejection.NO_HISTORY) else begin(plan, request) }
+        Action.Redo -> { beforeEdit(); val plan = session.planRedo(); if (plan == null) rejected(Rejection.NO_HISTORY) else begin(plan, request) }
         is Action.SelectPad -> { require(action.id in 0..127); session.breakCoalescing(); _selection.value = _selection.value.copy(padId = action.id); ActionResult(true) }
         is Action.SelectSlice -> { require(action.index == null || action.index in requireNotNull(session.project.source).slices().indices); _selection.value = _selection.value.copy(slice = action.index); ActionResult(true) }
         is Action.SelectPattern -> {
             require(session.project.patterns.any { it.id == action.id })
             beforeEdit()
-            begin(null, answer, Purpose.SELECT, PlaybackTarget.Pattern(action.id))
+            begin(null, request, Purpose.SELECT, PlaybackTarget.Pattern(action.id))
         }
         is Action.SelectPlaybackTarget -> {
             validateTarget(session.project, action.target)
             beforeEdit()
-            begin(null, answer, Purpose.SELECT, action.target)
+            begin(null, request, Purpose.SELECT, action.target)
         }
         is Action.Import -> if (action.expectedRevision != null && action.expectedRevision != session.revision)
-            ActionResult(false, Notice.StaleCompletion).also { notice(Notice.StaleCompletion) }
+            ActionResult(false, Notice.StaleCompletion)
             else start(Operation.IMPORT) { services.importer.import(action.location).also { require(services.assets.containsVerified(it)) } }
         is Action.Open -> if (action.expectedRevision != null && action.expectedRevision != session.revision)
-            ActionResult(false, Notice.StaleCompletion).also { notice(Notice.StaleCompletion) }
+            ActionResult(false, Notice.StaleCompletion)
             else {
             cancelAllWork()
             start(Operation.OPEN) { services.projects.openDocument(action.location) }
         }
         is Action.New -> if (action.expectedRevision != null && action.expectedRevision != session.revision)
-            ActionResult(false, Notice.StaleCompletion).also { notice(Notice.StaleCompletion) }
+            ActionResult(false, Notice.StaleCompletion)
             else {
             cancelAllWork()
-            begin(session.planReplace(action.project), answer, Purpose.NEW)
+            begin(session.planReplace(action.project), request, Purpose.NEW)
         }
         is Action.Save -> {
             val project = session.project; val revision = session.revision
@@ -213,11 +248,15 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
                 }
             }
         }
-        Action.CancelWork -> {
-            val operation = _work.value.operation
-            cancelAllWork()
-            // An edit's preparation reports its own cancel, to the one waiting for it and as a notice: say it once.
-            operation?.takeIf { it != Operation.EDIT }?.let { notice(Notice.Cancelled(it)) }; ActionResult(true)
+        Action.CancelWork -> cancelWithNotice()
+        Action.InterruptPlaybackWork -> when (_work.value.operation) {
+            Operation.SAVE, Operation.EXPORT -> { cancelPreparation(); ActionResult(true) }
+            else -> cancelWithNotice()
+        }
+        is Action.CancelExport -> {
+            val work = _work.value
+            if (work.operation == Operation.EXPORT && work.jobId == action.jobId) cancelWithNotice()
+            else ActionResult(false)
         }
         is Action.Trigger -> {
             require(action.padId in 0..127 && session.project.pads[action.padId].assetHash != null)
@@ -262,7 +301,7 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
     }
 
     /** Returns null while dispatch waits; the actor remains available for Stop, Cancel and replacement. */
-    private suspend fun begin(plan: EditPlan?, answer: CompletableDeferred<ActionResult>?, purpose: Purpose = Purpose.EDIT,
+    private suspend fun begin(plan: EditPlan?, request: Message.Request?, purpose: Purpose = Purpose.EDIT,
                               selectedTarget: PlaybackTarget? = null, originJobId: Long? = null, rescued: Notice.Rescued? = null): ActionResult? {
         val project = plan?.project ?: session.project
         val target = selectedTarget ?: normalizeTarget(project, _selection.value.playbackTarget, purpose == Purpose.NEW || purpose == Purpose.OPEN || purpose == Purpose.RESCUE)
@@ -271,7 +310,7 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
         check(nextJob < Long.MAX_VALUE)
         val id = ++nextJob
         val ownsWork = originJobId ?: id.takeIf { _work.value.jobId == null }
-        val pending = Preparation(id, generation, session.revision, plan, pattern, target, purpose, answer, ownsWork, rescued)
+        val pending = Preparation(id, generation, session.revision, plan, pattern, target, purpose, request, ownsWork, rescued)
         preparation = pending
         _work.value = if (_work.value.jobId == null) WorkState(id, Operation.EDIT, session.revision, id) else _work.value.copy(preparationId = id)
         pending.job = ownedScope.launch(preparationDispatcher) {
@@ -288,7 +327,7 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
         try {
             val pending = preparation
             if (pending == null || pending.id != message.id) return
-            if (pending.answer?.isCancelled == true || message.generation != generation || message.revision != session.revision) {
+            if (pending.request?.answer?.isCancelled == true || message.generation != generation || message.revision != session.revision) {
                 cancelPreparation(); notice(Notice.StaleCompletion); return
             }
             preparation = null
@@ -296,10 +335,12 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
                 if (message.result.isFailure) {
                     pending.plan?.let(session::cancel); failed(Operation.EDIT)
                 } else commitPrepared(pending.plan, pending.pattern, pending.target, message.result.getOrThrow(), pending.purpose)
-            } catch (cancel: CancellationException) { pending.answer?.cancel(cancel); throw cancel }
+            } catch (cancel: CancellationException) { pending.request?.answer?.cancel(cancel); throw cancel }
             catch (_: Exception) { failed(Operation.EDIT) }
             clearPreparationWork(pending)
-            pending.answer?.complete(result)
+            val fileOperation = pending.purpose.fileOperation
+            if (!result.accepted && fileOperation != null) notice(Notice.Failed(fileOperation))
+            else deliver(pending.request, result)
             if (result.accepted && pending.purpose == Purpose.IMPORT) notice(Notice.Completed(Operation.IMPORT))
             if (result.accepted && pending.purpose == Purpose.OPEN) notice(Notice.Completed(Operation.OPEN))
             if (result.accepted && pending.purpose == Purpose.RESCUE) notice(requireNotNull(pending.rescued))
@@ -309,7 +350,13 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
     private suspend fun commitPrepared(plan: EditPlan?, pattern: String, target: PlaybackTarget, program: EngineProgram?, purpose: Purpose): ActionResult {
         if (plan == null) {
             return if (apply { frame, id -> EngineCommand.SwapProgram(frame, id, requireNotNull(program)) }) {
-                session.breakCoalescing(); _selection.value = _selection.value.copy(patternId = pattern, playbackTarget = target); ActionResult(true)
+                session.breakCoalescing()
+                _selection.value = _selection.value.copy(patternId = pattern, playbackTarget = target)
+                if (_document.value.padAudioPending) {
+                    _transport.value = services.engine.snapshot()
+                    _document.value = _document.value.copy(padAudioPending = false, audiblePending = !_transport.value.outputAttached)
+                }
+                ActionResult(true)
             } else rejected(Rejection.ENGINE_REFUSED)
         }
         try {
@@ -327,7 +374,7 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
             }
             session.commit(plan)
             _selection.value = _selection.value.copy(patternId = pattern, playbackTarget = target, slice = _selection.value.slice?.takeIf { it in (session.project.source?.slices()?.indices ?: IntRange.EMPTY) })
-            publishDocument()
+            publishDocument(program != null)
             if (purpose == Purpose.NEW || purpose == Purpose.OPEN || purpose == Purpose.RESCUE) {
                 check(generation < Long.MAX_VALUE); generation++
                 // A rescued document is new: saving must choose a file, never count the earlier app's file as saved.
@@ -345,12 +392,18 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
         pending.job.cancel()
         pending.plan?.let(session::cancel)
         clearPreparationWork(pending)
-        val result = ActionResult(false, Notice.Cancelled(Operation.EDIT))
-        pending.answer?.complete(result)
-        notice(requireNotNull(result.notice))
+        deliver(pending.request, ActionResult(false, Notice.Cancelled(pending.purpose.fileOperation ?: Operation.EDIT)))
     }
     private fun clearPreparationWork(pending: Preparation) {
         _work.value = if (_work.value.jobId == pending.workJobId) WorkState() else _work.value.copy(preparationId = null)
+    }
+    private fun cancelWithNotice(): ActionResult {
+        val operation = _work.value.operation
+        val preparingFile = preparation?.purpose?.fileOperation
+        cancelAllWork()
+        // A cancelled preparation already emitted the terminal notice for its own operation.
+        operation?.takeIf { it != Operation.EDIT && it != preparingFile }?.let { notice(Notice.Cancelled(it)) }
+        return ActionResult(true)
     }
     private fun cancelAllWork() { cancelPreparation(); worker?.cancel(); worker = null; _work.value = WorkState() }
 
@@ -383,12 +436,15 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
         if (_work.value.jobId != message.id) { notice(Notice.StaleCompletion); return }
         worker = null
         if (message.generation != generation || message.revision != session.revision) { _work.value = _work.value.copy(jobId = null, operation = null, basedOnRevision = null, stemProgress = null); notice(Notice.StaleCompletion); return }
-        if (message.result.isFailure) { _work.value = _work.value.copy(jobId = null, operation = null, basedOnRevision = null, stemProgress = null); failed(message.operation); return }
+        if (message.result.isFailure) { _work.value = _work.value.copy(jobId = null, operation = null, basedOnRevision = null, stemProgress = null); notice(Notice.Failed(message.operation)); return }
         when (message.operation) {
             Operation.IMPORT -> {
                 cancelPreparation()
                 val result = begin(session.plan(Intent.ImportAsset(message.result.getOrThrow() as com.choplab.core.model.Asset)), null, Purpose.IMPORT, originJobId = message.id)
-                if (result != null) { _work.value = WorkState(); if (result.accepted) notice(Notice.Completed(Operation.IMPORT)) }
+                if (result != null) {
+                    _work.value = WorkState()
+                    notice(if (result.accepted) Notice.Completed(Operation.IMPORT) else Notice.Failed(Operation.IMPORT))
+                }
             }
             Operation.OPEN -> {
                 cancelPreparation()
@@ -417,8 +473,22 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
         val accepted = apply(command); _transport.value = services.engine.snapshot()
         return ActionResult(accepted)
     }
-    private fun publishDocument() { _document.value = DocumentState(session.project, session.revision, session.canUndo, session.canRedo, _document.value.savedRevision, !services.engine.snapshot().outputAttached, session.undoSourceHash, session.redoSourceHash) }
-    private fun notice(value: Notice) { _notices.tryEmit(value) }
-    private fun rejected(reason: Rejection): ActionResult = ActionResult(false, Notice.Rejected(reason)).also { notice(requireNotNull(it.notice)) }
-    private fun failed(operation: Operation): ActionResult = ActionResult(false, Notice.Failed(operation)).also { notice(requireNotNull(it.notice)) }
+    private fun publishDocument(publishedProgram: Boolean) {
+        val previous = _document.value
+        _document.value = DocumentState(session.project, session.revision, session.canUndo, session.canRedo,
+            previous.savedRevision, !services.engine.snapshot().outputAttached, session.undoSourceHash, session.redoSourceHash,
+            padAudioPending = previous.padAudioPending && !publishedProgram)
+    }
+    // Route each reply once at its origin. A Stop that interrupts preparation belongs to a
+    // different request, so retain the original request through asynchronous preparation.
+    private fun deliver(request: Message.Request?, result: ActionResult) {
+        request?.answer?.complete(result)
+        result.notice?.let { notice(it, request?.handlesReply == true) }
+    }
+    private fun notice(value: Notice, handled: Boolean = false) {
+        _notices.tryEmit(value)
+        if (!handled) _announcements.tryEmit(value)
+    }
+    private fun rejected(reason: Rejection) = ActionResult(false, Notice.Rejected(reason))
+    private fun failed(operation: Operation) = ActionResult(false, Notice.Failed(operation))
 }

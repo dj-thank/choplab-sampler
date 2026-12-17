@@ -137,13 +137,17 @@ import kotlin.math.roundToLong
                 .then(if (keyboardFocus) Modifier.border(3.dp, CEColor.Ink, CircleShape) else Modifier)
                 .onFocusChanged { keyboardFocus = it.isFocused; if (!it.isFocused) pressedDirection = null }
                 .onKeyEvent { event ->
-                    if (!ready || event.isCtrlPressed || event.isMetaPressed || event.isAltPressed ||
+                    if (event.type == KeyEventType.KeyUp && pressedDirection == event.key) {
+                        // The modifier may have been pressed after the scratch nudge began.
+                        pressedDirection = null
+                        true
+                    } else if (!ready || event.isCtrlPressed || event.isMetaPressed || event.isAltPressed ||
                         (event.key != Key.DirectionLeft && event.key != Key.DirectionRight)) false
                     else {
                         if (event.type == KeyEventType.KeyDown && pressedDirection == null) {
                             pressedDirection = event.key
                             latestAction(ContinuousEditorAction.ScratchNudge(event.key == Key.DirectionRight))
-                        } else if (event.type == KeyEventType.KeyUp && pressedDirection == event.key) pressedDirection = null
+                        }
                         true
                     }
                 }.focusable(enabled = ready).pointerInput(ready) {

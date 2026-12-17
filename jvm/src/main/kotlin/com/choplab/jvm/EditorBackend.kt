@@ -35,6 +35,7 @@ class EditorBackend private constructor(
     val stemsAvailable: Boolean,
     private val autosave: AutosaveStore,
     private val decoder: OriginalAudioDecoder?,
+    restoredRevision: Long?,
 ) {
     val autoChop: com.choplab.core.chop.AutoChopPort = AutoChopWorker(pcm)
     private val persistenceFailed = MutableStateFlow(false)
@@ -42,10 +43,12 @@ class EditorBackend private constructor(
     init {
         scope.launch(Dispatchers.IO) {
             studio.document.map { it.revision to it.project }.distinctUntilChanged().collectLatest { (revision, project) ->
+                // The restored assets were just verified. Never drop a first emission that already contains an edit.
+                if (revision == restoredRevision) return@collectLatest
                 delay(300)
-                try { autosave.save(project, revision); persistenceFailed.value = false }
+                try { persist(project, revision) }
                 catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { persistenceFailed.value = true }
+                catch (_: Exception) { /* The failure is exposed to the editor. Retry on the next edit or flush. */ }
             }
         }
         // The original is heard at the document's song key however the document changed: edit, Undo, open or import.
@@ -58,8 +61,19 @@ class EditorBackend private constructor(
 
     suspend fun flushAutosave() = withContext(Dispatchers.IO) {
         val document = studio.document.value
-        try { autosave.save(document.project, document.revision); persistenceFailed.value = false }
-        catch (error: Exception) { persistenceFailed.value = true; throw error }
+        persist(document.project, document.revision)
+    }
+
+    private fun persist(project: Project, revision: Long) {
+        try {
+            autosave.ensureSaved(project, revision)
+            if (studio.document.value.let { it.revision == revision && it.project == project }) persistenceFailed.value = false
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            if (studio.document.value.let { it.revision == revision && it.project == project }) persistenceFailed.value = true
+            throw error
+        }
     }
 
     suspend fun loadPeaks(asset: Asset, maximumBuckets: Int = 512): List<Float> = withContext(Dispatchers.Default) {
@@ -204,13 +218,27 @@ class EditorBackend private constructor(
         } finally { Files.deleteIfExists(temporary) }
     }
 
-    /** [flush] is false only after the user chose to close without the final autosave. */
+    /** Skip the final flush when startup was abandoned or the user chose to close without saving. */
     suspend fun shutdown(flush: Boolean = true) {
         try { if (flush) flushAutosave(); studio.dispatch(Action.Stop); studio.dispatch(Action.Close) }
         finally {
-            audition.close()
-            try { withContext(Dispatchers.IO) { engine.close() } }
-            finally { pcm.close(); decoder?.close(); scope.cancel() }
+            // A host file picker can outlive cancellation. Stop output immediately, then give
+            // imports and autosaves a bounded chance to release the decoder before returning.
+            withContext(NonCancellable + Dispatchers.IO) {
+                val owner = scope.coroutineContext.job
+                owner.cancel()
+                try {
+                    try { audition.close() } finally { engine.close() }
+                } finally {
+                    // This worker owns cleanup even if a blocking provider outlives the
+                    // grace period. No nested runBlocking on an IO dispatcher worker.
+                    val closing = CoroutineScope(Dispatchers.IO + CoroutineName("ChopLab profile cleanup")).async {
+                        try { pcm.shutdown() }
+                        finally { owner.join(); decoder?.close() }
+                    }
+                    withTimeoutOrNull(2_000) { closing.await() }
+                }
+            }
         }
     }
 
@@ -241,8 +269,8 @@ class EditorBackend private constructor(
                 val services = files(assets, compiler)
                 val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scope = it }
                 val studio = Studio(jobs, Services(assets, services.importer, services.projects, services.exporter, output, services.stems),
-                    recovered?.project ?: Project(), recovered?.revision ?: 0)
-                return EditorBackend(studio, output, assets, pcm, jobs, SourceAuditionController(output, pcm, jobs), services.stems != null, autosave, decoder)
+                    recovered?.project ?: Project(), recovered?.revision ?: 0, restorePadAudio = recovered != null)
+                return EditorBackend(studio, output, assets, pcm, jobs, SourceAuditionController(output, pcm, jobs), services.stems != null, autosave, decoder, recovered?.revision)
             } catch (failure: Throwable) {
                 scope?.cancel()
                 try { output?.close() } finally { pcm.close(); decoder?.close() }

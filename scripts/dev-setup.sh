@@ -24,11 +24,11 @@ if [[ -f local.properties ]]; then
 fi
 sdk="${sdk:-$tools/android-sdk}"
 if $check_only; then
-  [[ "$major" == 21 && -d "$sdk/platforms/android-37.0" && -d "$sdk/build-tools/36.0.0" ]] || { echo 'Missing JDK21 or required SDK components' >&2; exit 1; }
+  [[ "$major" == 21 && -d "$sdk/platforms/android-37.1" && -d "$sdk/build-tools/36.0.0" ]] || { echo 'Missing JDK21 or required SDK components' >&2; exit 1; }
   echo 'JDK21 and project SDK detected; no files changed'
   exit 0
 fi
-[[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]] || { echo 'Automatic downloads support Linux x64. On Windows use JDK21 and Android Studio SDK Manager; see docs/TESTING.md.' >&2; exit 1; }
+[[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]] || { echo 'Automatic downloads support Linux x64. See CONTRIBUTING.md for Mac and Windows setup.' >&2; exit 1; }
 mkdir -p "$tools/downloads"
 fetch() {
   local url="$1" checksum="$2" target="$3"
@@ -67,7 +67,7 @@ if [[ -z "$manager" || ! -x "$manager" ]]; then
   manager="$destination/bin/sdkmanager"
 fi
 missing=()
-[[ -d "$sdk/platforms/android-37.0" ]] || missing+=('platforms;android-37.0')
+[[ -d "$sdk/platforms/android-37.1" ]] || missing+=('platforms;android-37.1')
 [[ -d "$sdk/build-tools/36.0.0" ]] || missing+=('build-tools;36.0.0')
 [[ -d "$sdk/platform-tools" ]] || missing+=('platform-tools')
 if (( ${#missing[@]} )); then

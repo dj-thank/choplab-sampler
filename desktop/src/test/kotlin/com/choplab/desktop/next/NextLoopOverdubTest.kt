@@ -120,6 +120,9 @@ class NextLoopOverdubTest {
         } finally { presenter.close(); backend.shutdown(); host.close(); scope.cancel() }
         val restarted = NextBackend.create(profile, sinkFactory = { error("No device for file readback") }, microphone = { null })
         try {
+            idle(restarted)
+            assertFalse(restarted.studio.document.value.padAudioPending, "Recovered PAD audio did not become ready")
+            assertEquals(restarted.studio.document.value.revision, restarted.engine.snapshot().programRevision)
             assertEquals(saved, restarted.studio.document.value.project)
             val output = directory.resolve("reopened.wav")
             assertTrue(restarted.studio.dispatch(Action.Export(ExportRequest(restarted.files.register(output), 48_000, bits = 24), PlaybackTarget.Arrangement())).accepted)
@@ -247,6 +250,9 @@ class NextLoopOverdubTest {
         } finally { presenter.close(); backend.shutdown(); host.close(); scope.cancel() }
         val restarted = NextBackend.create(profile, sinkFactory = { error("No device") }, microphone = { null })
         try {
+            idle(restarted)
+            assertFalse(restarted.studio.document.value.padAudioPending, "Recovered PAD audio did not become ready")
+            assertEquals(restarted.studio.document.value.revision, restarted.engine.snapshot().programRevision)
             assertEquals(finalProject, restarted.studio.document.value.project)
             val path = directory.resolve("restarted.wav")
             assertTrue(restarted.studio.dispatch(Action.Export(ExportRequest(restarted.files.register(path), 48_000, bits = 24), PlaybackTarget.Arrangement())).accepted)

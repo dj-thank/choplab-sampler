@@ -63,8 +63,10 @@ internal class IosEditorPorts(private val backend: IosBackend, private val picke
     override suspend fun scratchOriginalTo(position: Double, durationFrames: Int) = backend.audition.scratchTo(position, durationFrames)
     override suspend fun scratchOriginalCut(gain: Float) = backend.audition.scratchCut(gain)
     override suspend fun scratchOriginalEnd() = backend.audition.scratchEnd()
-    override fun readout() = ContinuousEditorReadout(backend.audition.nativeFrame(), backend.engine.snapshot().sequenceFrame,
-        handSourceFrame = backend.audition.nativeHandFrame(), countInBeatsRemaining = backend.engine.snapshot().countInBeatsRemaining)
+    override fun readout() = backend.engine.snapshot().let { transport ->
+        ContinuousEditorReadout(backend.audition.nativeFrame(), transport.sequenceFrame,
+            handSourceFrame = backend.audition.nativeHandFrame(), countInBeatsRemaining = transport.countInBeatsRemaining)
+    }
     override fun readMixer(target: MixerSnapshot) = backend.engine.copyMixer(target)
     override fun diagnostics() = backend.engine.health().let { health ->
         ContinuousDiagnostics(health.attached, floatOutput = if (health.attached) true else null,

@@ -7,7 +7,7 @@ kotlin {
     jvmToolchain(21)
     android {
         namespace = "com.choplab.core"
-        compileSdk = 37
+        compileSdk { version = release(37) { minorApiLevel = 1 } }
         minSdk = 29
         compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
         withHostTest {}

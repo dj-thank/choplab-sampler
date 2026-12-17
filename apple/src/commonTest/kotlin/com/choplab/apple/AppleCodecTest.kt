@@ -11,6 +11,29 @@ class AppleCodecTest {
         assertEquals(WavInfo(48_000, 2, 2, 32, true), read.info)
         assertContentEquals(samples, read.samples)
     }
+    @Test fun studioAudioProbeRejectsStereoSwapsOneSidedLossDuplicationAndSilence() {
+        val original = IosWav.read(ArrayInput(StudioAudioProbe.original()))
+        val file = ArrayOutput()
+        IosWav.PcmWriter(file, original.info.frames, bits = 24, dither = true).apply {
+            write(original.samples); finish()
+        }
+        val wav = IosWav.read(ArrayInput(file.toByteArray()))
+        StudioAudioProbe.verifyExport(wav)
+        val samples = wav.samples
+        for (i in samples.indices step 2) {
+            val left = samples[i]
+            samples[i] = samples[i + 1]
+            samples[i + 1] = left
+        }
+        assertFails { StudioAudioProbe.verifyExport(wav) }
+        for (i in samples.indices step 2) samples[i] = samples[i + 1]
+        assertFails { StudioAudioProbe.verifyExport(wav) }
+        for (i in samples.indices step 2) samples[i + 1] = 0f
+        assertFails { StudioAudioProbe.verifyExport(wav) }
+        samples.fill(0f)
+        assertFails { StudioAudioProbe.verifyExport(wav) }
+    }
+
     @Test fun pcm24QuantizesOnceAndRetainsNegativeRightChannel() {
         val output = ArrayOutput()
         IosWav.PcmWriter(output, 2, bits = 24, dither = false).apply {

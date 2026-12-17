@@ -91,7 +91,7 @@ Macでは同じJVM/desktop suiteに加え、`:desktop:compileMacSystemAudioHelpe
 
 音源ブラウザは800件の合成metadataで、接続だけの取得0、明示ページごとの取得、アーティスト→アルバム→曲、選択した曲だけの追加、取得済み音源のbytes保持・metadata補完を検査します。`MusicBrowserUiTest` は実Compose描画の日英・狭幅・文字2倍、ページ操作とRetry-After後の操作再開（自動API再試行0）を確認します。梱包したJavaの `MusicBrowserNativeSelfTest` は所有する実Library/Spotify窓を開いてCompose表示後に閉じ、残存窓0・初期API要求0・音源取得0を確認します。合成アカウントと一時profileだけを使い、実Spotify OAuth/APIと利用者の操作感は別の受入です。
 
-Mac NEXTの梱包後は、同梱Javaから `NextWholeCreationSelfTest` の全制作を実行し、さらに次を確認します。manifestの全ファイル・署名、PATHをシステム標準だけにした同梱codecで11種類（FLAC/MP3/AAC in M4A/raw AAC/Ogg/Opus/ALAC/AIFFとAIF/MP4/WebM）の取込、24bit losslessの値一致・44.1 kHz monoの共有変換・原本bytes保持・取消後再試行、同梱Javaでの取込/chop/PAD/pattern/保存/再開/UndoRedo/16・24bit書出し、合成マイクから実presenter/host窓口を通した原曲録音（44.1 kHz floatの全sample保持、PAD・曲・24bit出力・autosave再開）、実libraryでの追加/明示選択/タイトルと元bytes保持/bundle往復/UndoRedo/PAD配置/24bit書出し/保存再開、実launcherの画面応答と通常終了・再起動2回、自動保存の編集内容と全音源hash一致を確認します。合成素材・一時profile・無音出力を使い、利用者データは読み書きしません。実音・実マイク・ファイル窓口の手操作・聴感は別の確認です。 全制作の合成TTS/分離modelと、同じpackageでの実codec・実モデル・日英の端末TTSは別のfixtureとして記録します。fresh packageの成功とインストール先の更新・bytes照合も分け、後者を実施するまではinstalled=falseを保持します。
+Mac NEXTの梱包後は、同梱Javaから `NextWholeCreationSelfTest` の全制作を実行し、さらに次を確認します。manifestの全ファイル・署名、PATHをシステム標準だけにした同梱codecで11種類（FLAC/MP3/AAC in M4A/raw AAC/Ogg/Opus/ALAC/AIFFとAIF/MP4/WebM）の取込、24bit losslessの値一致・44.1 kHz monoの共有変換・原本bytes保持・取消後再試行、同梱Javaでの取込/chop/PAD/pattern/保存/再開/UndoRedo/16・24bit書出し、合成マイクから実presenter/host窓口を通した原曲録音（44.1 kHz floatの全sample保持、PAD・曲・24bit出力・autosave再開）、実libraryでの追加/明示選択/タイトルと元bytes保持/bundle往復/UndoRedo/PAD配置/24bit書出し/保存再開、実launcherの画面応答と通常終了・再起動2回、各起動で録音・出力と保存先を解放した後にだけ生成する確認ファイル、自動保存の編集内容と全音源hash一致を確認します。合成素材・一時profile・無音出力を使い、利用者データは読み書きしません。実音・実マイク・ファイル窓口の手操作・聴感は別の確認です。 全制作の合成TTS/分離modelと、同じpackageでの実codec・実モデル・日英の端末TTSは別のfixtureとして記録します。fresh packageの成功とインストール先の更新・bytes照合も分け、後者を実施するまではinstalled=falseを保持します。
 
 ```sh
 python3 scripts/run_mac_next_acceptance.py \
@@ -99,14 +99,14 @@ python3 scripts/run_mac_next_acceptance.py \
   --java-home "$JAVA_HOME"
 ```
 
-Windows の同等な配布検証は `scripts/run_windows_acceptance.py` を実 Windows の対話 desktop 上で実行します。Python 3.11+、PowerShell 7、隔離 Python 環境の `yt-dlp[default]==2026.8.19` が必要です。後者は既存 `scripts/acceptance/quickjs_offline.py` が同梱 QuickJS を実行するための、同 version の EJS adapter です。同梱 `yt-dlp.exe` 自体の version/hash は別に検査し、実 provider 接続は行いません。
+Windows の同等な配布検証は `scripts/run_windows_acceptance.py` を実 Windows の対話 desktop 上で実行します。Python 3.11+、PowerShell 7、隔離 Python 環境の `yt-dlp[default]==2026.12.12` が必要です。後者は既存 `scripts/acceptance/quickjs_offline.py` が同梱 QuickJS を実行するための、同 version の EJS adapter です。同梱 `yt-dlp.exe` 自体の version/hash は別に検査し、実 provider 接続は行いません。
 
 対象は `:desktop:packageWindowsLinkedPreview` が生成する `desktop/build/windows-linked-preview-app-image/ChopLab Preview` 一式です。旧 `DesktopAppKt` の Preview ZIP は NEXT の証拠に使えません。梱包する writer は、専用出力先に `Compress-Archive -Path 'desktop/build/windows-linked-preview-app-image/ChopLab Preview' -DestinationPath 'dist/ChopLab-windows-next.zip' -CompressionLevel Optimal` で ZIP を作り、元 CI の source revision と SHA-256 を取得します。検証する側はこの値を別途照合して指定します。script は ZIP bytes を照合しますが、自己申告の source revision から source provenance を生成しません。
 
 ```powershell
 # 先に隔離環境へ固定した adapter を導入する。実配布 tool は ZIP 内のものを使う。
 py -3 -m venv work/windows-acceptance-python
-& work/windows-acceptance-python/Scripts/python.exe -m pip install 'yt-dlp[default]==2026.8.19'
+& work/windows-acceptance-python/Scripts/python.exe -m pip install 'yt-dlp[default]==2026.12.12'
 & work/windows-acceptance-python/Scripts/python.exe scripts/run_windows_acceptance.py `
   --archive dist/ChopLab-windows-next.zip `
   --sha256 <independently-obtained-zip-sha256> --source-revision <full-ci-source-revision> `
@@ -120,7 +120,7 @@ py -3 -m venv work/windows-acceptance-python
 
 `acceptance.json` は check ごとに scope、PASS/FAIL/NOT_RUN、revision、ZIP hash と所要時間を残し、全体の `COMPLETED` は選択した手順の終了だけを示します。最終全機能通し・署名済み正式配布・provider・実音・Human GO へ昇格させません。ログと合成素材を含む run directory は私有の readback 用に保持し、公開前に対象を選んで既存 scanner を通します。既存版の installer は別の `scripts/test-install-windows-app.ps1` で隔離して確認し、この Preview harness から既存アプリを置換しません。
 
-全制作の公開入口 `com.choplab.desktop.next.NextWholeCreationSelfTest` は、既存5入口と合わせた全6入口の一意なclassをhelperで確認してから実行します。欠落・重複は `self-test-entrypoints=FAIL`、未実行の制作試験は `NOT_RUN` で停止し、全制作を省略して成功にする分岐は設けません。最終Windowsの全制作・通常終了再開は、公開sourceに束縛した同じZIPで確認します。source `60cabab2` の実行結果は[ROADMAP](ROADMAP.md)にartifact bytes/hashとsoftware受入の範囲を記録し、最新の必須CI/root統合は[PR220](https://github.com/dj-thank/choplab-sampler/pull/220)を参照します。installer・正式署名・物理音/Provider/Humanは個別判定です。
+全制作の公開入口 `com.choplab.desktop.next.NextWholeCreationSelfTest` は、既存5入口と合わせた全6入口の一意なclassをhelperで確認してから実行します。欠落・重複は `self-test-entrypoints=FAIL`、未実行の制作試験は `NOT_RUN` で停止し、全制作を省略して成功にする分岐は設けません。最終Windowsの全制作・通常終了再開は、公開sourceに束縛した同じZIPで確認します。source `60cabab2` の実行結果は[当時の検証記録](https://github.com/dj-thank/choplab-sampler/blob/a34547243b184439759a5e9ff30902c6a0a846f1/docs/ROADMAP.md?plain=1#L123-L131)にartifact bytes/hashとsoftware受入の範囲を記録し、当時の必須CIと統合経緯は[PR220](https://github.com/dj-thank/choplab-sampler/pull/220)を参照します。installer・正式署名・物理音/Provider/Humanは個別判定です。
 
 全制作は、SOURCE解析の明示テンポ適用/アタックchop→三連STEP/note repeat/BANKループ録音→WSOLA→歌詞/2take/punch/comp/guide→練習/pitch/coach→4stem→mix/FX・24bit WAV/stems/LRC→archiveとautosaveを新backendで再開→共有PCM解放、の9工程を順序どおりに確認します。15回の明示Undo/Redo、原音と全asset hash、再開後の同じ文書・同じ24bit出力、共有128MiB以内・終了PCM/lease0を要求します。Desktop入口とAndroidの `NextCreationProductionTest` は合成入力/マイク/clocked sink・決定的TTS/分離modelを使い、実voice/model・GUI・音声endpoint・provider・Humanの証拠にはしません。
 
@@ -129,6 +129,12 @@ Androidの全制作は、同一source/runtimeの縮小Previewとmatching test AP
 Androidの今回の受入条件はlargeHeapを使わない既定heap192MiB・engine共有PCM128MiBです。WAV/STEM ZIP/project archive等のfile SHA-256は64KiBの固定bufferで逐次計算し、全fileをheapへ展開して上限を増やす回避をしません。共有予算不足時の録音開始前拒否、loop取消、録音/job排他と遅着拒否でも文書・原音を保持し、終了後のPCMと所有tmpは0を確認します。旧hash計算のOOMは旧attemptの失敗として残し、修正pairの成功とは分けます。OOM・timeout・cleanup失敗をskipや成功へ変えません。実行したrevision・pair bytes・時刻・結果はROADMAPと私有receiptへ束縛します。
 
 ## 必須の振る舞い
+
+- `EditorSessionStartupTest` ではAndroidの起動処理を保留し、画面の終了や「戻る」が先になった場合、音声フォーカスの設定が失敗した場合にセッションが一度だけ解放されることを検査する。正常時はViewModelが終了処理を引き継ぐ。
+- `NextEditorDeviceTest` はデバッグ用のキャッシュにテストごとの保存先を作成する。通常の保存先では編集を開始しない。WAV取込後にCHOPの両端を変更し、2回のUndoで画面と文書の両方が戻ることを確認する。
+- 自動保存にPADを割り当てた曲を残し、再起動直後に自動再生やUndo項目がなく、最初の一打で出力が届くことを確認する。読み込みの遅延・取消・再試行、別の曲への切り替えも検査する。準備が終わるまでWAVの保存先選択を開かない。声の録音、ノートリピート、単一・複数のトラックに重ねたループについて、復元した曲と音声エンジンの版が一致してから書き出し、再起動前後のWAVがバイト単位で一致することを確認する。JVMでは合成出力のサンプルを、iPad Simulatorでは最初の再生要求と停止の応答を検証する。
+- CHOPの範囲を素早く続けて動かす場合、先行するドラッグの拒否後に後続の操作が適用されないことを確認する。長さの同じ原音へ切り替えたときに以前のフレーム数入力を適用できないことも確認する。
+- Macで保存先の選択中と書き出し中に全停止し、確定したファイルが完成することを確認する。書き出しの中止は指定の処理にのみ適用する。PAD演奏の追加に失敗した場合は終了を取り消し、再試行で1回だけ追加されることを確認する。
 
 - editing: 純reducer、plan/effect/commit/cancel、revision、Undo/Redo、busy/no-op、対象を固定した確認、stale job拒否。
 - persistence: roundtrip、hash/channel/frame、未知schema/重複/path/ZIP bomb/上限、atomic publish、中断/容量不足、復旧3世代とUndo資産保全。
@@ -150,7 +156,7 @@ ADBは一つの明示serialだけを対象にし、全connected device taskを�
 
 iPadOSは [ADR10](adr/ADR-0010-ipad-native-support.md) に従い、対象の所有iPad、対応Xcode/SDK、実機用bundle/profileと署名を確認してから導入する。Native compile、Simulator、実機導入、実音/録音/遅延、VoiceOver、人の制作通しを分ける。既存JVMのallocation計測やAndroid/Macの成功をiPadへ転用しない。ユーザーが端末を手元に持つことと、remoteから操作できることは別であり、必要な実機操作は本人の接続状況に合わせる。UDID・Team・個人素材や署名情報は私有領域で扱う。
 
-[Native基盤CI](../.github/workflows/ipad-native-foundation.yml) は実ARM64 Mac/Apple SDKでdevice用とSimulator用の共有frameworkをlinkし、選択したA16 Simulatorでengine/coreと画像・tap tempoの限定試験を行う。toolchain、実行済みXML、成功したframeworkのhash、失敗を含むoutcomeをsourceへ結び付ける。SimulatorのOSと所有端末の申告OSを区別し、missing/failure/error/skipを成功にしない。添付artifactは検証のtextだけで、アプリ本体や実機用IPAではない。
+[Apple CI](../.github/workflows/ipad-native-foundation.yml) はARM64 MacとApple SDKで共有frameworkをリンクします。Nativeテストに加え、SimulatorにUIKitアプリをインストールし、素材の取込、再生バッファ消費、SOURCE・HAND・曲の独立、24bit WAV書出し、保存後の再起動、原音のハッシュ、UndoとRedoを確認します。初回プロセスの生存と別プロセスでの再起動を確認し、古い結果の再利用を防ぎます。実機向け未署名ビルドとSimulatorの成果物から、所有端末の署名・録音・実音の合格は判断できません。
 
 既存の `config/choplab-review-avd.json` とemulator runnerは、対象AVD・source provenance・実test数・fatal/ANR・font/rotation復元を検査します。テストをcompileしただけでは実行済みになりません。emulator runnerがphysical serialを拒否する保護を保持してください。
 

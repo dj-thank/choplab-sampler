@@ -3,7 +3,7 @@ package com.choplab.desktop.next
 import com.choplab.jvm.LrcTextIO
 import com.choplab.ui.LyricFiles
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
 import java.nio.file.Path
@@ -17,12 +17,13 @@ internal class DesktopLyricFiles(private val choose: suspend (save: Boolean) -> 
     }
     override suspend fun exportLrc(text: String): Boolean {
         val chosen = choose(true) ?: return false
-        return withContext(Dispatchers.IO) {
+        // The picker can be dismissed during quit. After confirmation, its owner
+        // joins this short write and atomic replacement before closing the editor.
+        return withContext(NonCancellable + Dispatchers.IO) {
             val path = chosen.toAbsolutePath().normalize()
             val pending = Files.createTempFile(requireNotNull(path.parent), ".lyrics-", ".pending")
             try {
                 Files.newOutputStream(pending).use { LrcTextIO.write(it, text) }
-                ensureActive()
                 Files.move(pending, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                 true
             } finally { Files.deleteIfExists(pending) }

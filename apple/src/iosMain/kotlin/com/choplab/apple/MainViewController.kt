@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.window.ComposeUIViewController
 import com.choplab.core.Action
 import com.choplab.core.ai.GoogleLyricSession
@@ -63,18 +64,25 @@ fun MainViewController(): UIViewController {
             val state by presenter.state.collectAsState()
             val autoChop by presenter.autoChop.collectAsState()
             val patterns by presenter.stepPatterns.collectAsState()
+            val smoke = remember(host) { appAcceptanceMode() }
+            val laidOut = remember(smoke) { smoke?.let { CompletableDeferred<Unit>() } }
+            val editorModifier = if (laidOut == null) Modifier else Modifier.onGloballyPositioned { layout ->
+                if (layout.size.width > 0 && layout.size.height > 0 && !laidOut.isCompleted) laidOut.complete(Unit)
+            }
             LaunchedEffect(host) {
-                val token = NSProcessInfo.processInfo.environment["CHOPLAB_SIMULATOR_SMOKE_TOKEN"] as? String
-                if (token != null && token.length <= 64) {
+                if (smoke != null && laidOut != null) {
+                    val token = smoke.token
                     val ready = presenter.state.first { it.pads.size == 128 && it.status != ContinuousStatus.LOADING }
                     val driver = withTimeout(15_000) { host.engine.status.first { it.phase != DriverPhase.STARTING } }
+                    laidOut.await()
                     withFrameNanos { }
+                    val acceptance = withContext(Dispatchers.Default) { appAcceptanceReport() }
                     val receipt = buildJsonObject {
+                        put("editorLaidOut", true)
                         put("token", token); put("stage", ready.stage.name); put("padCount", ready.pads.size)
                         put("schemaVersion", ProjectLimits.SCHEMA); put("outputAttached", host.engine.snapshot().outputAttached)
                         put("driverPhase", driver.phase.name); put("driverFault", driver.fault.name)
                         host.engine.lastOutputCapability()?.let { put("audioCapability", it.json()) }
-                        val acceptance = appAcceptanceReport()
                         put("livePlayback", acceptance?.get("livePlayback")?.jsonPrimitive?.content ?: "not-exercised")
                         acceptance?.let { put("studioAcceptance", it) }
                         put("physicalSoundVerified", false)
@@ -82,8 +90,8 @@ fun MainViewController(): UIViewController {
                     withContext(Dispatchers.Default) { writeFileAtomically(IosPaths.documents() + "/.simulator-smoke.json", receipt) }
                 }
             }
-            var refresh by remember { mutableLongStateOf(0L) }
-            LaunchedEffect(host) { while (isActive) { delay(33); host.studio.dispatch(Action.RefreshTransport); refresh++ } }
+            // The shared presenter owns transport polling. Playback cursors animate from the live readout.
+            val refresh by presenter.refreshKey.collectAsState()
             DisposableEffect(host) {
                 requireNotNull(owned).beforeShutdown = {
                     try { inception.close() } finally { try { presenter.close() } finally { ports.sourcePreview.close() } }
@@ -112,8 +120,8 @@ fun MainViewController(): UIViewController {
                     if (action == ContinuousEditorAction.StopAll) scope.launch { inception.stop() }
                     presenter.onAction(action)
                 }, presenter::readout, refresh,
-                    modifier = Modifier.weight(1f), diagnostics = presenter::diagnostics, mixerReadout = presenter::readMixer,
-                    autoChop = autoChop, stepPatterns = patterns, inception = inception)
+                    modifier = editorModifier.weight(1f), diagnostics = presenter::diagnostics, mixerReadout = presenter::readMixer,
+                    autoChop = autoChop, stepPatterns = patterns, inception = inception, monitorPcmPages = false)
             }
         }
     }

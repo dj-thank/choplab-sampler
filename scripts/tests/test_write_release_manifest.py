@@ -40,12 +40,16 @@ class ReleaseManifestTest(unittest.TestCase):
             "build_number": 26,
             "tag": "v0.16.2",
             "commit": "a" * 40,
-            "repository": "dj-thank/choplab-sampler",
+            "repository": notices.REPOSITORY,
             "workflow_run_id": "123",
         }
         values.update(overrides)
         with patch.object(notices, "git", side_effect=committed_git):
             return write_manifest(**values)  # type: ignore[arg-type]
+
+    def test_rejects_another_repository_even_if_artifact_hashes_match(self) -> None:
+        with self.assertRaisesRegex(ValueError, "source notice repository"):
+            self.write(repository="other-owner/other-repository")
 
     def test_writes_sorted_hash_bound_assets(self) -> None:
         payload = self.write()

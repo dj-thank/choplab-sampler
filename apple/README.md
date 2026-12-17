@@ -36,7 +36,7 @@ python3 scripts/check_repo.py
 ```
 
 `desktopTest` は共通 WAV/予算・起動時資源回収の単体試験です。Apple API・実アプリの成功を証明しません。
-Apple の確認には ARM64 Mac、対応 Xcode/iOS SDK と iPad Simulator が必要です。
+Apple の確認には ARM64 Mac、対応 Xcode/iOS SDK と iPad Simulator が必要です。Xcode は [gradle.properties](../gradle.properties) の版番号とビルド番号からInfo.plist を生成します。Simulator用・実機用の両方で、完成したアプリの値と照合します。Compose 1.11.1 はiPadでも起動後に [Info.plist の設定を検査します](https://github.com/JetBrains/compose-multiplatform-core/blob/v1.11.1/compose/ui/ui/src/iosMain/kotlin/androidx/compose/ui/uikit/PlistSanityCheck.ios.kt#L29-L50)。`CADisableMinimumFrameDurationOnPhone` は真偽値の `true` を指定し、生成時とパッケージ検査時に確認します。
 
 ```sh
 ./gradlew --no-daemon --max-workers=1 --console=plain -PchoplabIosPreview=true \
@@ -52,8 +52,11 @@ python3 apple/scripts/build_device.py
 `.github/workflows/ipad-native-foundation.yml` は共有 Native 試験に加え、
 このアプリの unsigned Simulator build、install、画面構成後の起動/再起動 readback、
 ARM64/iOS Simulator identity と Compose リソース、package bytes/hash を検査します。
-`dist/ipad-native-foundation-evidence/outcomes.json` と `app-results.json` を両方確認します。
-失敗時の artifact の存在や、共有 framework 試験だけをアプリの成功とは扱いません。
+CI は2台のMacで検証します。最初のMacでネイティブテストと両方のアプリのビルドを実行し、2台目のMacで同じコミットとSimulator用ZIPのSHA-256を確認します。別のビルドは使いません。展開時にパス、ファイル形式、実行権限を検査し、アプリ内のライセンスと版番号をもう一度照合します。
+
+- `choplab-ipad-native-foundation-evidence` の `outcomes.json` と `native-results.json` でビルドとテストを確認します。
+- `choplab-ipad-simulator-evidence` の `outcomes.json` と `app-results.json` で実際の起動と制作結果を確認します。ジョブ間の転送用ZIPに実行確認は含まれません。成功後のアプリは `choplab-ipad-simulator-app` にあります。
+CIではアプリのインストール後、起動前にシミュレーターの表示とメモリ負荷を確認します。事前確認の画像は残しません。共有MacでのOS操作には `simctl launch` と `simctl terminate` の各コマンドで最大180秒を確保します。コマンドの時間切れは失敗とし、ジョブ内で再試行はしません。起動応答後の画面確認は90秒、終了応答後の旧プロセス消滅確認は30秒が上限です。アプリの起動記録には、編集領域の幅・高さが正になり、次のフレームが進んだことを含めます。初回の制作と原音を確認し、起動したアプリの終了を待ってから同じ保存先で再起動します。初回と再起動のそれぞれで画面表示後に10秒間、さらに復元した編集画面の取得前後と終了直前にもプロセスの生存を確認します。起動ごとの確認結果が書き出されない場合、プロセスが途中で消えた場合、前回の結果が残っているだけの場合は失敗します。画像の取得とプロセスの存在だけでは、画面内容や操作への応答は確認できません。ビルド時は `xcode-app.log`、起動や再開の失敗時は `simulator.log` で段階と経過時間を確認します。取得できた場合に限り、メモリ使用量と終了理由の分類を記録します。未署名の実機用ビルドは別に検査します。
 `AppleStorageTest` は合成左右音源の取込→chop→PAD→曲→24-bit WAV→保存→再開→新編集 Undo/Redo と
 破損・unknown schema・ZIP 不整合・quota・無出力・PCM 予算拒否を実行します。
 `AppleStudioFlowTest` は production の `IosBackend` と `Studio` actor を起動し、
@@ -78,7 +81,7 @@ CI の `ChopLab-iPad-Simulator.zip` は実機へ導入できる IPA ではあり
 `ChopLab-iPad-Unsigned-Device.zip` は arm64/iPhoneOS 向け `.app` の build・構造・hash を確認した成果物です。
 署名・provisioning・実機導入を含まないため、その zip も直接 iPad へインストールできません。
 `device-app-results.json` の source revision を使い、ARM64 Mac、iPhoneOS SDK を含む Xcode、
-JDK 21、Android SDK platform `android-37.0` / build-tools `36.0.0` を準備します。
+JDK 21、Android SDK platform `android-37.1` / build-tools `36.0.0` を準備します。
 `JAVA_HOME` と `ANDROID_HOME` を設定してから、repository root で次を実行すれば未署名 build を再現できます。
 
 ```sh

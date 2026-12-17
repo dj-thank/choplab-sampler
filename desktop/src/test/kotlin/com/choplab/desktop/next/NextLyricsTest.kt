@@ -12,6 +12,29 @@ import kotlin.test.*
 
 /** Actual shared presenter, native-host text adapter, EngineCore, archives and autosave; synthetic sound only. */
 class NextLyricsTest {
+    @Test fun closingCancelsAnOpenLyricPickerButFinishesAnAlreadyConfirmedWrite() = runBlocking<Unit> {
+        val directory = Files.createTempDirectory("next-lyric-quit-")
+        val output = directory.resolve("export.lrc")
+        val text = "[00:00.000]歌おう\n"
+        try {
+            Files.writeString(output, "previous")
+            val waiting = DesktopLyricFiles { awaitCancellation() }
+            val open = launch(start = CoroutineStart.UNDISPATCHED) { waiting.exportLrc(text) }
+            open.cancelAndJoin()
+            assertEquals("previous", Files.readString(output))
+            val accepted = DesktopLyricFiles {
+                // Simulate quit precisely as the native picker hands back the path.
+                currentCoroutineContext().job.cancel()
+                output
+            }
+            val writing = launch { accepted.exportLrc(text) }
+            writing.join()
+            assertTrue(writing.isCancelled)
+            assertEquals(text, Files.readString(output))
+            assertEquals(1L, Files.list(directory).use { it.count() })
+        } finally { directory.toFile().deleteRecursively() }
+    }
+
     @Test fun lyricsRoundTripThroughProductionWithoutInterruptingThePlayingPad() = runBlocking<Unit> {
         val directory = Files.createTempDirectory("next-lyrics-")
         val profile = directory.resolve("profile")

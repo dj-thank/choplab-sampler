@@ -55,14 +55,15 @@ class SourceNoticesTest(unittest.TestCase):
         index = self.stage(require_committed=True)
         self.assertEqual(b"existing native bytes", native.read_bytes())
         self.assertEqual((ROOT / "NOTICE.md").read_bytes(), (self.output / "NOTICE.md").read_bytes())
-        for name in ("LICENSE", "licenses/onnxruntime-LICENSE.txt", "licenses/quickjs-LICENSE.txt"):
+        for name in ("LICENSE", "licenses/onnxruntime-LICENSE.txt", "licenses/quickjs-LICENSE.txt",
+                     "licenses/node-v24.24.0-LICENSE.txt", "licenses/yt-dlp-LICENSE.txt", "licenses/yt-dlp-THIRD-PARTY.txt"):
             self.assertEqual((ROOT / name).read_bytes(), (self.output / name).read_bytes())
         nio = (self.output / notices.NIO_LICENSE).read_bytes()
         self.assertEqual(1491, len(nio))
         self.assertEqual("68834f116f8ff545f05d14753357b620748156d60ee36b26beab4cb3f317efe4", notices.digest(nio))
         self.assertTrue((self.output / "docs/RELEASE.md").is_file())
         release = (self.output / "docs/RELEASE.md").read_text()
-        self.assertIn(f"https://github.com/dj-thank/choplab-sampler/blob/{REVISION}/docs/ROADMAP.md", release)
+        self.assertIn(f"https://github.com/{notices.REPOSITORY}/blob/{REVISION}/docs/ROADMAP.md", release)
         self.assertNotIn("](ROADMAP.md)", release)
         self.assertFalse(index["sourcePublicationVerified"])
         self.assertFalse(index["publicPass"])
@@ -106,7 +107,9 @@ class SourceNoticesTest(unittest.TestCase):
         self.assertIn("原source bytesは無改変", (self.output / notices.README).read_text())
         self.assertIn("再build用の元 `.py`", (self.output / notices.README).read_text())
         with zipfile.ZipFile(self.archive) as archive:
-            self.assertEqual(42, len(archive.namelist()))
+            self.assertEqual(49, len(archive.namelist()))
+            for name in ("mac-media-tool-files-20261217.txt", "mac-media-source-review-20261217.json"):
+                self.assertEqual((ROOT / "config" / name).read_bytes(), archive.read("source-notices/config/" + name))
             self.assertIn("source-notices/config/nio-configuration-source-class-map-20261025.json", archive.namelist())
             self.assertIn("source-notices/config/nio-source-class-map-20261025.json", archive.namelist())
             self.assertIn("source-notices/licenses/r8-verification-BSD.txt", archive.namelist())

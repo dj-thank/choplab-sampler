@@ -2,6 +2,9 @@
     <string name="next_app_name">Earth Song NEXT</string>
     <string name="next_loading">Opening the editor…</string>
     <string name="next_start_failed">The editor could not start. Your saved work was kept. Restart the app, or free some storage space and try again.</string>
+    <string name="next_close_writing">Wait for saving or exporting to finish, then press Back again.</string>
+    <string name="next_close_take_title">Recording not saved</string>
+    <string name="next_close_take_message">Closing now may lose your recording and unsaved edits. Close anyway?</string>
     <string name="next_close_title">Autosave failed</string>
     <string name="next_close_message">Closing now loses the changes made after the last successful autosave. Close anyway?</string>
     <string name="next_close_confirm">Close</string>

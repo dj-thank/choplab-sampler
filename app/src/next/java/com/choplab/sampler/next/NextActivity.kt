@@ -101,11 +101,11 @@ class NextActivity : ComponentActivity() {
             }
             question?.let { pending ->
                 AlertDialog(
-                    onDismissRequest = { pending.complete(false) },
-                    title = { Text(stringResource(R.string.next_close_title)) },
-                    text = { Text(stringResource(R.string.next_close_message)) },
-                    confirmButton = { TextButton({ pending.complete(true) }) { Text(stringResource(R.string.next_close_confirm)) } },
-                    dismissButton = { TextButton({ pending.complete(false) }) { Text(stringResource(R.string.next_close_cancel)) } },
+                    onDismissRequest = { pending.answer.complete(false) },
+                    title = { Text(stringResource(if (pending.unsavedTake) R.string.next_close_take_title else R.string.next_close_title)) },
+                    text = { Text(stringResource(if (pending.unsavedTake) R.string.next_close_take_message else R.string.next_close_message)) },
+                    confirmButton = { TextButton({ pending.answer.complete(true) }) { Text(stringResource(R.string.next_close_confirm)) } },
+                    dismissButton = { TextButton({ pending.answer.complete(false) }) { Text(stringResource(R.string.next_close_cancel)) } },
                 )
             }
         }

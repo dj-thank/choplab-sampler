@@ -217,7 +217,8 @@ private data class KitQuestion(val kitId: String, val bank: List<Pad>, val repla
 /** Owned stopped take; the host keeps bytes until this context is acknowledged or explicitly discarded. */
 private data class PendingRecording(val system: Boolean = false, val voice: VoiceRecording? = null,
     val full: Boolean = false, val interrupted: Boolean = false, val applied: Boolean = false,
-    val punch: PendingPunch? = null)
+    val punch: PendingPunch? = null, val pass: PendingPass? = null)
+private data class PendingPass(val recording: HitRecording, val revision: Long, val grid: ContinuousGrid)
 private data class PendingPunch(val project: Project, val revision: Long, val request: VocalPunchRequest,
     val captured: VocalCapturedSession?, val alignment: RecordingAlignment)
 
@@ -227,6 +228,7 @@ private data class RecordingEstimateRequest(val voiceSeconds: Int, val systemSec
 private data class PendingProjectOpen(val location: Location, val revision: Long)
 
 private data class EditorView(
+    val sourceRangeRejections: Long = 0,
     val assetWaveforms: Map<String, WaveformLoadState> = emptyMap(),
     val pendingOutput: Pair<Operation, Location>? = null,
     val completedOutput: Pair<String, Location>? = null,
@@ -316,11 +318,6 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
     @Volatile private var closingRequested = false
     @Volatile private var sourceOpeningCancelled = false
     @Volatile private var voiceOpeningCancelled = false
-    /**
-     * Notices already received as the answer to this presenter's own requests. The studio also posts each on its notice
-     * flow, collected on another coroutine, where the copy can arrive after a newer message; those copies are skipped.
-     */
-    private val answeredNotices = MutableStateFlow<List<Notice>>(emptyList())
     /** The hand on the scratch platter, if any, and the loop that passes its moves on. */
     @Volatile private var grip: ScratchGrip? = null
     private var pump: Job? = null
@@ -498,20 +495,13 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         }
         jobs.launch { studio.document.collect { serialized.withLock { mixerEditor.documentChanged() } } }
         // Subscribe before a host can dispatch its first Open. SharedFlow has no replay for late subscribers.
-        jobs.launch(start = CoroutineStart.UNDISPATCHED) { studio.notices.collect { notice ->
-            if (view.value.openingProject && notice == Notice.Completed(Operation.OPEN)) {
+        jobs.launch(start = CoroutineStart.UNDISPATCHED) { studio.announcements.collect { notice ->
+            if (view.value.openingProject && (notice == Notice.Completed(Operation.OPEN) || notice is Notice.Rescued)) {
                 view.update { it.copy(openingProject = false, clip = null, track = null) }
                 jobs.launch { serialized.withLock { loopModes.clear() } }
             } else if (notice == Notice.Failed(Operation.OPEN) || notice == Notice.Cancelled(Operation.OPEN)) {
                 view.update { it.copy(openingProject = false) }
             }
-            var answered = false
-            answeredNotices.update { list ->
-                val at = list.indexOfFirst { it === notice }
-                answered = at >= 0
-                if (at >= 0) list.filterIndexed { index, _ -> index != at } else list
-            }
-            if (answered) return@collect
             val pending = view.value.pendingOutput
             if (pending != null) {
                 if (notice == Notice.Completed(pending.first)) {
@@ -583,9 +573,17 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
     fun diagnostics(): ContinuousDiagnostics? = ports.diagnostics()
     /** A host interruption cancels offline separation without waiting for a native worker or the action lock. */
     fun cancelFourStemPreparation() { separation.value?.cancel() }
+    private fun discardRejectedRange(action: ContinuousEditorAction) {
+        if (action is ContinuousEditorAction.SetSourceRange) {
+            view.update { it.copy(sourceRangeRejections = it.sourceRangeRejections + 1) }
+        }
+    }
+
     fun onAction(action: ContinuousEditorAction) {
-        if (closingRequested) return
-        if (sourcePreviewBlocked(action)) return
+        if (closingRequested || sourcePreviewBlocked(action)) {
+            discardRejectedRange(action)
+            return
+        }
         if (action == ContinuousEditorAction.StopAll) online.value?.cancelPendingApply()
         if (action == ContinuousEditorAction.CloseVocalPractice) practice.value?.close()
         if (action == ContinuousEditorAction.StopAll) practice.value?.stop()
@@ -596,7 +594,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         if (endsScratch(action)) cancelScratchOpening()
         // Stop must not wait behind an import, decode or preparation that is ahead of it in the queue.
         if (interrupts(action)) jobs.launch { interrupt(action) }
-        queue.trySend(action)
+        if (queue.trySend(action).isFailure) discardRejectedRange(action)
     }
 
     private fun interrupts(action: ContinuousEditorAction) = action == ContinuousEditorAction.StopOriginal ||
@@ -604,9 +602,9 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         action == ContinuousEditorAction.StopVoice || action == ContinuousEditorAction.DiscardVoice || action == ContinuousEditorAction.DiscardHits || action == ContinuousEditorAction.StopHits || action == ContinuousEditorAction.CancelLoopOverdub ||
         action == ContinuousEditorAction.StopAll || action == ContinuousEditorAction.StopSong || action == ContinuousEditorAction.PauseSong
     private suspend fun interrupt(action: ContinuousEditorAction) {
-        // A platform picker owns the serialized action while its window remains open. Stop the two audible
-        // transports now; the queued StopAll will reconcile the rest when the picker returns. Keep the picker.
-        if (action == ContinuousEditorAction.StopAll && platformPickerOpen) {
+        // A picker and the save before switching projects can both hold the edit lock.
+        // Silence the transports now. Let the queued action reconcile the rest later.
+        if (action == ContinuousEditorAction.StopAll && (platformPickerOpen || studio.work.value.operation == Operation.SAVE)) {
             val songStopped = studio.dispatch(Action.Stop).accepted
             val sourceStopped = !ports.originalAvailable || ports.stopOriginal()
             view.update { it.copy(playingPads = if (songStopped) emptySet() else it.playingPads,
@@ -633,10 +631,16 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             sourcePreview?.state?.value?.ownsSource != true) ports.cancelOriginalPreparation()
         // Nothing else runs while a take is added, and cancelling that edit would lose the take.
         if (action != ContinuousEditorAction.StopOriginal && !finishingTake &&
-            !(view.value.punchRecording && ports.vocalPunch?.progress?.value?.phase in setOf(PunchPhase.SAVING, PunchPhase.IDLE))) studio.dispatch(Action.CancelWork)
+            !(view.value.punchRecording && ports.vocalPunch?.progress?.value?.phase in setOf(PunchPhase.SAVING, PunchPhase.IDLE))) studio.dispatch(Action.InterruptPlaybackWork)
     }
 
     suspend fun dispatch(action: ContinuousEditorAction): Boolean {
+        val accepted = performAction(action)
+        if (!accepted) discardRejectedRange(action)
+        return accepted
+    }
+
+    private suspend fun performAction(action: ContinuousEditorAction): Boolean {
         if (closingRequested) return false
         if (action == ContinuousEditorAction.OpenProject || action is ContinuousEditorAction.OpenProjectFile ||
             action is ContinuousEditorAction.ConfirmOpenProject || action == ContinuousEditorAction.NewProject ||
@@ -709,10 +713,29 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         if (interrupts(action)) interrupt(action)
         return serialized.withLock {
         if (closingRequested) return@withLock false
+        // A rejected PAD pass is in memory. Keep its document and routes stable
+        // until it can be placed or the user explicitly discards the pass.
+        if (view.value.pendingRecording?.pass != null) when (action) {
+            ContinuousEditorAction.RetryRecordingSave, ContinuousEditorAction.DiscardPendingRecording,
+            ContinuousEditorAction.SaveProject, ContinuousEditorAction.RevealCompletedOutput,
+            ContinuousEditorAction.StopAll, ContinuousEditorAction.StopOriginal,
+            ContinuousEditorAction.StopSong, ContinuousEditorAction.PauseSong, ContinuousEditorAction.StopHits,
+            is ContinuousEditorAction.ReleasePad, is ContinuousEditorAction.EndHit, is ContinuousEditorAction.DropHit,
+            is ContinuousEditorAction.Navigate, is ContinuousEditorAction.ResizePanes, is ContinuousEditorAction.CopyDiagnostics -> Unit
+            else -> return@withLock false
+        }
+        // Only the owner of the edit lock can start a new recording. Arm cancellation
+        // before the first suspension, including preview restoration and transport reset.
+        when (action) {
+            ContinuousEditorAction.RecordVoice -> voiceOpeningCancelled = false
+            ContinuousEditorAction.RecordSource, ContinuousEditorAction.RecordSystemSource -> sourceOpeningCancelled = false
+            is ContinuousEditorAction.RecordLoopOverdub -> loopOpeningCancelled = false
+            else -> Unit
+        }
         try {
             // A stop that finds no take or pass (the song already ended it) leaves its message in place, and so does
             // letting go of a PAD, which a pass ending under a held finger sends.
-            if ((action != ContinuousEditorAction.StopVoice || view.value.voice != null) &&
+            if (action !is ContinuousEditorAction.CancelExport && (action != ContinuousEditorAction.StopVoice || view.value.voice != null) &&
                 (action != ContinuousEditorAction.StopHits || view.value.hits != null) && action !is ContinuousEditorAction.ReleasePad && action !is ContinuousEditorAction.EndHit &&
                 ((action !is ContinuousEditorAction.CaptureHit && action !is ContinuousEditorAction.DropHit) || view.value.hits != null) &&
                 (action != ContinuousEditorAction.StopSourceRecording || view.value.recordingSource)) view.update { it.copy(status = null) }
@@ -831,6 +854,11 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 ContinuousEditorAction.SaveProject -> if (studio.work.value.jobId != null || studio.work.value.preparationId != null) { refusal = ContinuousStatus.BUSY; false } else withPlatformPicker { ports.chooseSave() }?.let { location ->
                     output(Operation.SAVE, location) { send(Action.Save(location)) }
                 } ?: cancelled()
+                is ContinuousEditorAction.CancelExport -> {
+                    // A delayed click after completion must leave the receipt untouched.
+                    studio.dispatch(Action.CancelExport(action.jobId))
+                    true
+                }
                 ContinuousEditorAction.ExportWav -> if (workBusy() || project.clips.isEmpty()) false else withPlatformPicker { ports.chooseExport(songFrames(project)) }?.let {
                     output(Operation.EXPORT, it.location) { send(Action.Export(it.copy(bits = view.value.exportBits, tailMode = exportTailMode()), PlaybackTarget.Arrangement())) }
                 } ?: cancelled()
@@ -858,7 +886,9 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 }
                 ContinuousEditorAction.ReloadAudio -> {
                     if (studio.work.value.jobId != null || studio.work.value.preparationId != null || finishingTake) false
-                    else {
+                    else if (studio.document.value.padAudioPending) {
+                        send(Action.SelectPlaybackTarget(studio.selection.value.playbackTarget))
+                    } else {
                         val sourceFrame = ports.readout().originalFrame
                         releaseHeld()
                         val stopped = send(Action.Stop)
@@ -960,7 +990,17 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 is ContinuousEditorAction.SetSongMonitorGain -> {
                     requireGain(action.gain); ports.setSongMonitorGain(action.gain).also { ok -> if (ok) view.update { it.copy(songGain = action.gain) } }
                 }
-                is ContinuousEditorAction.SetSourceRange -> edit(Intent.SetSourceRange(FrameRange(action.startFrame, action.endFrame)))
+                is ContinuousEditorAction.SetSourceRange -> {
+                    // Undo or a different edit can occupy the revision predicted for a rejected drag.
+                    // Compare its input against a single document snapshot, then fence the actor request.
+                    val document = studio.document.value
+                    val source = document.project.source
+                    val prior = action.predecessor
+                    val matches = prior == null || (action.expectedRevision == document.revision &&
+                        view.value.sourceRangeRejections == prior.rejections && source != null &&
+                        source.assetHash == prior.assetHash && source.range.start == prior.startFrame && source.range.end == prior.endFrame)
+                    matches && send(Action.Edit(Intent.SetSourceRange(FrameRange(action.startFrame, action.endFrame)), action.expectedRevision))
+                }
                 // The song key is part of the document (saved, one Undo per step); the backend plays the original at it.
                 is ContinuousEditorAction.SetOriginalPitch -> edit(Intent.SetSourcePitch(action.semitones.toDouble()))
                 ContinuousEditorAction.AutoChop -> openAutoChop()
@@ -1233,7 +1273,9 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 ContinuousEditorAction.DiscardPendingRecording -> {
                     val pending = pendingRecording()
                     if (pending?.applied == true) { refusal = ContinuousStatus.SAVE_FAILED; return@withLock false }
-                    if (pending?.system == true) ports.systemAudioCapture?.discard() else ports.discardVoice()
+                    if (pending?.pass == null) {
+                        if (pending?.system == true) ports.systemAudioCapture?.discard() else ports.discardVoice()
+                    }
                     view.update { it.copy(pendingRecording = null, status = ContinuousStatus.CANCELLED) }; true
                 }
                 ContinuousEditorAction.OpenScratch -> openScratch(project)
@@ -1947,10 +1989,15 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         releaseHeld(); if (!stopOriginal()) return false
         if (!send(Action.Stop)) return false
         letGoScratch()
-        sourceOpeningCancelled = false
+        if (closingRequested || sourceOpeningCancelled) { refusal = ContinuousStatus.CANCELLED; return false }
         openingSource = true
         view.update { it.copy(recordingSource = true, systemSource = system, startingSource = true, recordingInterruption = null, scratch = null, liveChop = null, playingPads = emptySet()) }
         try {
+            if (closingRequested || sourceOpeningCancelled) {
+                refusal = ContinuousStatus.CANCELLED
+                view.update { it.copy(recordingSource = false, systemSource = false) }
+                return false
+            }
             val error = if (system) when (requireNotNull(ports.systemAudioCapture).start(seconds)) {
                 SystemAudioCapture.Start.STARTED -> null
                 SystemAudioCapture.Start.NO_ROOM -> ContinuousStatus.VOICE_NO_ROOM
@@ -1966,9 +2013,9 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 VoiceStart.TIMEOUT -> ContinuousStatus.INPUT_TIMEOUT
                 VoiceStart.NO_ROOM -> ContinuousStatus.VOICE_NO_ROOM
             }
-            if (error != null || sourceOpeningCancelled) {
+            if (error != null || sourceOpeningCancelled || closingRequested) {
                 discardSource()
-                refusal = if (sourceOpeningCancelled) ContinuousStatus.CANCELLED else error
+                refusal = if (sourceOpeningCancelled || closingRequested) ContinuousStatus.CANCELLED else error
                 view.update { it.copy(recordingSource = false, systemSource = false) }
                 return false
             }
@@ -1981,7 +2028,10 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
     }
 
     private fun cancelSourceOpening() {
-        if (openingSource) { sourceOpeningCancelled = true; if (view.value.systemSource) ports.systemAudioCapture?.cancelOpening() else ports.cancelVoiceOpening() }
+        sourceOpeningCancelled = true
+        if (openingSource) {
+            if (view.value.systemSource) ports.systemAudioCapture?.cancelOpening() else ports.cancelVoiceOpening()
+        }
     }
     private suspend fun discardSource() {
         if (view.value.systemSource) ports.systemAudioCapture?.discard() else ports.discardVoice()
@@ -1997,6 +2047,13 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         view.update { it.copy(recordingSource = false, systemSource = false, pendingRecording = pending, recordingInterruption = reason, status = ContinuousStatus.SAVING) }
         return saveSource(pending)
     }
+    /** Even an empty or not-yet-cued input owns a device until the host can stop it. */
+    private suspend fun discardEmptyInput(system: Boolean = false): Boolean = try {
+        if (system) ports.systemAudioCapture?.discard() else ports.discardVoice()
+        true
+    } catch (cancel: CancellationException) { throw cancel }
+    catch (_: Exception) { false }
+
     private suspend fun saveSource(pending: PendingRecording): Boolean {
         if (pending.applied) return acknowledgeRecording(pending)
         val system = pending.system
@@ -2015,7 +2072,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { return report(ContinuousStatus.VOICE_NOT_SAVED, false) }
             ?: run {
-                if (system) ports.systemAudioCapture?.discard() else ports.discardVoice()
+                if (!discardEmptyInput(system)) return report(ContinuousStatus.VOICE_NOT_SAVED, false)
                 view.update { it.copy(pendingRecording = null) }
                 return report(if (system) ContinuousStatus.SYSTEM_EMPTY else ContinuousStatus.VOICE_EMPTY, true)
             }
@@ -2104,13 +2161,14 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         var recordingEnd = if (emptySong) seconds.toLong() * CONTINUOUS_TIMELINE_RATE else songFrames(project)
         var microphoneOpened = false
         var started = false
-        voiceOpeningCancelled = false
+        if (closingRequested || voiceOpeningCancelled) { refusal = ContinuousStatus.CANCELLED; return false }
         view.update { it.copy(startingVoice = true, recordingInterruption = null) }
         try {
             if (!recordingOutputReady() || (studio.transport.value.playing && !send(Action.Pause)) ||
                 !selectArrangement(if (emptySong) recordingEnd else 0)) return false
             val cue = ports.recordingCue
             if (cue == null && view.value.countInBars > 0) { refusal = ContinuousStatus.MIC_UNAVAILABLE; return false }
+            if (closingRequested || voiceOpeningCancelled) { refusal = ContinuousStatus.CANCELLED; return false }
             when (cue?.startArmedVoice(seconds) ?: ports.startVoice(seconds)) {
                 VoiceStart.STARTED -> microphoneOpened = true
                 VoiceStart.DENIED -> { refusal = ContinuousStatus.MIC_DENIED; return false }
@@ -2118,7 +2176,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 VoiceStart.TIMEOUT -> { refusal = ContinuousStatus.INPUT_TIMEOUT; return false }
                 VoiceStart.NO_ROOM -> { refusal = ContinuousStatus.VOICE_NO_ROOM; return false }
             }
-            if (voiceOpeningCancelled) { refusal = ContinuousStatus.CANCELLED; return false }
+            if (closingRequested || voiceOpeningCancelled) { refusal = ContinuousStatus.CANCELLED; return false }
             if (emptySong) ports.voiceInputReadout().limitMillis?.takeIf { it > 0 }?.let { limit ->
                 val actualEnd = minOf(recordingEnd, limit * CONTINUOUS_TIMELINE_RATE / 1000)
                 if (actualEnd != recordingEnd) {
@@ -2143,7 +2201,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 ports.cueVoice()
                 -1L
             }
-            if (voiceOpeningCancelled) { refusal = ContinuousStatus.CANCELLED; return false }
+            if (closingRequested || voiceOpeningCancelled) { refusal = ContinuousStatus.CANCELLED; return false }
             view.update { it.copy(voice = VoiceRecording(from, recordingEnd, outputDelay, emptySong, cueFrame)) }
             started = true
             return true
@@ -2180,7 +2238,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         }
         val timedOut = ports.recordingCue?.armingTimedOut() == true
         if (timedOut || (recording.cueFrame >= 0 && !recordingCueHasStarted(recording.cueFrame))) {
-            ports.discardVoice()
+            if (!discardEmptyInput()) return report(ContinuousStatus.VOICE_NOT_SAVED, false)
             return report(if (timedOut) ContinuousStatus.RECORDING_ARM_TIMEOUT else ContinuousStatus.RECORDING_CUE_CANCELLED, true)
         }
         val pending = PendingRecording(voice = recording, full = ports.voiceFull(), interrupted = ports.voiceInterrupted())
@@ -2202,7 +2260,11 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         val take = try { ports.stopVoice("VOICE $number") }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { return report(ContinuousStatus.VOICE_NOT_SAVED, false) }
-            ?: run { ports.discardVoice(); view.update { it.copy(pendingRecording = null) }; return report(ContinuousStatus.VOICE_EMPTY, true) }
+            ?: run {
+                if (!discardEmptyInput()) return report(ContinuousStatus.VOICE_NOT_SAVED, false)
+                view.update { it.copy(pendingRecording = null) }
+                return report(ContinuousStatus.VOICE_EMPTY, true)
+            }
         val asset = take.asset
         val rate = asset.sampleRate.toLong()
         // Take frames ahead of the song: cut from the clip's start, or (negative) how late the clip starts.
@@ -2255,7 +2317,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { return false }
                 }
-                val result = answered(studio.dispatch(Action.Edit(intent, expectedRevision ?: document.revision)))
+                val result = studio.dispatchForResult(Action.Edit(intent, expectedRevision ?: document.revision))
                 if (result.accepted) return true
                 if (result.notice !is Notice.Cancelled) return false
             }
@@ -2339,13 +2401,12 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
     private suspend fun startLoop(project: Project, bars: Int): Boolean {
         if (bars !in 1..8 || !ports.loopOverdubAvailable || bankPadBlock(view.value, studio.work.value) != null ||
             project.pads.none { it.assetHash != null }) return false
-        loopOpeningCancelled = false
         // Recheck after the action lock, then dismiss the proposal before exposing recording controls.
         if (vocal.value?.state?.value?.phase == VocalGuidePhase.APPLYING || !closeSourceAnalysis() ||
             !closeFourStems() || !closeVocalTakes() || !closeVocalPunch() || !closeOnline() || !stopSourcePreview()) return false
         closeLyricProposal(); closeStepPatterns(); closeVocalGuide()
         lyricEditor.dispatch(LyricAction.Close); bankPadEditor.dispatch(BankPadEditAction.Cancel)
-        if (loopOpeningCancelled || !recordingOutputReady()) return false
+        if (closingRequested || loopOpeningCancelled || !recordingOutputReady()) return false
         val revision = studio.document.value.revision
         val region = ContinuousClipEdits.barsFrames(studio.transport.value.sequenceFrame, project.tempo, bars)
         val length = region.last + 1 - region.first
@@ -2358,6 +2419,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         val grid = if (step == 0) intArrayOf() else (0..(bars * 3840 / step)).map {
             (ProgramCompiler.clipTickToFrame(firstTick + it.toLong() * step, project.tempo) - region.first).toInt()
         }.toIntArray()
+        if (closingRequested || loopOpeningCancelled) return false
         val capture = try { ports.createLoopOverdub(region.first, length.toInt(), grid, routes) }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
@@ -2367,7 +2429,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         try {
             if (loopOpeningCancelled || studio.document.value.revision != revision || !send(Action.Stop) ||
                 !selectArrangement(region.last + 1) || !send(Action.Seek(region.first)) || !recordingOutputReady() || loopOpeningCancelled) return false
-            if (!send(Action.StartLoopOverdub(capture.take))) return false
+            if (closingRequested || !send(Action.StartLoopOverdub(capture.take))) return false
             admitted = true
             view.update { it.copy(overdub = LoopRecording(capture, bars, revision, if (step == 0) null else firstTick)) }
             if (loopOpeningCancelled || !send(Action.CountInAndResume(view.value.countInBars))) return false
@@ -2517,17 +2579,24 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 (endFrame - active.outputDelayFrames - hit.timelineFrame).coerceIn(0L, hit.limitFrames.toLong()).toInt()) else hit
         }
         val recording = active.copy(played = played, pending = emptyMap())
+        val pass = PendingPass(recording, studio.document.value.revision, view.value.grid)
         view.update { it.copy(hits = null) }
+        return placeHitTake(pass)
+    }
+
+    private suspend fun placeHitTake(pass: PendingPass): Boolean {
+        val recording = pass.recording
         fun report(status: ContinuousStatus, ok: Boolean): Boolean {
             if (!ok) refusal = status
-            view.update { it.copy(status = status) }
+            view.update { it.copy(status = status, pendingRecording = if (ok) null else PendingRecording(pass = pass)) }
             return ok
         }
         if (recording.played.isEmpty()) return report(ContinuousStatus.HITS_EMPTY, true)
+        if (studio.document.value.revision != pass.revision) return report(ContinuousStatus.FAILED, false)
         // The song's end or a pause can end a pass outside any action: whatever goes wrong is reported, never thrown.
         return try {
             val project = studio.document.value.project
-            // A transformed PAD that cannot be rendered leaves out its own hits, not the whole pass.
+            // Keep the complete pass on any render failure. Song capacity is handled separately below.
             val rendered = renderTransformed(project, recording.played.filterNot { it.performed }.map { it.padId })
             val performances = mutableMapOf<ContinuousHit, Asset>()
             var resident = (ProgramCompiler.residentBudgetBytes(project) / 8) + rendered.values.sumOf { it.frames }
@@ -2550,33 +2619,33 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 performances[hit] = asset
                 if (project.assets.none { it.hash == asset.hash } && performances.values.count { it.hash == asset.hash } == 1) resident += asset.frames
             }
-            val refused = refusal
-            val playable = recording.played.filter {
-                if (it.performed) it in performances else !ContinuousClipEdits.transformed(project.pads[it.padId]) || it.padId in rendered
-            }.sortedBy { it.timelineFrame }
+            if (recording.played.any {
+                if (it.performed) it !in performances else ContinuousClipEdits.transformed(project.pads[it.padId]) && it.padId !in rendered
+            }) return report(refusal ?: ContinuousStatus.PLACE_FAILED, false)
+            val playable = recording.played.sortedBy { it.timelineFrame }
             fun plan(count: Int) = try {
-                ContinuousClipEdits.intent(project, ContinuousEditorAction.PlaceHits(playable.take(count)), ::freshId, rendered, view.value.grid, performances)
+                ContinuousClipEdits.intent(project, ContinuousEditorAction.PlaceHits(playable.take(count)), ::freshId, rendered, pass.grid, performances)
             } catch (_: ContinuousClipEdits.SongFull) { null }
             // What the song cannot take is left out from the end: the longest start of the pass that fits goes on.
             var fits = 0
-            var intent: Intent.SetArrangement? = null
-            if (playable.isNotEmpty()) {
-                intent = plan(playable.size)
-                if (intent != null) fits = playable.size else {
-                    var tooMany = playable.size
-                    while (tooMany - fits > 1) {
-                        val middle = (fits + tooMany) / 2
-                        plan(middle)?.let { intent = it; fits = middle } ?: run { tooMany = middle }
-                    }
+            var intent = plan(playable.size)
+            if (intent != null) fits = playable.size else {
+                var tooMany = playable.size
+                while (tooMany - fits > 1) {
+                    val middle = (fits + tooMany) / 2
+                    plan(middle)?.let { intent = it; fits = middle } ?: run { tooMany = middle }
                 }
             }
             val placed = intent
             when {
-                placed == null -> report(if (playable.isEmpty()) refused ?: ContinuousStatus.PLACE_FAILED else ContinuousStatus.SONG_FULL, false)
+                placed == null -> report(ContinuousStatus.SONG_FULL, false)
+                // A quit dialog would hide a partial result. Keep the entire pass
+                // for a visible retry or discard instead of accepting a silent loss.
+                closingRequested && fits < recording.played.size -> report(ContinuousStatus.SONG_FULL, false)
                 // Played where the same sounds already start: nothing to add, and no Undo to promise.
                 placed.clips == project.clips -> report(ContinuousStatus.HITS_UNCHANGED, true)
                 // Added as a take is, so a stop pressed meanwhile cannot cancel it.
-                !addTake(placed) -> report(ContinuousStatus.FAILED, false)
+                !addTake(placed, pass.revision) -> report(ContinuousStatus.FAILED, false)
                 recording.overflow || fits < recording.played.size -> report(ContinuousStatus.HITS_PARTLY, true)
                 else -> report(ContinuousStatus.HITS_PLACED, true)
             }
@@ -2849,7 +2918,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         finishingTake = true
         try {
             repeat(3) {
-                val result = answered(studio.dispatch(Action.SelectPlaybackTarget(current.copy(minimumFrames = 0))))
+                val result = studio.dispatchForResult(Action.SelectPlaybackTarget(current.copy(minimumFrames = 0)))
                 if (result.accepted) return@withContext true
                 if (result.notice !is Notice.Cancelled) return@withContext false
             }
@@ -2865,7 +2934,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
     }
     private suspend fun recordingCueHasStarted(frame: Long): Boolean = send(Action.RefreshTransport) &&
         studio.transport.value.recordingStartedFrame == frame
-    private suspend fun send(action: Action): Boolean = answered(studio.dispatch(action)).let { result ->
+    private suspend fun send(action: Action): Boolean = studio.dispatchForResult(action).let { result ->
         if (!result.accepted) refusal = when (val notice = result.notice) {
             is Notice.Cancelled -> ContinuousStatus.CANCELLED
             is Notice.Failed -> failedStatus(notice.operation)
@@ -2873,11 +2942,6 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             else -> refusal
         }
         result.accepted
-    }
-    /** Remembers the notice answered to one of this presenter's own requests, so its later flow copy is skipped. */
-    private fun answered(result: ActionResult): ActionResult {
-        result.notice?.let { notice -> answeredNotices.update { (it + notice).takeLast(32) } }
-        return result
     }
     private fun failedStatus(operation: Operation) = when (operation) {
         Operation.IMPORT -> ContinuousStatus.IMPORT_FAILED
@@ -2911,6 +2975,32 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         view.update { it.copy(closing = true) }
         platformPicker?.cancelAndJoin()
     }
+    enum class QuitReadiness { READY, WRITING_FILE, RECORDING_UNSAVED }
+
+    /** An accepted Save or Export can outlive its picker and the serialized action.
+     * Closing the studio cancels those workers, even after a successful autosave.
+     * Check both sides of the recording barrier in case a picker just handed off its path.
+     */
+    suspend fun prepareForQuit(): QuitReadiness {
+        prepareToClose()
+        fun writingFile() = when (studio.work.value.operation) {
+            Operation.SAVE, Operation.EXPORT -> true
+            else -> false
+        }
+        if (writingFile()) return QuitReadiness.WRITING_FILE
+        val recorded = try { finishRecording() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) {
+                view.update { it.copy(status = ContinuousStatus.VOICE_NOT_SAVED) }
+                false
+            }
+        return when {
+            writingFile() -> QuitReadiness.WRITING_FILE
+            !recorded -> QuitReadiness.RECORDING_UNSAVED
+            else -> QuitReadiness.READY
+        }
+    }
+
     /** A failed final save can return to this same document, Undo history and picker services. */
     fun cancelClose() {
         closingRequested = false
@@ -2935,7 +3025,13 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         if (studio.work.value.jobId != null || studio.work.value.preparationId != null) return false
         val pending = pendingRecording() ?: return false
         view.update { it.copy(pendingRecording = pending, status = ContinuousStatus.SAVING) }
-        return when { pending.applied -> acknowledgeRecording(pending); pending.punch != null -> savePunch(pending); pending.voice == null -> saveSource(pending); else -> saveVoice(pending) }
+        return when {
+            pending.pass != null -> placeHitTake(pending.pass)
+            pending.applied -> acknowledgeRecording(pending)
+            pending.punch != null -> savePunch(pending)
+            pending.voice == null -> saveSource(pending)
+            else -> saveVoice(pending)
+        }
     }
     private suspend fun savePunch(pending: PendingRecording): Boolean {
         if (pending.applied) return acknowledgeRecording(pending)
@@ -3039,7 +3135,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             val location = withPlatformPicker { ports.chooseSave() } ?: return cancelled()
             if (studio.document.value.revision != before.revision || workBusy()) return false
             val saved = coroutineScope {
-                val terminal = async(start = CoroutineStart.UNDISPATCHED) { studio.notices.first { notice ->
+                val terminal = async(start = CoroutineStart.UNDISPATCHED) { studio.announcements.first { notice ->
                     notice == Notice.Completed(Operation.SAVE) || notice == Notice.Failed(Operation.SAVE) ||
                         notice == Notice.Cancelled(Operation.SAVE) || notice == Notice.StaleCompletion
                 } }
@@ -3299,14 +3395,23 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         if (v.vocalPreview) capabilities.removeAll(setOf(ContinuousCapability.ORIGINAL_PLAYBACK, ContinuousCapability.ORIGINAL_SEEK,
             ContinuousCapability.ORIGINAL_MONITOR_GAIN, ContinuousCapability.ORIGINAL_PITCH, ContinuousCapability.SOURCE_RANGE,
             ContinuousCapability.LIVE_CHOP, ContinuousCapability.SCRATCH, ContinuousCapability.RELOAD_AUDIO))
+        if (input.document.padAudioPending) {
+            capabilities.removeAll(setOf(ContinuousCapability.PAD_AUDITION, ContinuousCapability.PAD_LOOP,
+                ContinuousCapability.RECORD_HITS, ContinuousCapability.LOOP_OVERDUB, ContinuousCapability.NOTE_REPEAT))
+            if (selected.assetHash != null) capabilities.remove(ContinuousCapability.SCRATCH)
+        }
         val kitSounds = p.pads.map { pad -> pad.assetHash?.let { DrumKits.identify(p.asset(it)) } }
         return ContinuousEditorState(stage = v.stage, projectTitle = p.title, documentRevision = input.document.revision, newProjectRevision = v.newProjectRevision, openProjectRevision = v.pendingProjectOpen?.revision, closing = v.closing, original = source,
+            sourceRangeRejections = v.sourceRangeRejections,
+            padAudioNeedsReload = input.document.padAudioPending && !busy,
             pendingRecording = v.pendingRecording != null || hasPendingInput(), pendingRecordingApplied = pendingRecording()?.applied == true,
+            pendingPadPass = v.pendingRecording?.pass != null,
             pendingRecordingCanRecoverSource = v.pendingRecording?.punch?.let { it.project != p || it.revision != input.document.revision } == true,
             assetWaveforms = v.assetWaveforms, assetWaveformNames = p.assets.associate { it.hash to it.name }, recordingPunch = v.punchRecording,
             recordingInterruption = v.recordingInterruption,
             voiceRecordingEstimateMillis = v.voiceEstimateMillis, systemRecordingEstimateMillis = v.systemEstimateMillis,
             exportBits = v.exportBits, exportTail = v.exportTail, stemProgress = input.work.stemProgress,
+            exportJobId = input.work.jobId?.takeIf { input.work.operation == Operation.EXPORT },
             completedOutputName = v.completedOutput?.first,
             originalPlaying = v.originalPlaying && !v.vocalPreview, vocalPreview = v.vocalPreview, liveChopping = v.liveChop != null, liveChopTiming = v.liveTiming, recordingVoice = v.voice != null,
             startingVoiceRecording = v.startingVoice, recordingHits = v.hits != null || v.overdub != null, loopOverdubBars = v.overdub?.bars ?: 0,

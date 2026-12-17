@@ -4,6 +4,8 @@ import com.choplab.core.ProgramCompiler
 import com.choplab.core.model.*
 import com.choplab.engine.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import java.io.*
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
@@ -118,6 +120,28 @@ class CacheAndStreamingTest {
                 assertEquals(7, it.pcm.frameCount)
             }
         }
+    }
+
+    @Test fun closeBeforeQueuedDecodeStartsReleasesEveryWaiter() = runTest {
+        val cache = PcmAssetCache(dispatcher = StandardTestDispatcher(testScheduler))
+        var decoded = 0
+        val waiters = List(4) {
+            async(start = CoroutineStart.UNDISPATCHED) {
+                cache.acquire(metadata("a")) {
+                    decoded++
+                    PcmAsset.fromInterleaved(FloatArray(14)).acquire()
+                }
+            }
+        }
+        assertEquals(1, cache.statistics().pendingLoads)
+        // The decoder has been scheduled but has not had a turn. Its finally cannot run.
+        withTimeout(5_000) {
+            cache.shutdown()
+            waiters.joinAll()
+        }
+        assertTrue(waiters.all { it.isCancelled })
+        assertEquals(0, decoded)
+        assertEquals(PcmCacheStats(0L, 0, 0), cache.statistics())
     }
 
     @Test fun cancelledLoadCanBeRetriedAtThePendingCapacityLimit() = runBlocking {

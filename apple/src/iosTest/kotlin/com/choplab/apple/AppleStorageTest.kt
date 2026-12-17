@@ -4,6 +4,9 @@ import com.choplab.core.*
 import com.choplab.core.edit.*
 import com.choplab.core.model.*
 import com.choplab.core.persistence.ProjectJson
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
@@ -64,6 +67,38 @@ class AppleStorageTest {
         FileWriter("$autosaveRoot/autosave.0.json", exclusive = false).use { it.write(byteArrayOf(1)); it.syncAndClose() }
         assertEquals(3L, autosave.recover()?.revision)
     }
+    @Test fun staleEditorCannotConfirmOrReplaceANewerAutosave() {
+        val store = IosAssetStore(directory())
+        val root = directory()
+        val first = IosAutosave(root, store)
+        val old = Project(title = "First")
+        val newer = Project(title = "Second")
+        assertTrue(first.save(old, 10))
+        val second = IosAutosave(root, store)
+        assertEquals(10L, second.recover()?.revision)
+        assertTrue(second.save(newer, 11))
+        assertFalse(first.contains(old, 10))
+        assertFails { first.save(old, 10) }
+        assertFails { first.save(old.copy(title = "Late"), 12) }
+        assertEquals(newer, first.recover()?.project)
+        assertFalse(first.save(newer, 11))
+        assertTrue(first.save(newer.copy(title = "After reload"), 12))
+    }
+    @Test fun reusedGenerationWithTheSameRevisionCannotAuthorizeAStaleWindow() {
+        val store = IosAssetStore(directory())
+        val root = directory()
+        val first = IosAutosave(root, store)
+        assertTrue(first.save(Project(title = "Base"), 1))
+        assertTrue(first.save(Project(title = "Missing"), 2))
+        deleteFile("$root/autosave.1.json")
+        val second = IosAutosave(root, store)
+        assertEquals(1L, second.recover()?.revision)
+        val replacement = Project(title = "Replacement")
+        assertTrue(second.save(replacement, 2))
+        assertFalse(first.contains(replacement, 2))
+        assertFails { first.save(Project(title = "Late edit"), 3) }
+        assertEquals(replacement, first.recover()?.project)
+    }
     @Test fun unavailableOldAssetDoesNotResetAutosaveGeneration(): Unit = runBlocking {
         val store = IosAssetStore(directory())
         val (asset, bytes) = fixture()
@@ -97,12 +132,48 @@ class AppleStorageTest {
         val latest = Project(title = "Fresh edit 3")
         restarted.save(latest, 5)
         assertFalse(restarted.save(latest, 5))
+        assertFails { restarted.save(Project(title = "Conflicting request"), 5) }
         assertFails { restarted.save(Project(title = "Stale request"), 4) }
         val retained = listFiles(root).single { it.startsWith("retained-unreadable-") }
         assertContentEquals(brokenSlot, readFile("$root/$retained", ProjectJson.MAX_BYTES.toLong()))
         FileWriter(assetPath, exclusive = false).use { it.write(bytes); it.syncAndClose() }
         assertEquals(5L, IosAutosave(root, store).recover()?.revision)
     }
+    @Test fun firstEditAfterRecoveryAutosavesWithoutASecondActionOrFlush(): Unit = runBlocking {
+        val root = directory().also(::ensureDirectory)
+        val store = IosAutosave("$root/autosave", IosAssetStore("$root/assets"))
+        assertTrue(store.save(Project(title = "Previous"), 42))
+        val host = IosBackend.create(root) { AudioOutputOpen.disabled() }
+        try {
+            assertTrue(host.studio.dispatch(Action.Edit(Intent.Rename("Immediate"))).accepted)
+            withTimeout(10_000) { while (store.recover()?.revision != 43L) kotlinx.coroutines.delay(25) }
+            assertEquals("Immediate", store.recover()?.project?.title)
+            assertFalse(host.persistenceFailure.value)
+        } finally { host.shutdown(flush = false) }
+    }
+
+    @Test fun autosaveFailureStaysVisibleUntilTheEditIsDurable(): Unit = runBlocking {
+        val root = directory()
+        val host = IosBackend.create(root) { AudioOutputOpen.disabled() }
+        try {
+            withTimeout(10_000) { host.engine.status.first { it.phase == DriverPhase.EDITING_ONLY } }
+            host.flushAutosave()
+            val path = "$root/autosave"
+            val held = "$root/held-autosave"
+            renameReplacing(path, held)
+            try {
+                assertTrue(host.studio.dispatch(Action.Edit(Intent.Rename("Keep me"))).accepted)
+                withTimeout(10_000) { host.persistenceFailure.first { it } }
+                host.flushAutosave()
+                assertTrue(host.persistenceFailure.value)
+                assertEquals("Keep me", host.studio.document.value.project.title)
+            } finally { renameReplacing(held, path) }
+            host.flushAutosave()
+            assertFalse(host.persistenceFailure.value)
+            assertEquals("Keep me", IosAutosave(path, host.assets).recover()?.project?.title)
+        } finally { host.shutdown(flush = false) }
+    }
+
     @Test fun unknownSchemaAndUnknownZipEntryAreRejected() {
         val store = IosAssetStore(directory())
         val root = directory().also(::ensureDirectory)
@@ -139,6 +210,79 @@ class AppleStorageTest {
         pcm.close()
         assertEquals(0L, store.memory.usedBytes)
         assertContentEquals(bytes, store.read(asset))
+    }
+    @Test fun restoredPadsWaitForTheInitialRouteWithoutSpendingTheCommandDeadline(): Unit = runBlocking {
+        val root = directory().also(::ensureDirectory)
+        val store = IosAssetStore("$root/assets")
+        val (asset, bytes) = fixture()
+        store.write(asset, bytes)
+        val project = Project(assets = frozenListOf(asset), pads = (0..127).map { id ->
+            if (id == 0) Pad(id, asset.hash, FrameRange(0, asset.frames)) else Pad(id)
+        }.frozen())
+        assertTrue(IosAutosave("$root/autosave", store).save(project, 42))
+        for (cancel in listOf(false, true)) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val host = IosBackend.create(root) {
+                entered.complete(Unit)
+                runBlocking { withTimeout(15_000) { release.await() } }
+                AudioOutputOpen.disabled()
+            }
+            try {
+                withTimeout(10_000) { entered.await() }
+                assertTrue(host.studio.document.value.padAudioPending)
+                assertNotNull(host.studio.work.value.preparationId)
+                if (cancel) {
+                    // Cancelling a waiting preparation does not send any device command.
+                    assertTrue(withTimeout(1_000) { host.studio.dispatch(Action.CancelWork) }.accepted)
+                    assertNull(host.studio.work.value.preparationId)
+                } else {
+                    // Longer than Studio's two-second SwapProgram deadline.
+                    kotlinx.coroutines.delay(2_250)
+                    assertNotNull(host.studio.work.value.preparationId)
+                }
+                release.complete(Unit)
+                withTimeout(10_000) {
+                    host.engine.status.first { it.phase == DriverPhase.EDITING_ONLY }
+                    host.studio.work.first { it.preparationId == null }
+                }
+                assertEquals(cancel, host.studio.document.value.padAudioPending)
+                assertEquals(!cancel, host.engine.snapshot().programRevision == 42L)
+                assertEquals(project, host.studio.document.value.project)
+                assertEquals(42L, host.studio.document.value.revision)
+                assertFalse(host.studio.document.value.canUndo)
+                assertFalse(host.engine.snapshot().playing)
+            } finally {
+                release.complete(Unit)
+                host.shutdown(flush = false)
+            }
+            assertEquals(0L, host.pcm.memory.usedBytes)
+        }
+    }
+
+    @Test fun replacementStopDoesNotResetTheSilentEditor(): Unit = runBlocking {
+        val store = IosAssetStore(directory())
+        val pcm = IosPcmPort(store, store.memory)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val driver = IosEnginePort(ProgramCompiler(pcm), {
+            entered.complete(Unit)
+            runBlocking { withTimeout(15_000) { release.await() } }
+            AudioOutputOpen.disabled()
+        }, memory = store.memory)
+        try {
+            withTimeout(10_000) { entered.await() }
+            val future = async(start = CoroutineStart.UNDISPATCHED) { driver.apply(EngineCommand.Release(48_000, 100, 0)) }
+            val stop = async(start = CoroutineStart.UNDISPATCHED) { driver.apply(EngineCommand.Stop(256, 101)) }
+            val urgent = async(start = CoroutineStart.UNDISPATCHED) { driver.apply(EngineCommand.Stop(0, 102)) }
+            release.complete(Unit)
+            assertTrue(urgent.await())
+            assertFalse(stop.await())
+            assertFalse(future.await())
+            assertEquals(DriverStatus(DriverPhase.EDITING_ONLY, DriverFault.NO_OUTPUT, 1), driver.status.value)
+            assertTrue(driver.apply(EngineCommand.StopAll(driver.snapshot().frame, 103)))
+        } finally { release.complete(Unit); driver.close(); pcm.close() }
+        assertEquals(0L, store.memory.usedBytes)
     }
     @Test fun unavailableOutputRefusesPlaybackButAcknowledgesEditsAndStop(): Unit = runBlocking {
         val store = IosAssetStore(directory())
@@ -192,8 +336,8 @@ class AppleStorageTest {
         exporter.export(project, PlaybackTarget.Arrangement(), ExportRequest(output, 240, tailMode = ExportTailMode.EXACT))
         val wav = FileReader("$root/song.wav").use { IosWav.read(it.asInput()) }
         assertEquals(24, wav.info.bits); assertEquals(240L, wav.info.frames)
-        assertTrue(wav.samples.filterIndexed { i, _ -> i % 2 == 0 }.any { it > .01f })
-        assertTrue(wav.samples.filterIndexed { i, _ -> i % 2 == 1 }.any { it < -.01f })
+        assertTrue((wav.samples.indices step 2).any { wav.samples[it] > .01f })
+        assertTrue((1 until wav.samples.size step 2).any { wav.samples[it] < -.01f })
         val destination = files.register(HostFile("$root/song.choplab", "song.choplab"))
         val projects = IosProjectPort(store, files)
         projects.save(project, 3, destination)

@@ -1,5 +1,6 @@
 package com.choplab.jvm
 
+import com.choplab.core.model.Project
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -19,6 +20,21 @@ class AssetStagingRecoveryTest {
     private val roots = mutableListOf<Path>()
     private fun root() = Files.createTempDirectory("asset-recovery-").also(roots::add)
     @AfterTest fun cleanup() { roots.forEach { it.toFile().deleteRecursively() } }
+
+    @Test fun secondProcessCannotCommitToTheSameAutosaveGeneration() {
+        val root = root()
+        val saves = AutosaveStore(root.resolve("documents"), FileAssetStore(root.resolve("assets")))
+        assertTrue(saves.save(Project(title = "Original"), 1))
+        child(root, "document").use { child ->
+            child.awaitReady()
+            assertEquals("Original", saves.recover()?.project?.title)
+            assertFailsWith<IOException> { saves.save(Project(title = "Concurrent"), 2) }
+            child.finish()
+        }
+        assertFalse(saves.save(Project(title = "Stale"), 3))
+        assertEquals(Recovery(Project(title = "Other process"), 2, 1), saves.recover())
+        assertTrue(saves.save(Project(title = "After reload"), 3))
+    }
 
     @Test fun killedPublisherReleasesItsLeaseAndReclaimsQuotaBeforeRetry() {
         val root = root()
@@ -224,7 +240,8 @@ class AssetStagingRecoveryTest {
         // java.class.path). Bind each needed module/library to the actual classes under test.
         val urls = listOf(AssetStagingProcessFixture::class.java, FileAssetStore::class.java,
             com.choplab.core.model.Asset::class.java, com.choplab.engine.EngineFormat::class.java,
-            Unit::class.java, kotlinx.coroutines.Dispatchers::class.java, kotlinx.serialization.Serializable::class.java)
+            Unit::class.java, kotlinx.coroutines.Dispatchers::class.java, kotlinx.serialization.Serializable::class.java,
+            kotlinx.serialization.json.Json::class.java)
             .map { Paths.get(it.protectionDomain.codeSource.location.toURI()).toString() }.distinct()
         val executable = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
         val process = ProcessBuilder(Paths.get(System.getProperty("java.home"), "bin", executable).toString(),
@@ -283,7 +300,12 @@ object AssetStagingProcessFixture {
                 Thread.sleep(10)
             }
         }
-        if (mode == "adopt" || mode == "retain") {
+        if (mode == "document") {
+            val store = FileAssetStore(root.resolve("assets"))
+            val autosave = AutosaveStore(root.resolve("documents"), store) { awaitRelease() }
+            check(autosave.recover()?.revision == 1L)
+            check(autosave.save(Project(title = "Other process"), 2))
+        } else if (mode == "adopt" || mode == "retain") {
             val decoder = object : OriginalAudioDecoder {
                 override fun inspect(path: Path, hash: String, cancelled: () -> Boolean): WavInfo {
                     awaitRelease()

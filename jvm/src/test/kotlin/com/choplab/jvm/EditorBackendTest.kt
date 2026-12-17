@@ -343,9 +343,130 @@ class EditorBackendTest {
         } finally { first.shutdown() }
         val second = EditorBackend.create(profile, ::silentEngine, CountingFiles()::services)
         try {
+            waitUntil { second.studio.work.value.preparationId == null }
             assertEquals(saved.project, second.studio.document.value.project)
             assertEquals(saved.revision, second.studio.document.value.revision)
+            assertFalse(second.studio.document.value.padAudioPending)
+            assertFalse(second.studio.document.value.canUndo)
+            assertEquals(saved.revision, second.engine.snapshot().programRevision)
         } finally { second.shutdown() }
+
+        // On the first tap after a cold start, no intervening edit should be needed to hear PAD 1.
+        val heard = java.util.concurrent.atomic.AtomicBoolean(false)
+        val third = EditorBackend.create(profile, { compiler ->
+            StreamingEnginePort(compiler, { object : AudioSink {
+                override val encoding = SinkEncoding.FLOAT32
+                override fun write(bytes: ByteArray, offset: Int, length: Int): Int {
+                    if (!heard.get()) {
+                        for (index in offset until offset + length step 4) {
+                            val bits = (bytes[index].toInt() and 255) or ((bytes[index + 1].toInt() and 255) shl 8) or
+                                ((bytes[index + 2].toInt() and 255) shl 16) or (bytes[index + 3].toInt() shl 24)
+                            if (kotlin.math.abs(Float.fromBits(bits)) > .0001f) { heard.set(true); break }
+                        }
+                    }
+                    java.util.concurrent.locks.LockSupport.parkNanos(length.toLong() / 8 * 1_000_000_000L / 48_000)
+                    return length
+                }
+                override fun close() = Unit
+            } })
+        }, CountingFiles()::services)
+        try {
+            waitUntil { third.engine.status.value.phase == DriverPhase.ATTACHED && third.studio.work.value.preparationId == null }
+            assertFalse(third.studio.document.value.padAudioPending)
+            assertFalse(third.engine.snapshot().playing)
+            assertFalse(heard.get(), "Recovery must not start playback")
+            assertTrue(third.studio.dispatch(Action.Trigger(0)).accepted)
+            waitUntil { heard.get() }
+            assertEquals(saved.revision, third.studio.document.value.revision)
+            assertFalse(third.studio.document.value.canUndo)
+        } finally { third.shutdown(); dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun shutdownKeepsTheDecoderAliveUntilAnInterruptedImportReleasesItsFiles() = runBlocking<Unit> {
+        val dir = directory()
+        val entered = CompletableDeferred<Unit>()
+        val unwind = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val order = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val decoder = object : OriginalAudioDecoder {
+            override fun inspect(path: Path, hash: String, cancelled: () -> Boolean): WavInfo = error("Unexpected inspect")
+            override fun decode(path: Path, hash: String, cancelled: () -> Boolean): WavAudio = error("Unexpected decode")
+            override fun close() { order += "decoder" }
+        }
+        val backend = EditorBackend.create(dir, ::silentEngine, { assets, compiler ->
+            val files = CountingFiles().services(assets, compiler)
+            HostFileServices(object : ImportPort {
+                override suspend fun import(location: Location): Asset {
+                    entered.complete(Unit)
+                    try { awaitCancellation() }
+                    finally {
+                        unwind.complete(Unit)
+                        withContext(NonCancellable) { release.await() }
+                        order += "input"
+                    }
+                }
+            }, files.projects, files.exporter)
+        }, decoder)
+        var closing: Deferred<Unit>? = null
+        try {
+            assertTrue(backend.studio.dispatch(Action.Import(Location("synthetic"))).accepted)
+            withTimeout(5_000) { entered.await() }
+            val stop = async { backend.shutdown(flush = false) }
+            closing = stop
+            withTimeout(5_000) { unwind.await() }
+            // Keep the provider blocked beyond the grace period. Neither the device nor
+            // the editor should remain open and the decoder still belongs to the worker.
+            withTimeout(10_000) { stop.await() }
+            assertEquals(DriverPhase.CLOSED, backend.engine.status.value.phase)
+            assertTrue(order.isEmpty())
+            release.complete(Unit)
+            waitUntil { order.size == 2 }
+            assertEquals(listOf("input", "decoder"), order.toList())
+        } finally {
+            release.complete(Unit)
+            if (closing == null) backend.shutdown(flush = false) else closing.join()
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun firstEditAfterRecoveryAutosavesWithoutASecondActionOrFlush() = runBlocking<Unit> {
+        val profile = directory()
+        val store = AutosaveStore(profile.resolve("autosave"), FileAssetStore(profile.resolve("assets")))
+        assertTrue(store.save(Project(title = "Previous"), 42))
+        val backend = EditorBackend.create(profile, ::silentEngine, CountingFiles()::services)
+        try {
+            assertTrue(backend.studio.dispatch(Action.Edit(Intent.Rename("Immediate"))).accepted)
+            waitUntil { store.recover()?.revision == 43L }
+            assertEquals("Immediate", store.recover()?.project?.title)
+            assertFalse(backend.persistenceFailure.value)
+        } finally {
+            backend.shutdown(flush = false)
+            profile.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun aSupersededAutosaveCannotSilentlyCloseTheEditor() = runBlocking<Unit> {
+        val profile = directory()
+        val backend = EditorBackend.create(profile, ::silentEngine, CountingFiles()::services)
+        try {
+            backend.flushAutosave()
+            backend.flushAutosave()
+            assertFalse(backend.persistenceFailure.value)
+            val open = backend.studio.document.value
+            val other = AutosaveStore(profile.resolve("autosave"), backend.assets)
+            val newer = open.project.copy(title = "Newer session")
+            assertTrue(other.save(newer, open.revision + 1))
+            var asked = false
+            assertFalse(closeAfterAutosave({ backend.flushAutosave() }, { asked = true; false }) {
+                fail("The earlier document is still in a slot, but another session saved a newer one")
+            })
+            assertTrue(asked)
+            assertTrue(backend.persistenceFailure.value)
+            assertEquals(newer, other.recover()?.project)
+        } finally {
+            backend.shutdown(flush = false)
+            profile.toFile().deleteRecursively()
+        }
     }
 
     @Test fun failedCompositionClosesTheOutputItAlreadyStarted() {

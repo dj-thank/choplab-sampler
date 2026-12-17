@@ -14,12 +14,13 @@ import javax.swing.JTextArea
 import javax.swing.UIManager
 import javax.swing.SwingUtilities
 
-internal enum class NextStartupFailure { RECOVERY, ACCESS, STORAGE, OTHER }
+internal enum class NextStartupFailure { IN_USE, RECOVERY, ACCESS, STORAGE, OTHER }
 internal enum class NextStartupChoice { RETRY, SHOW_FOLDER, QUIT }
 
 internal fun nextStartupFailure(error: Exception): NextStartupFailure {
     val causes = generateSequence<Throwable>(error) { it.cause }.take(16).toList()
     return when {
+        causes.any { it is NextProfileInUse } -> NextStartupFailure.IN_USE
         causes.any { it is AutosaveRecoveryException } -> NextStartupFailure.RECOVERY
         causes.any { it is AccessDeniedException || it is SecurityException } -> NextStartupFailure.ACCESS
         causes.any { it is FileSystemException || it is java.io.IOException } -> NextStartupFailure.STORAGE
@@ -57,6 +58,7 @@ internal fun <T> startNextWithRecovery(directory: Path, create: () -> T): T? {
         getString(Res.string.next_startup_folder), getString(Res.string.next_startup_quit)) }
     return recoverNextStartup(create, choose = { failure ->
         val resource = when (failure) {
+            NextStartupFailure.IN_USE -> Res.string.next_startup_in_use
             NextStartupFailure.RECOVERY -> Res.string.next_startup_recovery
             NextStartupFailure.ACCESS -> Res.string.next_startup_access
             NextStartupFailure.STORAGE -> Res.string.next_startup_storage

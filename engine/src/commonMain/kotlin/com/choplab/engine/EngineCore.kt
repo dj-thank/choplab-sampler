@@ -171,15 +171,13 @@ class EngineCore(initialProgram: EngineProgram = EngineProgram.EMPTY, val config
             count = minOf(count, repeat.clock.framesUntilPulse().toLong().coerceAtLeast(1))
             if (repeat.remaining >= 0) count = minOf(count, repeat.remaining.toLong().coerceAtLeast(1))
         }
-        if (sequencePlaying) {
-            program.pattern?.takeIf { it.noteCount > 0 && program.arrangement == null }?.let {
+        val arrangement = if (sequencePlaying) program.arrangement else null
+        val next = arrangement?.firstClipAfter(sequenceFrame) ?: 0
+        if (arrangement != null) {
+            if (next < arrangement.clipCount) count = minOf(count, arrangement.clip(next).timelineStartFrame - sequenceFrame)
+        } else if (sequencePlaying) {
+            program.pattern?.takeIf { it.noteCount > 0 }?.let {
                 count = minOf(count, clock.framesUntil(sequenceCycle * it.lengthTicks + it.note(sequenceIndex).tick).coerceAtLeast(1))
-            }
-            program.arrangement?.let { arrangement ->
-                for (i in 0 until arrangement.clipCount) {
-                    val start = arrangement.clip(i).timelineStartFrame
-                    if (start > sequenceFrame) { count = minOf(count, start - sequenceFrame); break }
-                }
             }
         }
         val length = count.toInt()
@@ -189,10 +187,10 @@ class EngineCore(initialProgram: EngineProgram = EngineProgram.EMPTY, val config
                 windows.addAll(PcmWindow.pad(pad, voice.position, if (voice.scratch) voice.scratchStep else pad.step, length,
                     pad.mode == PlayMode.LOOP && !voice.scratch))
         }
-        if (sequencePlaying) program.arrangement?.let { arrangement ->
-            for (i in 0 until arrangement.clipCount) {
+        if (arrangement != null && arrangement.hasPagedClips) {
+            for (i in 0 until next) {
                 val clip = arrangement.clip(i)
-                if (clip.timelineStartFrame <= sequenceFrame && clip.timelineEndFrame > sequenceFrame && clip.asset.pages != null) {
+                if (clip.timelineEndFrame > sequenceFrame && clip.asset.pages != null) {
                     val from = (clip.sourceStartFrame + sequenceFrame - clip.timelineStartFrame).toInt()
                     windows.add(PcmWindow(clip.asset, from, minOf(clip.sourceEndFrame, from + length)))
                 }
@@ -872,7 +870,11 @@ class EngineCore(initialProgram: EngineProgram = EngineProgram.EMPTY, val config
                 else originalVoice.source?.asset
             if (asset != null) {
                 var exists = false
-                for (j in 0 until count) if (assetScratch[j] === asset) { exists = true; break }
+                // EngineProgram already stores each asset once. Only live voices may overlap it
+                // or each other after a program swap.
+                if (i >= candidate.assetCount) {
+                    for (j in 0 until count) if (assetScratch[j] === asset) { exists = true; break }
+                }
                 if (!exists) {
                     assetScratch[count++] = asset; bytes += asset.residentBytes
                     asset.pages?.let { pages ->

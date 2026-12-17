@@ -16,15 +16,24 @@ else
   warn "git is not installed"
 fi
 
-if command -v java >/dev/null 2>&1; then
-  JAVA_LINE="$(java -version 2>&1 | head -n 1)"
-  ok "java: $JAVA_LINE"
-  JAVA_MAJOR="$(java -version 2>&1 | awk -F[\".] '/version/ {print ($2==1?$3:$2); exit}')"
-  if [[ "$JAVA_MAJOR" != "21" ]]; then
-    warn "JDK 21 is recommended; detected major version ${JAVA_MAJOR:-unknown}"
+host="$(uname -s)"
+java_home="${JAVA_HOME:-}"
+if [[ "$host" == Darwin && -z "$java_home" ]]; then
+  java_home="$(/usr/libexec/java_home -v 21 2>/dev/null || true)"
+fi
+java_bin="${java_home:+$java_home/bin/}java"
+if command -v "$java_bin" >/dev/null 2>&1; then
+  java_line="$("$java_bin" -version 2>&1 | head -n 1)"
+  if [[ "$java_line" == *'version "21.'* || "$java_line" == *'version "21"'* ]]; then
+    ok "java: $java_line"
+  else
+    warn "Select JDK 21 in JAVA_HOME. Found: $java_line"
   fi
 else
-  warn "java is not installed; install JDK 21"
+  warn "Set JAVA_HOME to JDK 21"
+fi
+if [[ "$host" == Darwin ]]; then
+  if xcrun --find swiftc >/dev/null 2>&1; then ok "Swift compiler available"; else warn "Install Xcode Command Line Tools"; fi
 fi
 
 SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
@@ -35,7 +44,7 @@ fi
 if [[ -n "$SDK_ROOT" && -d "$SDK_ROOT" ]]; then
   ok "Android SDK: $SDK_ROOT"
   for pkg in \
-    "platforms/android-37.0" \
+    "platforms/android-37.1" \
     "build-tools/36.0.0" \
     "platform-tools"; do
     if [[ -e "$SDK_ROOT/$pkg" ]]; then ok "SDK component: $pkg"; else warn "missing SDK component: $pkg"; fi
@@ -64,4 +73,8 @@ else
   warn "not a Git repository"
 fi
 
-info "Run ./scripts/dev-setup.sh, then ./scripts/verify.sh when the Android SDK is ready."
+case "$host/$(uname -m)" in
+  Darwin/*) info "Launch NEXT with ./scripts/run_mac_next.sh. See desktop/README.md for Mac setup." ;;
+  Linux/x86_64) info "Run ./scripts/dev-setup.sh, then ./scripts/verify.sh when the Android SDK is ready." ;;
+  *) info "See CONTRIBUTING.md for platform setup and checks." ;;
+esac

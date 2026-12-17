@@ -1,0 +1,137 @@
+name: Verify independent ChopLab repository
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/clean-repository.yml'
+      - '.github/workflows/ci.yml'
+      - '.github/ISSUE_TEMPLATE/config.yml'
+      - 'README.md'
+      - 'gradle.properties'
+      - 'scripts/prepare_source_notices.py'
+      - 'scripts/export_clean_repository.py'
+      - 'scripts/create_choplab.sh'
+      - 'scripts/tests/test_clean_repository.py'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clean-choplab-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Restore and verify a single main from the Git bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Export only the committed tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest scripts.tests.test_clean_repository
+          python3 scripts/export_clean_repository.py --out "$RUNNER_TEMP/new-choplab"
+          cd "$RUNNER_TEMP/new-choplab"
+          sha256sum -c SHA256SUMS
+          bash -n create-choplab.sh
+          bash create-choplab.sh
+          if bash create-choplab.sh; then
+            echo "An existing checkout must never be replaced." >&2
+            exit 1
+          fi
+          cat repository.json
+      - name: Verify the restored repository and its source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/new-choplab/ChopLab"
+          test -z "$(git remote)"
+          test -z "$(git tag)"
+          test "$(git rev-list --count --all)" = 1
+          test "$(git branch --format='%(refname:short)')" = main
+          git fsck --full --strict
+          for file in gradlew scripts/*.sh scripts/acceptance/*.sh; do bash -n "$file"; done
+          if git grep -I -l -F 'dj-thank/choplab-sampler' -- '*.kt' '*.kts' '*.py' '*.yml' '*.sh' '*.ps1' '*.swift'; then
+            echo "Review remaining operational references to the original repository." >&2
+            exit 1
+          fi
+          python3 scripts/check_repo.py --history
+          python3 scripts/check_public_surface.py --source-archive ../ChopLab-source.zip
+          bash scripts/run-gitleaks.sh
+          python3 scripts/release_metadata.py --check-monotonic
+          python3 scripts/prepare_source_notices.py --platform all --require-committed \
+            --out "$RUNNER_TEMP/notices" --archive "$RUNNER_TEMP/notices.zip"
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+          python3 -m unittest discover -s apple/scripts -p 'test_*.py'
+          test -z "$(git status --porcelain)"
+      - name: Set up JDK 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up the Android SDK for the multiplatform build
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+      - name: Install the selected compile platform
+        run: sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+      - name: Compile the restored desktop app and test audio, editing and recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/new-choplab/ChopLab"
+          ./gradlew --no-daemon --stacktrace --max-workers=2 \
+            :engine:desktopTest --tests com.choplab.engine.EngineContractTest --tests com.choplab.engine.DspContractTest --tests com.choplab.engine.PagedPcmTest --tests com.choplab.engine.MixerContractTest --tests com.choplab.engine.ArrangementContractTest \
+            :jvm:test --tests com.choplab.jvm.PersistenceTest --tests com.choplab.jvm.EditorBackendTest --tests com.choplab.jvm.CacheAndStreamingTest \
+              --tests com.choplab.jvm.GlobalPcmBudgetTest \
+              --tests com.choplab.jvm.StreamFileServicesTest --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.AssetStagingRecoveryTest \
+            :ui:compileAndroidMain :shared:compileAndroidMain \
+            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest --tests com.choplab.ui.ContinuousEditorTest \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.rejectedSourceRange*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.recoveredPadAudio*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aStopWhileTheTake*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aSongThatRefusesTheTake*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.anEditCancelledWhileItIsPrepared*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.anImmediateOpenKeepsItsNotice*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.quit*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aRefusedPadPass*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPassEndedByTheSong*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopPreservesTheWholePass*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopping*' \
+              --tests com.choplab.ui.AccessibilityFollowupTest --tests com.choplab.ui.ContinuousKeyboardAccessibilityTest \
+            :core:desktopTest --tests com.choplab.core.StudioTest \
+            :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
+              --tests 'com.choplab.desktop.next.NextLyricsTest.closingCancels*' \
+              --tests 'com.choplab.desktop.next.NextBackendTest.autosaveRestores*' \
+              --tests com.choplab.desktop.next.NextEmptyRecordingTest --tests com.choplab.desktop.next.NextNoteRepeatTest \
+              --tests 'com.choplab.desktop.next.NextLoopOverdubTest.nextPassAudio*' \
+              --tests 'com.choplab.desktop.next.NextLoopOverdubTest.twoMixedBanks*' \
+              --tests com.choplab.desktop.next.NextProfileLeaseTest --tests com.choplab.desktop.next.NextStartupTest \
+              --tests com.choplab.desktop.next.JavaSoundMicInputTest --tests com.choplab.desktop.next.NextMacAudioTest \
+            :desktop:installDist
+          test -z "$(git status --porcelain)"
+      - name: Upload the verified Git bundle and source snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ChopLab-clean-main
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/new-choplab/ChopLab.bundle
+            ${{ runner.temp }}/new-choplab/ChopLab-source.zip
+            ${{ runner.temp }}/new-choplab/repository.json
+            ${{ runner.temp }}/new-choplab/README-ja.txt
+            ${{ runner.temp }}/new-choplab/SHA256SUMS
+            ${{ runner.temp }}/new-choplab/create-choplab.sh
+          retention-days: 90

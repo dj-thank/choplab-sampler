@@ -82,7 +82,7 @@ private data class CEPlacementTarget(val visible: Rect, val origin: Offset, val 
         val usable = maxWidth - 18.dp
         val minimum = (300.dp / usable).coerceAtLeast(.2f)
         val maximum = (1 - 300.dp / usable).coerceAtMost(.8f)
-        var fraction by remember(state.paneFraction) { mutableStateOf(state.paneFraction.coerceIn(minimum, maximum)) }
+        var fraction by remember(state.paneFraction, usable) { mutableStateOf(state.paneFraction.coerceIn(minimum, maximum)) }
         Row(Modifier.fillMaxSize()) {
             CEPadsPanel(state, onAction, readout, Modifier.width(usable * fraction).fillMaxHeight(), { draggedPad = it }, drop)
             val dividerLabel = stringResource(Res.string.ce_divider)
@@ -93,15 +93,22 @@ private data class CEPlacementTarget(val visible: Rect, val origin: Offset, val 
                 .semantics {
                     contentDescription = dividerLabel
                     progressBarRangeInfo = ProgressBarRangeInfo(fraction, minimum..maximum)
-                    setProgress { onAction(ContinuousEditorAction.ResizePanes(it.coerceIn(minimum, maximum))); true }
-                }.focusable().onKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) false else when (event.key) {
+                    setProgress {
+                        if (!it.isFinite()) return@setProgress false
+                        onAction(ContinuousEditorAction.ResizePanes(it.coerceIn(minimum, maximum)))
+                        true
+                    }
+                }.onKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) false else when (event.key) {
                         Key.DirectionLeft -> { onAction(ContinuousEditorAction.ResizePanes((fraction - .02f).coerceAtLeast(minimum))); true }
                         Key.DirectionRight -> { onAction(ContinuousEditorAction.ResizePanes((fraction + .02f).coerceAtMost(maximum))); true }
                         else -> false
                     }
-                }.pointerInput(usable, minimum, maximum) {
-                    detectDragGestures(onDragEnd = { onAction(ContinuousEditorAction.ResizePanes(fraction)) }) { change, delta ->
+                }.focusable().pointerInput(usable, minimum, maximum, state.paneFraction) {
+                    detectDragGestures(
+                        onDragEnd = { onAction(ContinuousEditorAction.ResizePanes(fraction)) },
+                        onDragCancel = { fraction = state.paneFraction.coerceIn(minimum, maximum) },
+                    ) { change, delta ->
                         change.consume()
                         fraction = (fraction + delta.x / with(density) { usable.toPx() }).coerceIn(minimum, maximum)
                     }
@@ -496,8 +503,11 @@ internal fun ceGridLines(tempo: Tempo, grid: ContinuousGrid, pxPerSecond: Float,
                             }
                         }
                         state.clips.forEach { clip ->
-                            val trackIndex = state.tracks.indexOfFirst { it.id == clip.trackId }
-                            if (trackIndex >= 0) CEClip(clip, state.tracks[trackIndex], trackIndex, state, onAction, state.pixelsPerSecond, rowHeight)
+                            // Focus and any active gestures belong to the clip, even if a neighbour disappears.
+                            key(clip.id) {
+                                val trackIndex = state.tracks.indexOfFirst { it.id == clip.trackId }
+                                if (trackIndex >= 0) CEClip(clip, state.tracks[trackIndex], trackIndex, state, onAction, state.pixelsPerSecond, rowHeight)
+                            }
                         }
                         if (state.clips.isEmpty()) Text(stringResource(Res.string.ce_no_clips), Modifier.padding(16.dp), color = CEColor.Tan, fontSize = 14.sp)
                         Canvas(Modifier.matchParentSize()) {
@@ -571,7 +581,7 @@ internal fun ceGridLines(tempo: Tempo, grid: ContinuousGrid, pxPerSecond: Float,
         .border(if (focused) 2.dp else 0.dp, if (focused) CEColor.Cream else Color.Transparent, RoundedCornerShape(6.dp))
         .onFocusChanged { focused = it.isFocused }
         .onKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown) false else when (event.key) {
+            if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) false else when (event.key) {
                 Key.Enter, Key.Spacebar -> { latestAction(ContinuousEditorAction.SelectClip(clip.id)); true }
                 Key.DirectionLeft, Key.DirectionRight -> if (state.permits(ContinuousCapability.MOVE_CLIP)) {
                     latestAction(ContinuousEditorAction.NudgeClip(clip.id, forward = event.key == Key.DirectionRight)); true

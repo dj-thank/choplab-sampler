@@ -69,7 +69,7 @@ class DesktopYoutubeBackend(private val originalAudio: Boolean = false) : Youtub
     override fun cancel(jobId:String) { processes[jobId]?.let(::terminate) }
     private fun yt(arguments:List<String>,id:String,progress:(Float)->Unit = {}):String {
         val tools=DesktopMediaRuntime.tools()
-        return run(tools.ytDlp, listOf("--ffmpeg-location",tools.ffmpeg.parentFile.absolutePath,"--js-runtimes",tools.javascriptArgument)+arguments,id,progress)
+        return run(tools.ytDlp, tools.importArguments(arguments), id, progress)
     }
     override fun search(query:String,jobId:String)=SourceRecipes.parseCandidates(yt(SourceRecipes.searchArguments(query),jobId))
     override fun info(url:String,jobId:String)=SourceRecipes.parseInfo(yt(SourceRecipes.infoArguments(url),jobId))
