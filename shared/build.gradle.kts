@@ -30,6 +30,12 @@ kotlin {
             implementation(libs.compose.ui)
             implementation(libs.compose.resources)
         }
+        // Compile Android's shared composables against the same Material 3 ABI as the APK.
+        // Desktop and Native continue using the Compose Multiplatform artifacts.
+        getByName("androidMain").dependencies {
+            implementation(project.dependencies.platform(libs.androidx.compose.bom))
+            implementation(libs.androidx.compose.material3)
+        }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
