@@ -4,6 +4,7 @@
 
 The current build number and compatibility floor are in [gradle.properties](gradle.properties).
 
+- Release Android audio sessions that finish opening after the user leaves the loading screen.
 - Reject queued range edits after an intervening Undo and clear exact frame drafts when the source changes. Release cancelled PCM waiters on shutdown and stop reading stalled document streams.
 - Preserve the final recording status after a retry. Report failed and cancelled project loads once, including failures during audio preparation.
 - Restore the saved PAD sounds on launch without autoplay. Allow a retry after an interrupted load. Leave playing voices alone when only the source selection or markers change.
