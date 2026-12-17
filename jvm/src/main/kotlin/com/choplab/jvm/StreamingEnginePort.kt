@@ -51,9 +51,11 @@ enum class DriverFault { NONE, NO_OUTPUT, WRITE_FAILED, ACK_TIMEOUT, ACK_CANCELL
  * output was first wanted or wanted back after a release. A failed attempt to reopen output already lost to a fault
  * is not a new loss. A watcher of the conflated status flow can miss a short reopening between two identical
  * failures; the count still tells it how many losses happened.
+ * [connectionId] changes on each successful attachment, including a fault-free return with the same encoding.
+ * It is zero while detached. A slow collector must still observe the final attachment.
  */
 data class DriverStatus(val phase: DriverPhase, val encoding: SinkEncoding? = null, val fault: DriverFault = DriverFault.NONE,
-                        val faults: Long = 0)
+                        val faults: Long = 0, val connectionId: Long = 0)
 data class DriverReceipt(
     val orderId: Long, val requestedFrame: Long, val appliedFrame: Long, val appliedLate: Boolean,
     val acknowledged: Boolean, val eventLosses: Long,
@@ -505,7 +507,7 @@ open class StreamingEnginePort(
                     outputSession = request
                     attachedSink = opened
                     writtenFrame = requireNotNull(engineView).offset + activeEngine.frame
-                    statusValue.value = DriverStatus(DriverPhase.ATTACHED, opened.encoding, faults = faults)
+                    statusValue.value = DriverStatus(DriverPhase.ATTACHED, opened.encoding, faults = faults, connectionId = routeGeneration)
                 }
             }
         }

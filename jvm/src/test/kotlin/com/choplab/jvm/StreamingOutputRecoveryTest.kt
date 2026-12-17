@@ -70,7 +70,7 @@ class StreamingOutputRecoveryTest {
             assertFalse(stop.await())
             assertFalse(future.await())
             assertTrue(monitor.await())
-            assertEquals(DriverStatus(DriverPhase.ATTACHED, SinkEncoding.FLOAT32), driver.status.value)
+            assertEquals(DriverStatus(DriverPhase.ATTACHED, SinkEncoding.FLOAT32, connectionId = 1), driver.status.value)
             assertTrue(driver.apply(EngineCommand.SwapProgram(driver.snapshot().frame, 103, program())))
             waitUntil { driver.diagnostics().inFlight == 0 }
         } finally { release.countDown(); driver.close() }

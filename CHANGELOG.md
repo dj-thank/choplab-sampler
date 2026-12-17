@@ -5,6 +5,7 @@
 The current build number and compatibility floor are in [gradle.properties](gradle.properties).
 
 - Preserve the original listening position and gain together during a preview, including when a control thread reads while the engine is publishing the next block.
+- Discard late audio from a disconnected device. Reconnecting with the same format restores the original position and gain after an interrupted preview, with playback paused.
 - Keep a replacement preview playing when the previous audio ends. Recheck current recording and save activity before auditioning a freshly trimmed clip or a tempo change.
 - Verify the packaged Compose classes, native graphics library, CPU and Windows graphics dependency against the shipped files.
 - Release Android audio sessions that finish opening after the user leaves the loading screen.

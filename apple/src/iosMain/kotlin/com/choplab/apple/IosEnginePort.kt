@@ -23,7 +23,13 @@ import kotlin.concurrent.atomics.AtomicInt
 
 internal enum class DriverPhase { STARTING, ATTACHED, EDITING_ONLY, CLOSED }
 internal enum class DriverFault { NONE, NO_OUTPUT, WRITE_FAILED, ACK_TIMEOUT, ACK_CANCELLED, EVENT_LOSS }
-internal data class DriverStatus(val phase: DriverPhase, val fault: DriverFault = DriverFault.NONE, val faults: Long = 0)
+// Distinguish even a fault-free reattachment when StateFlow skips the short detached state.
+internal data class DriverStatus(
+    val phase: DriverPhase,
+    val fault: DriverFault = DriverFault.NONE,
+    val faults: Long = 0,
+    val connectionId: Long = 0,
+)
 internal data class OriginalPlayback(val loaded: Boolean, val playing: Boolean, val sourceFrame: Long, val gain: Float)
 internal sealed interface OriginalPlaybackProbe {
     data class Ready(val playback: OriginalPlayback) : OriginalPlaybackProbe
@@ -266,6 +272,7 @@ internal class IosEnginePort(
     private fun runOwner(first: EngineCore) {
         var activeEngine = first
         var faults = 0L
+        var lastConnectionId = 0L
         var output: IosAudioOutput? = null
         val floats = FloatArray(blockFrames * 2)
         val event = MutableEngineEvent()
@@ -316,7 +323,7 @@ internal class IosEnginePort(
                     outputSession = request
                     attached = opened
                     writtenFrame = requireNotNull(engineView).offset + activeEngine.frame
-                    statusValue.value = DriverStatus(DriverPhase.ATTACHED, faults = faults)
+                    statusValue.value = DriverStatus(DriverPhase.ATTACHED, faults = faults, connectionId = ++lastConnectionId)
                 }
             }
         }

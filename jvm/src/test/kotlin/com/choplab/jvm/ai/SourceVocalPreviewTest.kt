@@ -200,6 +200,54 @@ class SourceVocalPreviewTest {
         } finally { f.lost.set(false); f.close(); previewScope.cancel(); dispatcher.scheduler.runCurrent() }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun aFailedRestoreIsRetriedEvenIfTheCollectorMissesTheDetachedState() = runBlocking<Unit> {
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
+        val previewScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val f = Fixture(previewScope)
+        try {
+            f.open()
+            val before = f.studio.document.value
+            for (stopWhileDetached in listOf(false, true)) {
+                assertIs<TtsResult.Success<Unit>>(f.preview.start(f.guide, before.revision))
+                waitUntil {
+                    dispatcher.scheduler.runCurrent()
+                    f.preview.state.value.phase == VocalPreviewPhase.PLAYING
+                }
+                val first = f.engine.status.value
+                suspend fun detach() {
+                    assertTrue(f.engine.releaseOutput())
+                    waitUntil { f.engine.status.value.phase == DriverPhase.EDITING_ONLY }
+                }
+                if (stopWhileDetached) detach() else f.refuseRestoredGain.set(true)
+                assertIs<TtsResult.Failure>(f.preview.stop())
+                assertEquals(VocalPreviewPhase.FAILED, f.preview.state.value.phase)
+                assertTrue(f.preview.state.value.ownsSource)
+                f.refuseRestoredGain.set(false)
+
+                // Do not run the collector until the same format is already attached again.
+                // A failed preview has no playback poll that could release it for us.
+                if (!stopWhileDetached) detach()
+                assertTrue(f.engine.reattach())
+                waitUntil { f.engine.status.value.phase == DriverPhase.ATTACHED }
+                val second = f.engine.status.value
+                assertTrue(second.connectionId > first.connectionId)
+                assertEquals(first.copy(connectionId = second.connectionId), second)
+                assertTrue(f.preview.state.value.ownsSource)
+                val mark = f.commands.size
+                waitUntil {
+                    dispatcher.scheduler.runCurrent()
+                    !f.preview.state.value.ownsSource
+                }
+                assertEquals(1, f.commands.drop(mark).count { it is EngineCommand.SeekOriginalSource })
+                assertFalse(f.commands.drop(mark).any { it is EngineCommand.PlayOriginalSource })
+                assertEquals(OriginalPlayback(true, false, 5_000, .25f), f.engine.originalPlayback())
+                assertEquals(6f, f.pitch())
+                assertEquals(before, f.studio.document.value)
+            }
+        } finally { f.close(); previewScope.cancel(); dispatcher.scheduler.runCurrent() }
+    }
+
     @Test fun replacementAfterAcknowledgedSeekRequiresACompleteRestorationOnTheNewRoute() = runBlocking<Unit> {
         val f = Fixture()
         try {
