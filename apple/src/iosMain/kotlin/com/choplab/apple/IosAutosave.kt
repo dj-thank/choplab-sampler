@@ -15,18 +15,20 @@ internal class IosAutosave(directory: String, private val assets: IosAssetStore,
     val directory = canonicalDirectory(directory)
     // Editors in the same app can briefly share a profile while a window is reopening.
     private companion object { val lock = HostLock() }
-    private var observedGeneration: Long? = null
-    private var lastPersisted: Recovery? = null
+    private data class Baseline(val newest: Recovery?, val recovered: Recovery?)
+    private var baseline: Baseline? = null
     init { ensureDirectory(directory) }
 
     /** False means this exact document/revision is already durable, never that a newer unreadable slot won. */
     fun save(project: Project, revision: Long): Boolean = lock.withLock {
         require(revision >= 0)
         val slots = documents()
-        val highest = slots.maxOfOrNull { it.generation } ?: -1L
-        if (observedGeneration == null) initializeBaseline(latestValid(slots), highest)
-        check(highest == observedGeneration) { "Another editor saved this document" }
-        lastPersisted?.let { previous ->
+        val newest = slots.maxByOrNull { it.generation }
+        val highest = newest?.generation ?: -1L
+        val opened = baseline ?: Baseline(newest, latestValid(slots)).also { baseline = it }
+        // An unreadable slot can be replaced with different music at the same generation.
+        check(newest == opened.newest) { "Another editor saved this document" }
+        opened.recovered?.let { previous ->
             require(revision >= previous.revision) { "Stale autosave revision" }
             if (revision == previous.revision) {
                 require(project == previous.project) { "Conflicting autosave revision" }
@@ -52,26 +54,22 @@ internal class IosAutosave(directory: String, private val assets: IosAssetStore,
             if (regularFileSize(destination) != null && readGeneration(destination) == null)
                 renameReplacing(destination, "$directory/" + uniqueName("retained-unreadable-") + ".json")
             renameReplacing(pending, destination)
-            initializeBaseline(Recovery(project, revision, generation), generation)
+            val saved = Recovery(project, revision, generation)
+            baseline = Baseline(saved, saved)
             true
         } finally { deleteFile(pending) }
     }
 
     fun recover(): Recovery? = lock.withLock {
         val slots = documents()
-        latestValid(slots).also { initializeBaseline(it, slots.maxOfOrNull { slot -> slot.generation } ?: -1L) }
+        latestValid(slots).also { baseline = Baseline(slots.maxByOrNull { slot -> slot.generation }, it) }
     }
 
     fun contains(project: Project, revision: Long): Boolean = lock.withLock {
         val slots = documents()
         val latest = latestValid(slots)
         latest?.revision == revision && latest.project == project &&
-            slots.maxOfOrNull { it.generation } == observedGeneration
-    }
-
-    private fun initializeBaseline(value: Recovery?, highest: Long) {
-        lastPersisted = value
-        observedGeneration = highest
+            slots.maxByOrNull { it.generation } == baseline?.newest
     }
 
     /** Whether any slot file exists, valid or not; a failed recovery must then not start over silently. */

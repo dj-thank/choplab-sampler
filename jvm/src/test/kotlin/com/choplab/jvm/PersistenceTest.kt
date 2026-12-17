@@ -245,9 +245,43 @@ class PersistenceTest {
         assertFailsWith<IOException> { failing.save(project, 2, mapOf(asset.hash to bytes)) }
         assertEquals(Project(), initial.recover()!!.project)
         assertTrue(assets.verified(asset))
-        assertEquals(1L, Files.list(initial.directory).use { it.count() })
+        assertEquals(setOf("autosave.0.json", AutosaveStore.LOCK_NAME),
+            Files.list(initial.directory).use { it.map { path -> path.fileName.toString() }.toList().toSet() })
         assertTrue(initial.save(project, 2))
         assertEquals(project, initial.recover()!!.project)
+    }
+
+    @Test fun fallbackKeepsUnreadableBytesBeforeReusingTheirSlot() {
+        val root = directory()
+        try {
+            val assets = FileAssetStore(root.resolve("assets"))
+            val directory = root.resolve("documents")
+            val original = Project(title = "First take")
+            assertTrue(AutosaveStore(directory, assets).save(original, 1))
+            val future = ProjectJson.encode(Project(title = "Future")).decodeToString()
+                .replace("\"schemaVersion\":${ProjectLimits.SCHEMA}", "\"schemaVersion\":999").encodeToByteArray()
+            val bytes = ProjectJson.encodeElement(obj("generation" to num(1), "revision" to num(10),
+                "documentHash" to str(sha256(future)), "project" to ProjectJson.parse(future)))
+            val next = directory.resolve("autosave.1.json")
+            Files.write(next, bytes)
+            val interrupted = AutosaveStore(directory, assets) { throw IOException("power loss") }
+            assertEquals(original, interrupted.recover()!!.project)
+            val edited = original.copy(title = "Resumed")
+            assertFailsWith<IOException> { interrupted.save(edited, 2) }
+            assertContentEquals(bytes, Files.readAllBytes(next))
+            val reopened = AutosaveStore(directory, assets)
+            assertEquals(original, reopened.recover()!!.project)
+            assertTrue(reopened.save(edited, 2))
+            val retained = Files.list(directory).use { stream ->
+                stream.filter { it.fileName.toString().startsWith("retained-unreadable-") }.toList().single()
+            }
+            assertContentEquals(bytes, Files.readAllBytes(retained))
+            assertEquals(edited, AutosaveStore(directory, assets).recover()!!.project)
+            assertTrue(reopened.save(edited.copy(title = "Another take"), 3))
+            assertTrue(reopened.save(edited.copy(title = "Fourth"), 4))
+            assertTrue(reopened.save(edited.copy(title = "Fifth"), 5))
+            assertContentEquals(bytes, Files.readAllBytes(retained))
+        } finally { root.toFile().deleteRecursively() }
     }
 
     @Test fun unavailableNewestAssetRestoresOlderDocument() {
@@ -321,6 +355,24 @@ class PersistenceTest {
             saves.ensureSaved(first, 5)
             assertFailsWith<IllegalStateException> { saves.ensureSaved(first, 4) }
             assertEquals(Recovery(first, 5, 1), saves.recover())
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun reusedGenerationWithTheSameRevisionCannotAuthorizeAStaleWindow() {
+        val root = directory()
+        try {
+            val assets = FileAssetStore(root.resolve("assets"))
+            val first = AutosaveStore(root.resolve("documents"), assets)
+            assertTrue(first.save(Project(title = "Base"), 1))
+            assertTrue(first.save(Project(title = "Missing"), 2))
+            Files.move(first.directory.resolve("autosave.1.json"), root.resolve("offline.json"))
+            val second = AutosaveStore(first.directory, assets)
+            assertEquals(1L, second.recover()?.revision)
+            val replacement = Project(title = "Replacement")
+            assertTrue(second.save(replacement, 2))
+            assertFalse(first.save(Project(title = "Late edit"), 3))
+            assertFailsWith<IllegalStateException> { first.ensureSaved(Project(title = "Late edit"), 3) }
+            assertEquals(Recovery(replacement, 2, 1), first.recover())
         } finally { root.toFile().deleteRecursively() }
     }
 

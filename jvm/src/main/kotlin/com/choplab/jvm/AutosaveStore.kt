@@ -18,7 +18,7 @@ data class Recovery(val project: Project, val revision: Long, val generation: Lo
 class AutosaveStore(directory: Path, private val assets: FileAssetStore, private val beforeDocumentCommit: () -> Unit = {}) {
     val directory: Path
     private val lock: StoreLock
-    private data class Baseline(val highestGeneration: Long, val revision: Long?)
+    private data class Baseline(val newest: Recovery?, val revision: Long?)
     private var baseline: Baseline? = null
     init {
         Files.createDirectories(directory); require(!Files.isSymbolicLink(directory))
@@ -46,12 +46,15 @@ class AutosaveStore(directory: Path, private val assets: FileAssetStore, private
 
     private fun commitLocked(project: Project, revision: Long, newAssets: Map<String, ByteArray>,
         requireCurrent: Boolean): Boolean {
-        val slots = documents()
-        val highest = slots.maxOfOrNull { it.generation } ?: -1L
+        val byIndex = readSlots()
+        val slots = byIndex.filterNotNull()
+        val newest = slots.maxByOrNull { it.generation }
+        val highest = newest?.generation ?: -1L
         // Revisions only order edits inside one recovered session. A different writer can
         // legitimately publish revision 3 after recovering 2 while revision 100 is offline.
         val opened = baseline
-        val changed = opened != null && opened.highestGeneration != highest
+        // A slot lost to corruption can be reused with the same generation and revision.
+        val changed = opened != null && opened.newest != newest
         val initial = if (opened == null) latestValid(slots) else null
         val lastRevision = opened?.revision ?: initial?.revision
         if (changed || (lastRevision != null && revision <= lastRevision)) {
@@ -61,7 +64,7 @@ class AutosaveStore(directory: Path, private val assets: FileAssetStore, private
                     (if (changed) current.generation == highest else revision == lastRevision)) {
                     "A different document is already saved in this profile"
                 }
-                if (changed) baseline = Baseline(highest, revision)
+                if (changed) baseline = Baseline(newest, revision)
             }
             return false
         }
@@ -80,25 +83,35 @@ class AutosaveStore(directory: Path, private val assets: FileAssetStore, private
                 it.project == project && it.revision == revision && it.generation == generation && hasRequiredAssets(it)
             } == true)
             beforeDocumentCommit()
-            val target = directory.resolve("autosave.${generation % 3}.json")
-            require(!Files.isSymbolicLink(target))
+            val index = (generation % 3).toInt()
+            val target = directory.resolve("autosave.$index.json")
+            if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
+                require(Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS))
+                if (byIndex[index] == null) {
+                    // A newer format or a damaged document may still be recoverable.
+                    // If the slot became readable again, restart from a fresh recovery.
+                    check(readDocument(target) == null) { "Autosave changed during recovery" }
+                    Files.move(target, directory.resolve("retained-unreadable-${UUID.randomUUID()}.json"),
+                        StandardCopyOption.ATOMIC_MOVE)
+                }
+            }
             Files.move(pending, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            baseline = Baseline(generation, revision)
+            baseline = Baseline(Recovery(project, revision, generation), revision)
             return true
         } finally { Files.deleteIfExists(pending) }
     }
     fun recover(): Recovery? = synchronized(lock) {
         val slots = documents()
-        val highest = slots.maxOfOrNull { it.generation } ?: -1L
         val recovered = latestValid(slots)
-        baseline = Baseline(highest, recovered?.revision)
+        baseline = Baseline(slots.maxByOrNull { it.generation }, recovered?.revision)
         recovered
     }
     fun protectedAssets(undoRedo: Set<String> = emptySet(), activeJobs: Set<String> = emptySet()): Set<String> = synchronized(lock) {
         (documents().filter(::hasRequiredAssets).flatMap { g -> g.project.assets.map { it.hash } } + undoRedo + activeJobs).toSet()
     }
     // Read the small documents first. Only protection roots and fallbacks need older audio.
-    private fun documents() = (0..2).mapNotNull { readDocument(directory.resolve("autosave.$it.json")) }
+    private fun readSlots() = (0..2).map { readDocument(directory.resolve("autosave.$it.json")) }
+    private fun documents() = readSlots().filterNotNull()
     private fun latestValid(slots: List<Recovery>) =
         slots.sortedByDescending { it.generation }.firstOrNull(::hasRequiredAssets)
     private fun hasRequiredAssets(candidate: Recovery): Boolean = try {

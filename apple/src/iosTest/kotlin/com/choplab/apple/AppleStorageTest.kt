@@ -84,6 +84,21 @@ class AppleStorageTest {
         assertFalse(first.save(newer, 11))
         assertTrue(first.save(newer.copy(title = "After reload"), 12))
     }
+    @Test fun reusedGenerationWithTheSameRevisionCannotAuthorizeAStaleWindow() {
+        val store = IosAssetStore(directory())
+        val root = directory()
+        val first = IosAutosave(root, store)
+        assertTrue(first.save(Project(title = "Base"), 1))
+        assertTrue(first.save(Project(title = "Missing"), 2))
+        deleteFile("$root/autosave.1.json")
+        val second = IosAutosave(root, store)
+        assertEquals(1L, second.recover()?.revision)
+        val replacement = Project(title = "Replacement")
+        assertTrue(second.save(replacement, 2))
+        assertFalse(first.contains(replacement, 2))
+        assertFails { first.save(Project(title = "Late edit"), 3) }
+        assertEquals(replacement, first.recover()?.project)
+    }
     @Test fun unavailableOldAssetDoesNotResetAutosaveGeneration(): Unit = runBlocking {
         val store = IosAssetStore(directory())
         val (asset, bytes) = fixture()
