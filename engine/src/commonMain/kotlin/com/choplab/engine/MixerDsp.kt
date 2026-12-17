@@ -70,6 +70,7 @@ class MixerDsp(initial: MixerProgram = MixerProgram.BYPASS) {
     private val delay = DelayState()
     private val reverb = ReverbState()
     private var hasInput = false
+    private var bypassStemsActive = false
     private var silentFrames = 0
     private var dormant = true
     private var stopping = -1
@@ -92,7 +93,12 @@ class MixerDsp(initial: MixerProgram = MixerProgram.BYPASS) {
     }
     fun beginBlock() { peak.fill(0.0); squares.fill(0.0); masterPeak.fill(0.0); masterSquares.fill(0.0) }
     fun endBlock(frame: Long, frames: Int) { readout.publish(frame, program, peak, squares, masterPeak, masterSquares, frames) }
-    fun beginFrame() { input.fill(0.0); hasInput = false }
+    fun beginFrame() {
+        if (hasInput) {
+            input.fill(0.0)
+            hasInput = false
+        }
+    }
     fun add(bus: Int, left: Double, right: Double) {
         require(bus in 0 until MixerProgram.MAX_BUSES)
         input[bus * 2] += left; input[bus * 2 + 1] += right
@@ -105,6 +111,7 @@ class MixerDsp(initial: MixerProgram = MixerProgram.BYPASS) {
         for (insert in inserts) insert.reset()
         master.reset(); delay.reset(); reverb.reset()
         input.fill(0.0); stems.fill(0.0)
+        hasInput = false; bypassStemsActive = false
         outputLeft = 0.0; outputRight = 0.0; preMasterLeft = 0.0; preMasterRight = 0.0
         silentFrames = 0; dormant = true; stopping = -1
     }
@@ -113,23 +120,34 @@ class MixerDsp(initial: MixerProgram = MixerProgram.BYPASS) {
 
     /** [dryLeft]/[dryRight] preserve the exact old summation order in a completely bypassed graph. */
     fun process(dryLeft: Double, dryRight: Double) {
-        stems.fill(0.0)
         if (program.bypass) {
             outputLeft = dryLeft; outputRight = dryRight
             preMasterLeft = dryLeft; preMasterRight = dryRight
-            // Silence contributes zero to the block sums; endBlock still counts every frame.
-            if (!hasInput && dryLeft == 0.0 && dryRight == 0.0) return
-            for (i in input.indices) stems[i] = input[i]
+            // A bypassed program never writes the return buses. Clear its last
+            // active frame once, then leave both arrays untouched throughout silence.
+            if (hasInput) {
+                input.copyInto(stems)
+                bypassStemsActive = true
+            } else {
+                if (bypassStemsActive) {
+                    stems.fill(0.0)
+                    bypassStemsActive = false
+                }
+                // endBlock still counts every silent frame in the RMS divisor.
+                if (dryLeft == 0.0 && dryRight == 0.0) return
+            }
             meter()
             return
         }
         if (hasInput) { silentFrames = 0; dormant = false }
         else if (!dormant) silentFrames++
-        if (!program.bypass && !hasInput && (dormant || silentFrames >= program.effectTailFrames)) {
+        if (!hasInput && (dormant || silentFrames >= program.effectTailFrames)) {
             if (!dormant) reset()
             outputLeft = 0.0; outputRight = 0.0; preMasterLeft = 0.0; preMasterRight = 0.0
             return
         }
+        // Effect tails keep advancing after the last input, including during a stop fade.
+        stems.fill(0.0)
         var delayL = 0.0; var delayR = 0.0; var reverbL = 0.0; var reverbR = 0.0
         var left = 0.0; var right = 0.0
         val naturalFade = if (hasInput || silentFrames < program.effectTailFrames - TAIL_FADE_FRAMES) 1.0
@@ -172,8 +190,8 @@ class MixerDsp(initial: MixerProgram = MixerProgram.BYPASS) {
             stems[at + 1] = reverb.right * settings.reverb.returnGain * fade
             left += stems[at]; right += stems[at + 1]
         }
-        preMasterLeft = if (program.bypass) dryLeft * fade else left
-        preMasterRight = if (program.bypass) dryRight * fade else right
+        preMasterLeft = left
+        preMasterRight = right
         master.process(program.master, preMasterLeft, preMasterRight)
         // Fading only its input leaves a low-cutoff master's stored response nonzero at reset.
         // Include that response in the finite stop/tail fade; a bypassed master has no such history.

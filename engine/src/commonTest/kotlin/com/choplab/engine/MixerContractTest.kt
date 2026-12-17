@@ -4,6 +4,48 @@ import kotlin.math.*
 import kotlin.test.*
 
 class MixerContractTest {
+    @Test fun silentFramesAndProgramSwapsNeverRecallAnOldBusOrDiscardAnEffectTail() {
+        val dsp = MixerDsp()
+        val stems = FloatArray(MixerProgram.STEM_COUNT * 2)
+        val expected = FloatArray(stems.size)
+        val meter = MixerSnapshot()
+        fun frame(bus: Int?, amplitude: Double = 0.0) {
+            dsp.beginFrame()
+            if (bus != null) dsp.add(bus, amplitude, -amplitude / 2)
+            dsp.process(amplitude, -amplitude / 2)
+            dsp.writeStems(stems, 0)
+        }
+        try {
+            dsp.beginBlock()
+            for (bus in 0 until MixerProgram.MAX_BUSES) {
+                frame(bus, .25)
+                expected[bus * 2] = .25f; expected[bus * 2 + 1] = -.125f
+                assertContentEquals(expected, stems)
+                expected.fill(0f)
+                repeat(3) { frame(null); assertContentEquals(expected, stems) }
+            }
+            val frames = MixerProgram.MAX_BUSES * 4
+            dsp.endBlock(frames.toLong(), frames)
+            assertTrue(dsp.readout.copyInto(meter))
+            assertContentEquals(floatArrayOf(.125f, .0625f), meter.masterRms)
+            val wet = MixerProgram(listOf(TrackFx(delaySend = 1f)), MixSettings(delay = MixDelay(true, 7, .5f, .5f)))
+            dsp.use(wet)
+            frame(0, .5)
+            repeat(7) { frame(null) }
+            assertEquals(.25f, stems[MixerProgram.DELAY_RETURN * 2])
+            dsp.use(MixerProgram.BYPASS)
+            frame(MixerProgram.UNROUTED_BUS, .25)
+            expected[MixerProgram.UNROUTED_BUS * 2] = .25f
+            expected[MixerProgram.UNROUTED_BUS * 2 + 1] = -.125f
+            assertContentEquals(expected, stems)
+            dsp.stop(panic = true)
+            expected.fill(0f)
+            repeat(128) { frame(null); assertContentEquals(expected, stems) }
+            dsp.use(wet)
+            repeat(16) { frame(null); assertContentEquals(expected, stems) }
+        } finally { dsp.close() }
+    }
+
     @Test fun trackStemSelectionCannotPartiallyRenderAMonitorPatternReturnOrRunningEngine() {
         val pcm = PcmAsset.fromMono(floatArrayOf(.25f, -.125f))
         val program = EngineProgram(arrangement = Arrangement(listOf(ArrangementClip("clip", pcm, 0))))
