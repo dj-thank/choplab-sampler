@@ -40,6 +40,7 @@ import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
@@ -206,6 +207,27 @@ class NextEditorDeviceTest {
         assertEquals(uri, handles.uri(opening))
         assertFalse(handles.sameProjectFile(opening, handles.created(DocumentsContract.buildDocumentUri(authority, "other"))))
         assertFalse(handles.sameProjectFile(opening, handles.created(DocumentsContract.buildDocumentUri("other.provider", id))))
+
+        // Different URI schemes simulate two providers naming the same storage. Recheck at publication,
+        // including a target that was still empty when picked.
+        val copy = File.createTempFile("copy-", ".choplab", file.parentFile)
+        val destination = handles.created(Uri.fromFile(copy))
+        assertFalse(handles.sameProjectFile(opening, destination))
+        copy.writeBytes(wav)
+        val refused = runCatching { handles.writeDocument(destination) { it.write(1) } }
+        assertTrue(refused.exceptionOrNull() is IOException)
+        assertTrue(runCatching { handles.uri(destination) }.isFailure)
+        handles.discard(destination)
+        assertTrue(wav.contentEquals(copy.readBytes()))
+
+        // Regular Save retains its replace behavior. A genuinely empty Save and Open copy still works.
+        handles.writeDocument(handles.created(Uri.fromFile(copy))) { it.write(2) }
+        assertTrue(copy.readBytes().contentEquals(byteArrayOf(2)))
+        val fresh = File.createTempFile("new-", ".choplab", file.parentFile)
+        val valid = handles.created(Uri.fromFile(fresh))
+        assertFalse(handles.sameProjectFile(opening, valid))
+        handles.writeDocument(valid) { it.write(wav) }
+        assertTrue(wav.contentEquals(fresh.readBytes()))
     }
 
     private fun startedSession(): NextSession {

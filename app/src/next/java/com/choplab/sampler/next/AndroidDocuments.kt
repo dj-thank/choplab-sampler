@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import com.choplab.core.Location
 import com.choplab.jvm.HostDocuments
 import com.choplab.jvm.VerifiedLibraryInput
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
@@ -17,7 +18,9 @@ import java.util.concurrent.ConcurrentHashMap
  * Project. Only documents this app created may be discarded after a failed write.
  */
 class AndroidDocuments(private val resolver: ContentResolver) : HostDocuments {
-    private class Entry(val uri: Uri, val created: Boolean, val title: String? = null, val expectedHash: String? = null)
+    private class Entry(val uri: Uri, val created: Boolean, val title: String? = null, val expectedHash: String? = null) {
+        @Volatile var saveBeforeOpen = false
+    }
     private val entries = ConcurrentHashMap<String, Entry>()
     private val unopened = ConcurrentHashMap.newKeySet<String>()
 
@@ -36,7 +39,11 @@ class AndroidDocuments(private val resolver: ContentResolver) : HostDocuments {
     internal fun sameProjectFile(opening: Location, saving: Location): Boolean {
         val source = uri(opening)
         val target = entry(saving)
-        if (!sameDocument(source, target.uri)) return false
+        if (!sameDocument(source, target.uri)) {
+            // Downloads and External Storage can expose the same file with unrelated IDs.
+            target.saveBeforeOpen = true
+            return false
+        }
         // Retire only the output handle. Even a zero-byte input must survive shutdown cleanup.
         if (target.created && unopened.remove(saving.handle)) entries.remove(saving.handle, target)
         return true
@@ -63,6 +70,11 @@ class AndroidDocuments(private val resolver: ContentResolver) : HostDocuments {
     override fun openOutput(location: Location): OutputStream {
         val document = entry(location)
         require(document.created && unopened.remove(location.handle)) { "Output is not a fresh picker document" }
+        // StreamFileServices calls this on IO, after staging. Never truncate an unverified save-and-open copy.
+        if (document.saveBeforeOpen && !emptySaveTarget(document.uri)) {
+            entries.remove(location.handle, document)
+            throw IOException("Save and open requires a new, empty document")
+        }
         // "wt" truncates, so a shorter file never keeps the tail of an earlier one.
         try {
             return requireNotNull(resolver.openOutputStream(document.uri, "wt")) { "Document is unavailable" }
@@ -72,18 +84,27 @@ class AndroidDocuments(private val resolver: ContentResolver) : HostDocuments {
         }
     }
 
+    private fun reportedSize(uri: Uri): Long? = try {
+        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            val size = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (size >= 0 && cursor.moveToFirst() && !cursor.isNull(size)) cursor.getLong(size).takeIf { it >= 0 } else null
+        }
+    } catch (_: Exception) { null }
+
+    private fun emptySaveTarget(uri: Uri): Boolean {
+        // Some providers omit SIZE. A regular read-only descriptor can still confirm a fresh file.
+        val size = reportedSize(uri) ?: try {
+            resolver.openFileDescriptor(uri, "r")?.use { it.statSize }
+        } catch (_: Exception) { null }
+        return size == 0L
+    }
+
     override fun abandonUnpublished(location: Location) {
         if (!unopened.remove(location.handle)) return
         val document = entries.remove(location.handle) ?: return
         if (!document.created) return
         // A provider may return an existing document. Never delete an unknown size or nonempty result.
-        val empty = runCatching {
-            resolver.query(document.uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-                val size = cursor.getColumnIndex(OpenableColumns.SIZE)
-                size >= 0 && cursor.moveToFirst() && !cursor.isNull(size) && cursor.getLong(size) == 0L
-            }
-        }.getOrNull()
-        if (empty == true) runCatching { DocumentsContract.deleteDocument(resolver, document.uri) }
+        if (reportedSize(document.uri) == 0L) runCatching { DocumentsContract.deleteDocument(resolver, document.uri) }
     }
 
     /** After cancellation, release only handles that no writer has claimed. A picker may have returned
