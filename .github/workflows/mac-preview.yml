@@ -121,6 +121,7 @@ jobs:
             --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.StreamFileServicesTest \
             --tests com.choplab.jvm.EditorBackendTest --tests com.choplab.jvm.CacheAndStreamingTest \
             --tests com.choplab.jvm.GlobalPcmBudgetTest \
+            --tests com.choplab.jvm.SourceAuditionControllerTest --tests com.choplab.jvm.AcknowledgedTransportTest \
             --tests com.choplab.jvm.ai.SourceVocalPreviewTest
 
       - name: Package the linked editor as a local ad-hoc Mac app

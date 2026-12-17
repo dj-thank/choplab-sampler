@@ -3,6 +3,8 @@
 agp = "9.5.3"
 kotlin = "2.5.0"
 compose-multiplatform = "1.13.0"
+# Desktop redirect target from JetBrains/compose-multiplatform-core v1.13.0 redirectversions.toml.
+androidxRuntime = "1.13.0"
 compose-material3 = "1.13.0"
 compose-bom = "2026.12.00"
 cyclonedx = "3.5.1"

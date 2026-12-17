@@ -4,6 +4,7 @@
 
 The current build number and compatibility floor are in [gradle.properties](gradle.properties).
 
+- Preserve the original listening position and gain together during a preview, including when a control thread reads while the engine is publishing the next block.
 - Release Android audio sessions that finish opening after the user leaves the loading screen.
 - Reject queued range edits after an intervening Undo and clear exact frame drafts when the source changes. Release cancelled PCM waiters on shutdown and stop reading stalled document streams.
 - Preserve the final recording status after a retry. Report failed and cancelled project loads once, including failures during audio preparation.

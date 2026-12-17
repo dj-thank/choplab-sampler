@@ -65,16 +65,18 @@ val skikoHost = when {
 
 configurations.matching { it.name == "runtimeClasspath" || it.name == "testRuntimeClasspath" }.configureEach {
     val nativeModule = "org.jetbrains.skiko:skiko-awt-runtime-$skikoHost"
+    val composeRuntime = libs.versions.androidxRuntime.get()
     resolutionStrategy.eachDependency {
         if (requested.group == "org.jetbrains.skiko" && requested.name == "skiko-awt-runtime-all") {
             useTarget("$nativeModule:${requested.version}")
             because("ChopLab packages one OS and CPU per app image")
         }
-        // These Compose 1.13 JVM modules are empty forwarding jars named exactly
-        // like the AndroidX implementations they forward to. Keep the implementation.
-        if (requested.group == "org.jetbrains.compose.runtime" && requested.version == "1.13.0" &&
-            requested.name in setOf("runtime", "runtime-saveable")) {
-            useTarget("androidx.compose.runtime:${requested.name}:${requested.version}")
+        // Direct and transitive requests (including 1.11.0) must resolve together.
+        // The 1.13 forwarding jars have the same file names as the actual classes.
+        if (requested.group == "org.jetbrains.compose.runtime" &&
+            requested.name.removeSuffix("-desktop") in setOf("runtime", "runtime-saveable")) {
+            val module = requested.name.removeSuffix("-desktop")
+            useTarget("androidx.compose.runtime:$module:$composeRuntime")
             because("Resolve the Compose Multiplatform 1.13 desktop redirects before installDist")
         }
     }
