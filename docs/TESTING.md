@@ -103,10 +103,13 @@ Macでは同じJVM/desktop suiteに加え、`:desktop:compileMacSystemAudioHelpe
 
 Mac NEXTの梱包後は、同梱Javaから `NextWholeCreationSelfTest` の全制作を実行し、さらに次を確認します。manifestの全ファイル・署名、PATHをシステム標準だけにした同梱codecで11種類（FLAC/MP3/AAC in M4A/raw AAC/Ogg/Opus/ALAC/AIFFとAIF/MP4/WebM）の取込、24bit losslessの値一致・44.1 kHz monoの共有変換・原本bytes保持・取消後再試行、同梱Javaでの取込/chop/PAD/pattern/保存/再開/UndoRedo/16・24bit書出し、合成マイクから実presenter/host窓口を通した原曲録音（44.1 kHz floatの全sample保持、PAD・曲・24bit出力・autosave再開）、実libraryでの追加/明示選択/タイトルと元bytes保持/bundle往復/UndoRedo/PAD配置/24bit書出し/保存再開、実launcherの画面応答と通常終了・再起動2回、各起動で録音・出力と保存先を解放した後にだけ生成する確認ファイル、自動保存の編集内容と全音源hash一致を確認します。合成素材・一時profile・無音出力を使い、利用者データは読み書きしません。実音・実マイク・ファイル窓口の手操作・聴感は別の確認です。 全制作の合成TTS/分離modelと、同じpackageでの実codec・実モデル・日英の端末TTSは別のfixtureとして記録します。fresh packageの成功とインストール先の更新・bytes照合も分け、後者を実施するまではinstalled=falseを保持します。
 
+受入試験にはPython 3.11以降とJDK 21を使います。macOSに登録していないJDKの場合は、最初の行を `build_jdk="JDK 21のホームの絶対パス"` に置き換えてください。
+
 ```sh
+build_jdk="$(/usr/libexec/java_home -F -v 21)" &&
 python3 scripts/run_mac_next_acceptance.py \
   --app 'desktop/build/mac-linked-preview-app-image/ChopLab NEXT.app' \
-  --java-home "$JAVA_HOME"
+  --java-home "$build_jdk"
 ```
 
 Windows の同等な配布検証は `scripts/run_windows_acceptance.py` を実 Windows の対話 desktop 上で実行します。Python 3.11+、PowerShell 7、隔離 Python 環境の `yt-dlp[default]==2026.12.12` が必要です。後者は既存 `scripts/acceptance/quickjs_offline.py` が同梱 QuickJS を実行するための、同 version の EJS adapter です。同梱 `yt-dlp.exe` 自体の version/hash は別に検査し、実 provider 接続は行いません。

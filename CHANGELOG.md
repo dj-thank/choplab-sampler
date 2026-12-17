@@ -4,6 +4,7 @@
 
 The current build number and compatibility floor are in [gradle.properties](gradle.properties).
 
+- Keep the source volume visible at large text sizes. Draw the adjustment signs on light and dark controls, expose actual gain to screen readers and improve the contrast of save instructions.
 - Preserve the original listening position and gain together during a preview, including when a control thread reads while the engine is publishing the next block.
 - Discard late audio from a disconnected device. Reconnecting with the same format restores the original position and gain after an interrupted preview, with playback paused.
 - Keep a replacement preview playing when the previous audio ends. Recheck current recording and save activity before auditioning a freshly trimmed clip or a tempo change.

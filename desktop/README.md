@@ -56,10 +56,13 @@ NEXTのウィンドウへ音源または `.choplab` 制作ファイルを1つド
 
 登録済みの公開Spotify Client IDは、Windowsと同じ `CHOPLAB_SPOTIFY_CLIENT_ID` をビルド時に指定するとMacアプリにも引き継がれます。Client Secretやtokenは同梱しません。未設定でもファイル取込などの制作は使え、Spotify接続時にClient IDを入力できます。実アカウントでのOAuthとAPI操作は別途確認します。
 
+受入試験にはPython 3.11以降とJDK 21を使います。macOSに登録していないJDKの場合は、最初の行を `build_jdk="JDK 21のホームの絶対パス"` に置き換えてください。
+
 ```sh
+build_jdk="$(/usr/libexec/java_home -F -v 21)" &&
 python3 scripts/run_mac_acceptance.py \
   --app 'desktop/build/mac-preview-app-image/ChopLab Preview.app' \
-  --java-home "$JAVA_HOME"
+  --java-home "$build_jdk"
 ```
 
 `--system-audio` は短い確認音を鳴らし、PCM16とNEXT用float32の両経路で、他process音の取得・自分の音の除外・左右の分離を測ります。無関係な再生を止め、画面収録/システム音声の許可がある表示sessionで実行します。raw録音はメモリだけ、codec fixtureは一時領域に作成し最後に削除します。聴感を自動認定しません。
@@ -80,11 +83,14 @@ CIのZIPやローカルDMGからの導入・更新は、Python 3を用意して�
 
 梱包後の受入は `scripts/run_mac_next_acceptance.py` を使います。インストール済みアプリでは、インストール時に保存したmanifestを `--manifest` で指定します。標準のbuild出力では省略できます。全ファイル・hash・署名を照合してから隔離profileで制作通しと通常終了・再開を確認します。
 
+受入試験にはPython 3.11以降とJDK 21を使います。macOSに登録していないJDKの場合は、最初の行を `build_jdk="JDK 21のホームの絶対パス"` に置き換えてください。
+
 ```sh
+build_jdk="$(/usr/libexec/java_home -F -v 21)" &&
 python3 scripts/run_mac_next_acceptance.py \
   --app "$HOME/Applications/ChopLab NEXT.app" \
   --manifest "$HOME/Applications/.choplab-manifests/ChopLab NEXT.app.json" \
-  --java-home "$JAVA_HOME"
+  --java-home "$build_jdk"
 ```
 
 ## 保存と復旧
