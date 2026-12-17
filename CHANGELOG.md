@@ -27,7 +27,8 @@ The current build number and compatibility floor are in [gradle.properties](grad
 - Maintain the stereo limiter peak in a fixed tree. Check both output channels against the direct window calculation, including resets and peak expiry.
 - Preserve the preferred BEAT split across window sizes and support the focused divider's arrow keys.
 - Check iPad Simulator process identity, audio consumption, stereo exports, memory limits and recovery after a write error.
-- Compile against Android 37.1 with Compose BOM 2026.11.01 and AGP 9.5.3. Continue supporting Android 10 and targeting API 36.
+- Share one slider implementation across Mac, Windows, Android and iPad. Update Kotlin to 2.5.0, Compose Multiplatform and Material 3 to 1.13.0, and Kotlin serialization to 1.13.0.
+- Compile against Android 37.1 with Compose BOM 2026.12.00 and AGP 9.5.3. Continue supporting Android 10 and targeting API 36.
 - Pin installer inputs, deliver the standalone media tool notices and restrict release signing to tag pushes from the verified source repository.
 
 ### Earlier rebuild work

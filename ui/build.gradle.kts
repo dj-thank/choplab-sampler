@@ -43,10 +43,6 @@ kotlin {
             implementation(project.dependencies.platform(libs.androidx.compose.bom))
             implementation(libs.androidx.compose.material3)
         }
-        // The two non-Android hosts use one Material 3 implementation, including JVM-only builds.
-        matching { it.name == "desktopMain" || it.name == "iosMain" }.configureEach {
-            kotlin.srcDir("src/nonAndroidMain/kotlin")
-        }
         commonTest.dependencies { implementation(libs.kotlin.test) }
         getByName("desktopTest") {
             dependencies {

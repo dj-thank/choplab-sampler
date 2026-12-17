@@ -11,6 +11,6 @@
 - 試聴音量は保存する音量と別です。未接続操作はcapabilityで無効にし、成功表示を作りません。
 - 文言は122組の日英resource。合成fixtureを実素材や実音の証拠にしません。
 
-KMP Android/JVM、CMP1.11.1、JDK21/bytecode17。`:ui:desktopTest` は4工程、PAD/clip入力、原曲identity、Undo、音量分離、disabled、compact/font拡大、frame readoutを検証します。`:ui:compileAndroidMain` はAndroid向けコンパイルです。
+Android、JVM、iPad向けにCompose Multiplatform 1.13.0を使います。スライダーは全OSで同じ実装を使い、ドラッグ中に左右のつまみの状態を維持します。JVMはJDK 21でビルドし、Java 17向けのバイトコードを出力します。`:ui:desktopTest` は4工程、PAD/clip入力、原曲identity、Undo、音量分離、disabled、compact/font拡大、frame readoutを検証します。`:ui:compileAndroidMain` はAndroid向けコンパイルです。
 
 Windowsは `:desktop:runLinkedPreview` または `:desktop:packageWindowsLinkedPreview` で専用profileの候補へ接続できます。既定の本番入口は保持しています。Androidの新Activity/FilePorts接続、残る機能移行、実機の音声/TalkBackとHuman受入は別途残ります。
