@@ -872,7 +872,11 @@ class EngineCore(initialProgram: EngineProgram = EngineProgram.EMPTY, val config
                 else originalVoice.source?.asset
             if (asset != null) {
                 var exists = false
-                for (j in 0 until count) if (assetScratch[j] === asset) { exists = true; break }
+                // EngineProgram already stores each asset once. Only live voices may overlap it
+                // or each other after a program swap.
+                if (i >= candidate.assetCount) {
+                    for (j in 0 until count) if (assetScratch[j] === asset) { exists = true; break }
+                }
                 if (!exists) {
                     assetScratch[count++] = asset; bytes += asset.residentBytes
                     asset.pages?.let { pages ->

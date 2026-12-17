@@ -21,6 +21,8 @@ internal class PcmOwnership(private val byteLimit: Long, initialProgram: EngineP
     }
     private val slots = Array(MAX_ASSETS) { Slot() }
     private val incoming: Array<PcmAsset?> = arrayOfNulls(EngineFormat.PAD_COUNT + Arrangement.MAX_CLIPS)
+    // Producer scratch only. A failed reservation may leave marks until the next call.
+    private val claimed = BooleanArray(MAX_ASSETS)
     private var epoch = 0L
     var closed = false
         private set
@@ -47,25 +49,23 @@ internal class PcmOwnership(private val byteLimit: Long, initialProgram: EngineP
         if (closed) { clearIncoming(count); return null }
         val indices = IntArray(count)
         val states = IntArray(count)
+        claimed.fill(false)
         var bytes = 0L
         for (slot in slots) if (slot.state.load() != 0) bytes += slot.asset?.residentBytes ?: 0L
         for (i in 0 until count) {
             val asset = incoming[i]!!
             var found = -1
             for (index in slots.indices) if (slots[index].state.load() == 1 && slots[index].asset === asset) {
-                var claimed = false
-                for (prior in 0 until i) if (indices[prior] == index) { claimed = true; break }
-                if (!claimed) { found = index; break }
+                if (!claimed[index]) { found = index; break }
             }
             if (found < 0) {
                 for (index in slots.indices) {
                     if (slots[index].state.load() != 0) continue
-                    var claimed = false
-                    for (prior in 0 until i) if (indices[prior] == index) { claimed = true; break }
-                    if (!claimed) { found = index; break }
+                    if (!claimed[index]) { found = index; break }
                 }
             }
             if (found < 0) { clearIncoming(count); return null }
+            claimed[found] = true
             indices[i] = found
             states[i] = if (slots[found].asset === asset) 1 else 0
             if (states[i] == 0) bytes += asset.residentBytes

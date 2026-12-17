@@ -66,4 +66,72 @@ class LargeArrangementAllocationTest {
             } finally { engine.close() }
         }
     }
+    @Test fun maximumDistinctAssetsReuseLeasesAndRenderWithoutAllocation() {
+        val bean = assertIs<ThreadMXBean>(ManagementFactory.getThreadMXBean())
+        assertTrue(bean.isThreadAllocatedMemorySupported && bean.isCurrentThreadCpuTimeSupported)
+        bean.isThreadAllocatedMemoryEnabled = true
+        bean.isThreadCpuTimeEnabled = true
+        val thread = Thread.currentThread().id
+        repeat(100_000) { bean.getThreadAllocatedBytes(thread); System.nanoTime() }
+
+        val mono = FloatArray(4096)
+        val assets = List(EngineFormat.PAD_COUNT + Arrangement.MAX_CLIPS) {
+            mono.fill(if (it % 2 == 0) .125f else -.125f)
+            PcmAsset.fromMono(mono)
+        }
+        val bytes = assets.sumOf { it.residentBytes }
+        fun program(items: List<PcmAsset>, revision: Long) = EngineProgram(
+            pads = List(EngineFormat.PAD_COUNT) { Pad(it, items[it]) },
+            arrangement = Arrangement(List(Arrangement.MAX_CLIPS) {
+                ArrangementClip("clip-$it", items[EngineFormat.PAD_COUNT + it], it * mono.size.toLong())
+            }), revision = revision)
+        val first = program(assets, 1)
+        val reused = program(assets.asReversed(), 2)
+        assertEquals(assets.size, reused.assetCount)
+        val output = FloatArray(192 * 2)
+        val times = LongArray(10_000)
+        val engine = EngineCore(config = EngineConfig(residentByteLimit = bytes, outputMode = EngineOutputMode.EXPORT))
+        try {
+            fun swap(next: EngineProgram): Long {
+                val command = EngineCommand.SwapProgram(engine.frame, next.revision, next)
+                val start = System.nanoTime()
+                val result = engine.controls.offer(command)
+                val offerNs = System.nanoTime() - start
+                assertEquals(OfferResult.ACCEPTED, result)
+                engine.render(output)
+                assertEquals(next.revision, engine.programRevision)
+                assertEquals(bytes, engine.residentBytes)
+                assertTrue(assets.all { it.leaseCount == 1 })
+                return offerNs
+            }
+            val firstOfferNs = swap(first)
+            val reuseOfferNs = swap(reused)
+            assertEquals(OfferResult.ACCEPTED, engine.controls.offer(EngineCommand.StartSequence(engine.frame, 3)))
+            repeat(10_000) { engine.render(output) }
+            val cpuBefore = bean.currentThreadCpuTime
+            val before = bean.getThreadAllocatedBytes(thread)
+            for (block in times.indices) {
+                val start = System.nanoTime()
+                engine.render(output)
+                times[block] = System.nanoTime() - start
+            }
+            val allocated = bean.getThreadAllocatedBytes(thread) - before
+            val cpuNs = bean.currentThreadCpuTime - cpuBefore
+            check(before >= 0 && cpuBefore >= 0 && cpuNs >= 0)
+            times.sort()
+            val context = "PCM_ASSET_SCALE assets=${assets.size} residentPcmBytes=$bytes firstOfferNs=$firstOfferNs " +
+                "reuseOfferNs=$reuseOfferNs block=192 warmup=10000 blocks=10000 renderAllocatedBytes=$allocated " +
+                "threadCpuNs=$cpuNs p99ns=${times[9899]} maxNs=${times.last()}"
+            println(context)
+            assertEquals(0L, allocated, context)
+            assertEquals(0L, engine.pcmUnderrunFrames)
+            assertEquals(1, engine.activeClipCount)
+            assertEquals(3_840_000L, engine.sequenceFrame)
+            // Clip 937 uses asset 86 after reversal, 1065 otherwise.
+            assertTrue(output.all { it == .125f })
+            assertEquals(bytes, engine.residentBytes)
+            assertTrue(assets.all { it.leaseCount == 1 })
+        } finally { engine.close() }
+        assertTrue(assets.all { it.leaseCount == 0 })
+    }
 }

@@ -39,6 +39,33 @@ class EngineContractTest {
         assertFailsWith<IllegalArgumentException> { EngineProgram(pattern = Pattern(960, listOf(SequenceNote(0, 0)))) }
     }
 
+    @Test fun fullReservationRollsBackAfterLateEvictionAndReusesSlotsInReverseOrder() {
+        val assets = List(EngineFormat.PAD_COUNT + Arrangement.MAX_CLIPS) { PcmAsset.fromMono(floatArrayOf(.125f)) }
+        fun program(items: List<PcmAsset>, revision: Long) = EngineProgram(
+            pads = List(EngineFormat.PAD_COUNT) { Pad(it, items[it]) },
+            arrangement = Arrangement(List(Arrangement.MAX_CLIPS) {
+                ArrangementClip("clip-$it", items[EngineFormat.PAD_COUNT + it], it.toLong())
+            }), revision = revision)
+        val bytes = assets.size * 8L
+        val engine = EngineCore(config = EngineConfig(residentByteLimit = bytes))
+        try {
+            val evicted = PcmAsset.fromMono(floatArrayOf(.25f))
+            val invalid = program(assets.dropLast(1) + evicted, 1)
+            assertTrue(evicted.evictIfUnleased())
+            assertEquals(OfferResult.PCM_LIMIT, engine.controls.offer(EngineCommand.SwapProgram(0, 1, invalid)))
+            assertTrue(assets.all { it.leaseCount == 0 })
+            for (next in listOf(program(assets, 2), program(assets.asReversed(), 3))) {
+                assertEquals(OfferResult.ACCEPTED,
+                    engine.controls.offer(EngineCommand.SwapProgram(engine.frame, next.revision, next)))
+                engine.render(FloatArray(2))
+                assertEquals(next.revision, engine.programRevision)
+                assertEquals(bytes, engine.residentBytes)
+                assertTrue(assets.all { it.leaseCount == 1 })
+            }
+        } finally { engine.close() }
+        assertTrue(assets.all { it.leaseCount == 0 })
+    }
+
     @Test fun arbitraryPartitionsAreBitIdenticalAcrossCommandsSwapsTempoAndScratch() {
         val source = asset()
         val pattern = Pattern(960, listOf(SequenceNote(0, 0), SequenceNote(240, 1), SequenceNote(480, 0)))
