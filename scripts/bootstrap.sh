@@ -51,7 +51,7 @@ if $INSTALL_SDK; then
   yes | sdkmanager --licenses >/dev/null || true
   sdkmanager \
     "platform-tools" \
-    "platforms;android-37.0" \
+    "platforms;android-37.1" \
     "build-tools;36.0.0"
 fi
 

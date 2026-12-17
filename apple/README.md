@@ -78,7 +78,7 @@ CI の `ChopLab-iPad-Simulator.zip` は実機へ導入できる IPA ではあり
 `ChopLab-iPad-Unsigned-Device.zip` は arm64/iPhoneOS 向け `.app` の build・構造・hash を確認した成果物です。
 署名・provisioning・実機導入を含まないため、その zip も直接 iPad へインストールできません。
 `device-app-results.json` の source revision を使い、ARM64 Mac、iPhoneOS SDK を含む Xcode、
-JDK 21、Android SDK platform `android-37.0` / build-tools `36.0.0` を準備します。
+JDK 21、Android SDK platform `android-37.1` / build-tools `36.0.0` を準備します。
 `JAVA_HOME` と `ANDROID_HOME` を設定してから、repository root で次を実行すれば未署名 build を再現できます。
 
 ```sh

@@ -24,7 +24,7 @@ if [[ -f local.properties ]]; then
 fi
 sdk="${sdk:-$tools/android-sdk}"
 if $check_only; then
-  [[ "$major" == 21 && -d "$sdk/platforms/android-37.0" && -d "$sdk/build-tools/36.0.0" ]] || { echo 'Missing JDK21 or required SDK components' >&2; exit 1; }
+  [[ "$major" == 21 && -d "$sdk/platforms/android-37.1" && -d "$sdk/build-tools/36.0.0" ]] || { echo 'Missing JDK21 or required SDK components' >&2; exit 1; }
   echo 'JDK21 and project SDK detected; no files changed'
   exit 0
 fi
@@ -67,7 +67,7 @@ if [[ -z "$manager" || ! -x "$manager" ]]; then
   manager="$destination/bin/sdkmanager"
 fi
 missing=()
-[[ -d "$sdk/platforms/android-37.0" ]] || missing+=('platforms;android-37.0')
+[[ -d "$sdk/platforms/android-37.1" ]] || missing+=('platforms;android-37.1')
 [[ -d "$sdk/build-tools/36.0.0" ]] || missing+=('build-tools;36.0.0')
 [[ -d "$sdk/platform-tools" ]] || missing+=('platform-tools')
 if (( ${#missing[@]} )); then

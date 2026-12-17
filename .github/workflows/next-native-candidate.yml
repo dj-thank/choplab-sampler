@@ -46,7 +46,7 @@ jobs:
           set -o pipefail
           [[ "$sdkmanager_status" -eq 0 ]] || exit "$sdkmanager_status"
           ndk_revision=$(python3.14 -c 'import json; print(json.load(open("config/android-ffmpeg-audio.json"))["ndk"]["revision"])')
-          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;36.0.0" "ndk;$ndk_revision"
+          sdkmanager "platform-tools" "platforms;android-37.1" "build-tools;36.0.0" "ndk;$ndk_revision"
           echo "CHOPLAB_NATIVE_NDK=$ANDROID_HOME/ndk/$ndk_revision" >> "$GITHUB_ENV"
 
       - name: Test candidate policy and rebuild exact Android inputs

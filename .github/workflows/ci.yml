@@ -70,7 +70,7 @@ jobs:
           fi
           sdkmanager \
             "platform-tools" \
-            "platforms;android-37.0" \
+            "platforms;android-37.1" \
             "build-tools;36.0.0" \
             "emulator" \
             "system-images;android-36;google_apis;x86_64"

@@ -26,13 +26,13 @@ if ($SdkRoot) {
 }
 
 if ($InstallSdk) {
-    $SdkManager = Get-Command sdkmanager -ErrorAction SilentlyContinue
+    $SdkManager = (Get-Command sdkmanager -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
     if (-not $SdkManager -and $SdkRoot) {
         $Candidate = Join-Path $SdkRoot "cmdline-tools\latest\bin\sdkmanager.bat"
-        if (Test-Path $Candidate) { $SdkManager = Get-Item $Candidate }
+        if (Test-Path -LiteralPath $Candidate -PathType Leaf) { $SdkManager = $Candidate }
     }
     if (-not $SdkManager) { throw "sdkmanager is missing. Install Android command-line tools or use Android Studio SDK Manager." }
-    & $SdkManager.Source "platform-tools" "platforms;android-37.0" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+    & $SdkManager "platform-tools" "platforms;android-37.1" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
     if ($LASTEXITCODE -ne 0) { throw "sdkmanager failed" }
 }
 

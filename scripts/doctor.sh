@@ -35,7 +35,7 @@ fi
 if [[ -n "$SDK_ROOT" && -d "$SDK_ROOT" ]]; then
   ok "Android SDK: $SDK_ROOT"
   for pkg in \
-    "platforms/android-37.0" \
+    "platforms/android-37.1" \
     "build-tools/36.0.0" \
     "platform-tools"; do
     if [[ -e "$SDK_ROOT/$pkg" ]]; then ok "SDK component: $pkg"; else warn "missing SDK component: $pkg"; fi

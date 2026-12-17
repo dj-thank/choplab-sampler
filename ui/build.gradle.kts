@@ -9,7 +9,7 @@ kotlin {
     jvmToolchain(21)
     android {
         namespace = "com.choplab.ui"
-        compileSdk = 37
+        compileSdk { version = release(37) { minorApiLevel = 1 } }
         minSdk = 29
         androidResources.enable = true
         compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }

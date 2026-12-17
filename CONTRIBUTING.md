@@ -30,7 +30,7 @@ Windowsでは `python -m unittest discover -s scripts/tests` と `.\gradlew.bat`
 
 ## 開発環境
 
-現行toolchainはJDK21、Java/Kotlin出力は17です。Android SDK Platform 37、Build Tools 36.0.0と同梱Gradle Wrapperを使います。実際の版はcheckoutのGradle設定を正本とします。Macの実行・取込ツールは [desktop手順](desktop/README.md) を参照してください。
+現行toolchainはJDK21、Java/Kotlin出力は17です。Android SDK Platform 37.1、Build Tools 36.0.0と同梱Gradle Wrapperを使います。実際の版はcheckoutのGradle設定を正本とします。Macの実行・取込ツールは [desktop手順](desktop/README.md) を参照してください。
 
 WindowsではPowerShell 7を優先します。SDKは既存環境を利用し、`local.properties`、SDKパス、APIキーをコミットしません。
 

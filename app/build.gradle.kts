@@ -184,7 +184,7 @@ val nextSizeProbe = providers.gradleProperty("choplabNextSizeProbe").map(String:
 
 android {
     namespace = "com.choplab.sampler"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
     // AGP rewrites the matching test APK using this app's R8 mapping. A Debug test APK is not compatible.
     if (nextSizeProbe) testBuildType = "preview"
 

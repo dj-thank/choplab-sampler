@@ -112,7 +112,7 @@ jobs:
           [[ "$sdkmanager_status" -eq 0 ]] || exit "$sdkmanager_status"
           sdkmanager \
             "platform-tools" \
-            "platforms;android-37.0" \
+            "platforms;android-37.1" \
             "build-tools;36.0.0"
 
       - name: Set up Gradle
