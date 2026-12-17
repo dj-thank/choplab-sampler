@@ -98,6 +98,27 @@ class AccessibilityFollowupTest {
         } finally { scene.close() }
     }
 
+    @Test fun focusedClipKeepsItsKeyboardActionsWhenAnEarlierClipDisappears() = runBlocking<Unit> {
+        val state = mutableStateOf(ContinuousEditorFixture.state())
+        val actions = mutableListOf<ContinuousEditorAction>()
+        val scene = ImageComposeScene(1440, 1024, Density(1f), coroutineContext = coroutineContext) {
+            ContinuousEditor(state.value, actions::add, ContinuousEditorFixture::readout)
+        }
+        try {
+            scene.settle()
+            val tag = "ce-clip-warm-1"
+            assertTrue(scene.node(tag).config[SemanticsActions.RequestFocus].action!!.invoke())
+            scene.settle()
+            state.value = state.value.copy(clips = state.value.clips.filterNot { it.id == "piano" })
+            scene.settle()
+            assertTrue(scene.node(tag).config[SemanticsProperties.Focused])
+            actions.clear()
+            scene.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyUp))
+            assertEquals(ContinuousEditorAction.NudgeClip("warm-1", forward = true), actions.last())
+        } finally { scene.close() }
+    }
+
     @Test fun focusedClipAndDividerPaintVisibleRingsWithoutChangingSelection() = runBlocking<Unit> {
         val state = ContinuousEditorFixture.state()
         val scene = ImageComposeScene(1440, 1024, Density(1f), coroutineContext = coroutineContext) {

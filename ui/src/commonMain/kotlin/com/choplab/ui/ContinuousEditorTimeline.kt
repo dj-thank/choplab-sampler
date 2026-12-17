@@ -503,8 +503,11 @@ internal fun ceGridLines(tempo: Tempo, grid: ContinuousGrid, pxPerSecond: Float,
                             }
                         }
                         state.clips.forEach { clip ->
-                            val trackIndex = state.tracks.indexOfFirst { it.id == clip.trackId }
-                            if (trackIndex >= 0) CEClip(clip, state.tracks[trackIndex], trackIndex, state, onAction, state.pixelsPerSecond, rowHeight)
+                            // Focus and any active gestures belong to the clip, even if a neighbour disappears.
+                            key(clip.id) {
+                                val trackIndex = state.tracks.indexOfFirst { it.id == clip.trackId }
+                                if (trackIndex >= 0) CEClip(clip, state.tracks[trackIndex], trackIndex, state, onAction, state.pixelsPerSecond, rowHeight)
+                            }
                         }
                         if (state.clips.isEmpty()) Text(stringResource(Res.string.ce_no_clips), Modifier.padding(16.dp), color = CEColor.Tan, fontSize = 14.sp)
                         Canvas(Modifier.matchParentSize()) {

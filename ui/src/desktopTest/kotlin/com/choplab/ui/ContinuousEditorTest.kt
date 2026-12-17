@@ -42,9 +42,15 @@ class ContinuousEditorTest {
             scene.settle()
             scene.click(tag)
             assertTrue(actions.isEmpty())
-            assertNull(requireNotNull(scene.tag(tag)).config.getOrNull(SemanticsActions.OnClick))
+            val disconnected = requireNotNull(scene.tag(tag)).config
+            assertNull(disconnected.getOrNull(SemanticsActions.OnClick))
+            assertEquals(Role.Button, disconnected[SemanticsProperties.Role])
+            assertTrue(disconnected.contains(SemanticsProperties.Disabled))
             state.value = online
             scene.settle()
+            val reconnected = requireNotNull(scene.tag(tag)).config
+            assertEquals(Role.Button, reconnected[SemanticsProperties.Role])
+            assertFalse(reconnected.contains(SemanticsProperties.Disabled))
             scene.click(tag)
             assertEquals(1, actions.filterIsInstance<ContinuousEditorAction.HoldPad>().size)
             assertFalse(actions.filterIsInstance<ContinuousEditorAction.EndHit>().single().cancelled)
@@ -338,6 +344,10 @@ class ContinuousEditorTest {
                     actions.clear()
                     scene.click("ce-pad-0")
                     assertFalse(actions.any { it is ContinuousEditorAction.BeginHit }, "Read the audio clock at pointer-down, not a stale display tick")
+                    actions.clear()
+                    val activate = requireNotNull(scene.tag("ce-pad-0")).config[SemanticsActions.OnClick].action!!
+                    assertTrue(activate())
+                    assertEquals(listOf<ContinuousEditorAction>(ContinuousEditorAction.TapPad(0)), actions)
                     countIn = 0
                     actions.clear()
                     scene.click("ce-pad-0")

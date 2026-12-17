@@ -329,7 +329,9 @@ internal data class CEPaddedDrag(val padId: Int, val rootPosition: Offset)
                                 }
                             }
                         }
-                        .semantics {
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            if (keyboardMode && !keyboardAllowed) disabled()
                             contentDescription = description; this.selected = selected
                             // A screen reader user cuts at the moment the PAD is activated.
                             if (capture != null) onClick(cutLabel) {
@@ -339,8 +341,10 @@ internal data class CEPaddedDrag(val padId: Int, val rootPosition: Offset)
                             if (hit != null && canAudition) onClick(if (state.noteRepeat == ContinuousNoteRepeat.OFF) playLabel else repeatLabel) {
                                 latestHit?.invoke()?.let { frame ->
                                     latestAction(ContinuousEditorAction.BeginHit(ContinuousHitGesture(id, frame)))
-                                    latestAction(ContinuousEditorAction.TapPad(id))
-                                }; true
+                                }
+                                // A count-in suppresses recording but the performer can still audition the pad.
+                                latestAction(ContinuousEditorAction.TapPad(id))
+                                true
                             }
                             else if (capture == null && canAudition && state.noteRepeat != ContinuousNoteRepeat.OFF) onClick(repeatLabel) {
                                 latestAction(ContinuousEditorAction.TapPad(id)); true
