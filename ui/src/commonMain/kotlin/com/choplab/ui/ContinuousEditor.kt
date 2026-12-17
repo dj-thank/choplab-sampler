@@ -931,12 +931,16 @@ import kotlin.math.roundToLong
             if (state.songPlaying) ContinuousEditorAction.PauseSong else ContinuousEditorAction.PlaySong,
             state, ContinuousCapability.SONG_PLAYBACK, onAction, primary = true, tag = "ce-song-play")
         if (stretch) CEActionButton(stringResource(Res.string.ce_stop), ContinuousEditorAction.StopSong, state, ContinuousCapability.SONG_PLAYBACK, onAction, dark = true, tag = "ce-song-stop")
-        val shortSong = state.timelineDurationFrames < CONTINUOUS_TIMELINE_RATE
+        // The empty seek grid reserves an editing span. It is not part of the song.
+        val hasDuration = state.clips.isNotEmpty() || state.recordingVoice || state.recordingHits
+        val shortSong = hasDuration && state.timelineDurationFrames < CONTINUOUS_TIMELINE_RATE
         val position = ceTime(live.songFrame, precise = shortSong)
-        val duration = ceTime(state.timelineDurationFrames, precise = shortSong)
-        Text("$position / $duration", color = CEColor.Cream, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+        val clock = if (hasDuration) "$position / ${ceTime(state.timelineDurationFrames, precise = shortSong)}" else position
+        Text(clock, color = CEColor.Cream, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
         val seekLabel = stringResource(Res.string.ce_a11y_song_position)
-        val seekState = "${ceTime(live.songFrame, precise = true)} / ${ceTime(state.timelineDurationFrames, precise = true)}"
+        val precisePosition = ceTime(live.songFrame, precise = true)
+        val seekState = if (hasDuration) "$precisePosition / ${ceTime(state.timelineDurationFrames, precise = true)}"
+            else stringResource(Res.string.ce_position, precisePosition)
         Slider((live.songFrame.toFloat() / state.timelineDurationFrames).coerceIn(0f, 1f), { onAction(ContinuousEditorAction.SeekSong((it * state.timelineDurationFrames).roundToLong())) },
             (if (stretch) Modifier.weight(1f) else Modifier.width(220.dp)).heightIn(min = 48.dp).testTag("ce-song-seek")
                 .semantics { contentDescription = seekLabel; stateDescription = seekState }, enabled = state.permits(ContinuousCapability.SONG_SEEK),

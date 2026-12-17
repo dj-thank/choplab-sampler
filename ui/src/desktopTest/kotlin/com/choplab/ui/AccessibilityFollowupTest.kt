@@ -91,6 +91,13 @@ class AccessibilityFollowupTest {
                 try {
                     scene.settle()
                     assertTrue(text("ce-save-summary").endsWith("0:00"))
+                    fun seekState() = scene.node("ce-song-seek").config[SemanticsProperties.StateDescription]
+                    assertEquals(if (locale == Locale.JAPAN) "位置 0:00.00" else "Position 0:00.00", seekState())
+                    state = state.copy(recordingHits = true)
+                    scene.settle()
+                    assertEquals("0:00.00 / 0:01.00", seekState())
+                    state = state.copy(recordingHits = false)
+                    scene.settle()
                     assertContains(text("ce-save-hint"), if (locale == Locale.JAPAN) "曲に置く" else "Place in song")
                     assertTrue(scene.node("ce-export").config.contains(SemanticsProperties.Disabled))
                     assertFalse(scene.node("ce-save").config.contains(SemanticsProperties.Disabled))
@@ -98,6 +105,7 @@ class AccessibilityFollowupTest {
                         capabilities = state.capabilities + ContinuousCapability.EXPORT_WAV, unavailable = emptyMap())
                     scene.settle()
                     assertTrue(text("ce-save-summary").endsWith("0:00.30"))
+                    assertEquals("0:00.00 / 0:00.30", seekState())
                     assertFalse(scene.node("ce-export").config.contains(SemanticsProperties.Disabled))
                     assertTrue(scene.nodes().none { it.config.getOrNull(SemanticsProperties.TestTag) == "ce-export-no-song" })
                 } finally { scene.close() }
