@@ -55,7 +55,8 @@ class VerifySbomTest(unittest.TestCase):
 
     def test_windows_requires_one_version_and_digest_even_for_the_linux_inventory(self) -> None:
         win = self.windows_component()
-        for components in ([], [win, win], [dict(win, name="skiko-awt-runtime-linux-x64")],
+        for components in ([], [win, win], [win, dict(win, version="0.144.6")],
+                           [dict(win, name="skiko-awt-runtime-linux-x64")],
                            [dict(win, group="different")], [dict(win, version="")],
                            [dict(win, hashes=[])], [dict(win, hashes=win["hashes"] * 2)],
                            [dict(win, hashes=[{"alg": "SHA-256", "content": "a" * 63}])]):
@@ -65,6 +66,41 @@ class VerifySbomTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Windows Skiko"):
             verify_sbom(self.write_sbom(payload), expected_group="com.choplab", expected_name="ChopLab",
                         expected_version="0.17.0", require_windows_skiko=True)
+
+    def test_only_packaged_dependencies_can_satisfy_the_desktop_inventory(self) -> None:
+        win = self.windows_component()
+        linux = dict(win, name="skiko-awt-runtime-linux-x64")
+        payload = self.valid_payload()
+        payload["metadata"]["component"]["name"] = "desktop"
+        core = {"group": "com.choplab", "name": "core", "version": "0.17.0",
+                "purl": "pkg:maven/com.choplab/core@0.17.0?project_path=%3Acore"}
+        with tempfile.TemporaryDirectory() as directory:
+            libs = Path(directory)
+            (libs / "core-desktop-0.17.0.jar").write_bytes(b"built from source")
+            native = libs / "skiko-awt-runtime-linux-x64-0.156.1.jar"
+            native.write_bytes(b"graphics")
+
+            def check(*components):
+                payload["components"] = [win, linux, *components]
+                return verify_sbom(self.write_sbom(payload), expected_group="com.choplab",
+                                   expected_name="desktop", expected_version="0.17.0", installed_libs=libs)
+
+            self.assertEqual(check(core)["installed_count"], 1)
+            with self.assertRaisesRegex(ValueError, "only the installed"):
+                check(core, dict(linux, version="0.144.6"))
+            with self.assertRaisesRegex(ValueError, "core-desktop"):
+                check(dict(core, purl="pkg:maven/com.choplab/core@0.17.0"))
+            extra = libs / "loose.jar"
+            extra.write_bytes(b"unlisted")
+            with self.assertRaisesRegex(ValueError, "loose.jar"):
+                check(core)
+            extra.unlink()
+            native.write_bytes(b"modified")
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                check(core)
+            native.unlink()
+            with self.assertRaisesRegex(ValueError, "one installed"):
+                check(core)
 
     def test_checks_packaged_windows_runtime_against_the_sbom_without_extracting(self) -> None:
         name = "skiko-awt-runtime-windows-x64-0.156.1.jar"

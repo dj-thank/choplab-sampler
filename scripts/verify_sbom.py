@@ -46,6 +46,53 @@ def verify_windows_runtime(components: list[dict[str, Any]], archive: Path | Non
     return name, expected
 
 
+def verify_installed_libraries(root: dict[str, Any], components: list[dict[str, Any]], directory: Path) -> int:
+    """Check installDist against the desktop direct BOM before running the restored app."""
+    jars = sorted(directory.glob("*.jar"))
+    natives = [jar for jar in jars if jar.name.startswith("skiko-awt-runtime-")]
+    if len(natives) != 1:
+        raise ValueError("Expected one installed Skiko runtime")
+    # Project outputs are recorded by Gradle path, not by a binary hash. Match
+    # both the project identity and its versioned file name before excluding it.
+    projects = set()
+    digests = set()
+    listed_natives = []
+    native_hashes = []
+    for item in [root, *components]:
+        group, name, version = item.get("group"), item.get("name", ""), item.get("version")
+        if group == "com.choplab" and version == root["version"] and item.get("purl") == (
+            f"pkg:maven/com.choplab/{name}@{version}?project_path=%3A{name}"
+        ):
+            projects.update((f"{name}-{version}.jar", f"{name}-desktop-{version}.jar"))
+        hashes = [h["content"].lower() for h in item.get("hashes", []) if h.get("alg") == "SHA-256"]
+        if group == "org.jetbrains.skiko" and name.startswith("skiko-awt-runtime-"):
+            filename = f"{name}-{version}.jar"
+            listed_natives.append(filename)
+            if filename == natives[0].name:
+                native_hashes.extend(hashes)
+        else:
+            digests.update(hashes)
+
+    windows, _ = verify_windows_runtime(components, None)
+    if sorted(listed_natives) != sorted({natives[0].name, windows}):
+        raise ValueError("Desktop SBOM must describe only the installed and Windows Skiko runtimes")
+    checked = 0
+    for jar in jars:
+        if jar.name in projects:
+            continue
+        digest = hashlib.sha256()
+        with jar.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        if jar == natives[0]:
+            if native_hashes != [digest.hexdigest()]:
+                raise ValueError(f"Installed Skiko SHA-256 mismatch for {jar.name}")
+        elif digest.hexdigest() not in digests:
+            raise ValueError(f"Missing installed library SHA-256 in desktop SBOM: {jar.name}")
+        checked += 1
+    return checked
+
+
 def verify_sbom(
     path: Path,
     *,
@@ -54,6 +101,7 @@ def verify_sbom(
     expected_version: str,
     require_windows_skiko: bool = False,
     windows_zip: Path | None = None,
+    installed_libs: Path | None = None,
 ) -> dict[str, int | str]:
     data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     if data.get("bomFormat") != "CycloneDX":
@@ -88,6 +136,8 @@ def verify_sbom(
     }
     if require_windows_skiko or windows_zip is not None:
         result["windows_jar"], result["windows_sha256"] = verify_windows_runtime(components, windows_zip)
+    if installed_libs is not None:
+        result["installed_count"] = verify_installed_libraries(component, components, installed_libs)
     return result
 
 
@@ -99,6 +149,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--version", required=True)
     parser.add_argument("--require-windows-skiko", action="store_true")
     parser.add_argument("--windows-zip", type=Path)
+    parser.add_argument("--installed-libs", type=Path)
     return parser.parse_args()
 
 
@@ -111,7 +162,10 @@ def main() -> int:
         expected_version=args.version,
         require_windows_skiko=args.require_windows_skiko,
         windows_zip=args.windows_zip,
+        installed_libs=args.installed_libs,
     )
+    if "installed_count" in result:
+        print(f"Verified {result['installed_count']} installed external libraries against desktop SBOM")
     if "windows_jar" in result:
         where = "packaged ZIP" if args.windows_zip else "inventory"
         print(f"Verified Windows graphics runtime ({where}) {result['windows_jar']} sha256={result['windows_sha256']}")

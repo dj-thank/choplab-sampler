@@ -12,6 +12,8 @@ on:
       - 'app/build.gradle.kts'
       - 'desktop/build.gradle.kts'
       - 'scripts/verify_android_release.py'
+      - 'scripts/verify_sbom.py'
+      - 'scripts/tests/test_verify_sbom.py'
       - 'scripts/prepare_source_notices.py'
       - 'scripts/export_clean_repository.py'
       - 'scripts/create_choplab.sh'
@@ -133,16 +135,19 @@ jobs:
               --tests 'com.choplab.desktop.next.VocalPitchHostIntegrationTest.normalVocalEntry*' \
               --tests com.choplab.desktop.next.NextProfileLeaseTest --tests com.choplab.desktop.next.NextStartupTest \
               --tests com.choplab.desktop.next.JavaSoundMicInputTest --tests com.choplab.desktop.next.NextMacAudioTest \
-            :desktop:installDist
+            :desktop:installDist :desktop:cyclonedxDirectBom
           test -z "$(git status --porcelain)"
       - name: Reopen a song using only the installed desktop libraries
         timeout-minutes: 5
         shell: bash
         env:
+          VERSION: ${{ steps.restored.outputs.version }}
           ORT_DISABLE_TELEMETRY: '1'
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/new-choplab/ChopLab"
+          python3 scripts/verify_sbom.py --sbom desktop/build/reports/cyclonedx-direct/bom.json \
+            --group com.choplab --name desktop --version "$VERSION" --installed-libs desktop/build/install/desktop/lib
           scratch="$(mktemp -d "$RUNNER_TEMP/ChopLab studio.XXXXXXXX")"
           java -Xmx512m -Djava.awt.headless=true -Duser.home="$scratch" -Djava.io.tmpdir="$scratch" \
             -cp 'desktop/build/install/desktop/lib/*' com.choplab.desktop.next.NextWholeCreationSelfTest \

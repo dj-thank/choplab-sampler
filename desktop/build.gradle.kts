@@ -73,6 +73,12 @@ val windowsInventory = configurations.resolvable("windowsSbomRuntimeClasspath") 
     extendsFrom(configurations.implementation.get(), configurations.runtimeOnly.get())
     attributes.addAllLater(configurations.runtimeClasspath.get().attributes)
 }
+// Only the application runtime and the Windows release runtime describe the desktop images.
+// Compose hot reload has its own development JVM and a different native Skiko version.
+tasks.withType<org.cyclonedx.gradle.CyclonedxDirectTask>().configureEach {
+    includeConfigs.set(listOf("^runtimeClasspath$", "^${windowsInventory.name}$"))
+}
+
 configurations.matching {
     it.name == "runtimeClasspath" || it.name == "testRuntimeClasspath" || it.name == windowsInventory.name
 }.configureEach {
