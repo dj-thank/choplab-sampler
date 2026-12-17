@@ -144,11 +144,15 @@ def publish_main(commit):
         git("remote", "add", "origin", URL)
     check_url()
     expected = commit + "\trefs/heads/main"
-    refs = remote("ls-remote", "--refs", "origin")
-    require(refs in ("", expected), "作成先に別のブランチ、タグまたは履歴があります。送信しません。")
+    refs = remote("ls-remote", "--refs", "origin").splitlines()
     if not refs:
         remote("push", "--no-follow-tags", "--set-upstream", "origin", "refs/heads/main:refs/heads/main")
-    require(remote("ls-remote", "--refs", "origin") == expected, "送信先の main を確認できません。")
+        refs = remote("ls-remote", "--refs", "origin").splitlines()
+    # Dependabot can open a pull request between the push and a retry. A matching
+    # main in this exact repository needs only read-back, never another push.
+    require(expected in refs, "送信先の main を確認できません。既存の履歴には送信しません。")
+    if len(refs) > 1:
+        print("main は送信済みです。追加のブランチや参照があるため、GitHub で確認してください。", file=sys.stderr)
     result = api(path)
     verify_destination(result, identifier)
     require(result.get("default_branch") == "main", "既定ブランチが main ではありません。")

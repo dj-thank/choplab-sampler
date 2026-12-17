@@ -123,6 +123,9 @@ print(json.dumps(result))
                 return result.stdout + result.stderr
 
             work = out / "ChopLab"
+            guide = (out / "README-ja.txt").read_text(encoding="utf-8")
+            self.assertIn("gh auth login -h github.com -p https -s workflow", guide)
+            self.assertIn("git ls-remote --heads origin main", guide)
             setup("--github", LOGIN="someone-else")
             self.assertFalse(work.exists())
             sums = (out / "SHA256SUMS").read_bytes()
@@ -169,7 +172,12 @@ print(json.dumps(result))
             self.assertEqual(b"refs/heads/main", clean.git(remote, "for-each-ref", "--format=%(refname)").strip())
             self.assertEqual(b"origin/main", clean.git(work, "rev-parse", "--abbrev-ref", "@{upstream}").strip())
             clean.git(remote, "update-ref", "refs/heads/unrelated", record["commit"])
-            setup("--github")
+            clean.git(remote, "update-ref", "refs/pull/1/head", record["commit"])
+            self.assertIn("main は送信済み", setup("--github", ok=True))
+            clean.git(remote, "update-ref", "-d", "refs/heads/main")
+            self.assertIn("main を確認できません", setup("--github"))
+            self.assertEqual(["refs/heads/unrelated", "refs/pull/1/head"],
+                             clean.git(remote, "for-each-ref", "--format=%(refname)").decode().splitlines())
             self.assertEqual(["push", "push"], (out / "pushes").read_text().splitlines())
 
     def test_history_dirty_files_and_old_tags_stay_out_and_executable_modes_survive(self):

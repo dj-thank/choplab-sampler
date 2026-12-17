@@ -187,7 +187,7 @@ def export(root: Path, output: Path, target: str = TARGET) -> dict:
             "ダウンロードした ZIP の SHA-256 を GitHub Actions の表示と照合してから展開します。\n"
             "展開したフォルダをターミナルで開き、shasum -a 256 -c SHA256SUMS で内容を照合します。\n"
             "手元だけに作る場合は bash create-choplab.sh を実行します。\n"
-            "GitHub を初めて設定する場合は gh auth login -h github.com -s workflow で dj-thank にログインします。\n"
+            "GitHub を初めて設定する場合は gh auth login -h github.com -p https -s workflow で dj-thank にログインし、Git の認証設定も選びます。\n"
             "GitHub にも新規作成する場合は gh auth status でアカウントを確認し、bash create-choplab.sh --github を実行します。\n"
             f"作成先は非公開の {target} です。既存リポジトリや作業ファイルは上書きしません。\n"
             "手元に復元した直後も --github で移行できます。編集は移行完了後に始めてください。\n"
@@ -199,6 +199,8 @@ def export(root: Path, output: Path, target: str = TARGET) -> dict:
             f"新しいビルド番号は {record['buildNumber']} です。Preview の署名は初期状態で無効です。\n"
             "署名鍵の設定と更新条件は docs/RELEASE.md で確認してください。\n"
             "作成後は ChopLab フォルダが作業場所です。cd ChopLab で移動し、git status を確認できます。\n"
+            "GitHub へ移行した場合は git ls-remote --heads origin main で HTTPS 経由の読み取りを確認できます。\n"
+            "依存関係の更新などで移行後に別のブランチができても削除しません。作成直後の main と異なる場合は再送しません。\n"
             "開発手順は復元した README.md にあります。ChopLab-source.zip は閲覧用です。\n"
             "配布用の署名鍵、端末上の制作データ、旧履歴は含みません。\n", encoding="utf-8")
         sums = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in sorted(staged.iterdir()))
