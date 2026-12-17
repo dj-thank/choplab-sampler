@@ -1,6 +1,7 @@
 package com.choplab.jvm
 
 import com.choplab.core.PcmPort
+import com.choplab.core.ai.SourcePreviewTransport
 import com.choplab.core.model.Asset
 import com.choplab.core.model.FrameRange
 import com.choplab.engine.EngineCommand
@@ -18,7 +19,7 @@ class SourceAuditionController(
     scope: CoroutineScope,
     /** How monitoring commands reach the output. */
     private val send: suspend (EngineCommand) -> Boolean = driver::applyMonitoring,
-) : AutoCloseable {
+) : SourcePreviewTransport, AutoCloseable {
     private val owner = SupervisorJob(scope.coroutineContext[Job])
     private val jobs = CoroutineScope(scope.coroutineContext + owner)
     private val generation = AtomicLong()
@@ -37,13 +38,14 @@ class SourceAuditionController(
     @Volatile private var keyApplied = false
     @Volatile private var handMonitorGain = 1f
 
-    fun cancelPreparation() {
+    override fun cancelPreparation() {
         generation.incrementAndGet()
         preparation.getAndSet(null)?.cancel()
     }
 
-    private suspend fun ensureSource(asset: Asset, token: Long, loop: Boolean = false, range: FrameRange? = null): Boolean {
+    private suspend fun ensureSource(asset: Asset, token: Long, session: Any, loop: Boolean = false, range: FrameRange? = null): Boolean {
         require(range == null || range.end <= asset.frames)
+        if (driver.sourceOutputSession() !== session) return false
         val status = loadedPcm.get()?.pcm?.pages?.status
         if (loaded.get() == asset && loadedLoop == loop && loadedRange == range && hasCurrentSource() &&
             status != com.choplab.engine.PcmReadStatus.FAILED && status != com.choplab.engine.PcmReadStatus.CLOSED) return true
@@ -63,7 +65,7 @@ class SourceAuditionController(
             if (last <= first) return false
             return controls.withLock {
                 if (token != generation.get()) return@withLock false
-                val session = driver.sourceOutputSession() ?: return@withLock false
+                if (session !== driver.sourceOutputSession()) return@withLock false
                 // A partly accepted replacement cannot leave the previous asset marked as reusable.
                 loadedSession = null
                 val accepted = command { frame, id -> EngineCommand.SetOriginalSource(frame, id, OriginalSource(data, first, last, loop = loop, loopCrossfadeFrames = if (loop) 480 else 0)) } &&
@@ -90,45 +92,52 @@ class SourceAuditionController(
         return loaded && session === driver.sourceOutputSession()
     }
 
-    suspend fun play(asset: Asset, loop: Boolean = false, range: FrameRange? = null): Boolean {
+    override suspend fun play(asset: Asset, loop: Boolean, range: FrameRange?, expectedSession: Any?): Boolean {
         cancelPreparation()
         val token = generation.get()
-        if (!ensureSource(asset, token, loop, range)) return false
+        val session = expectedSession ?: driver.sourceOutputSession() ?: return false
+        if (!ensureSource(asset, token, session, loop, range)) return false
         val position = driver.originalPlayback().sourceFrame
         val end = range?.let { it.end * 48_000 / asset.sampleRate } ?: (loadedPcm.get()?.pcm?.frameCount ?: 0).toLong()
         val first = range?.let { (it.start * 48_000 + asset.sampleRate - 1) / asset.sampleRate } ?: 0
         if (!warm(token, if (position >= end) first else position)) return false
         return controls.withLock {
-            token == generation.get() && (keyApplied || sendKey()) && command { frame, id -> EngineCommand.PlayOriginalSource(frame, id) }
+            token == generation.get() && session === driver.sourceOutputSession() && (keyApplied || sendKey()) &&
+                token == generation.get() && session === driver.sourceOutputSession() &&
+                command { frame, id -> EngineCommand.PlayOriginalSource(frame, id) } && session === driver.sourceOutputSession()
         }
     }
-    suspend fun pause(): Boolean {
+    override suspend fun pause(): Boolean {
         cancelPreparation()
         return controls.withLock { command { frame, id -> EngineCommand.PauseOriginalSource(frame, id) } }
     }
-    suspend fun clear(): Boolean {
+    override suspend fun clear(): Boolean {
         cancelPreparation()
         loadedSession = null
         loaded.set(null)
         loadedPcm.getAndSet(null)?.close()
         return controls.withLock { command { frame, id -> EngineCommand.SetOriginalSource(frame, id, null) } }
     }
-    suspend fun seek(asset: Asset, nativeFrame: Long, loop: Boolean = false, range: FrameRange? = null): Boolean {
+    override suspend fun seek(asset: Asset, nativeFrame: Long, loop: Boolean, range: FrameRange?, expectedSession: Any?): Boolean {
         require(nativeFrame in 0..asset.frames)
         require(range == null || nativeFrame in range.start..range.end)
         cancelPreparation()
         val token = generation.get()
-        if (!ensureSource(asset, token, loop, range)) return false
+        val session = expectedSession ?: driver.sourceOutputSession() ?: return false
+        if (!ensureSource(asset, token, session, loop, range)) return false
         val frame48 = if (range == null) ProgramFrames.to48k(nativeFrame, asset.sampleRate) else
             ProgramFrames.to48k(nativeFrame, asset.sampleRate).coerceIn((range.start * 48_000 + asset.sampleRate - 1) / asset.sampleRate, range.end * 48_000 / asset.sampleRate)
         if (!warm(token, frame48)) return false
-        return controls.withLock { token == generation.get() && command { frame, id -> EngineCommand.SeekOriginalSource(frame, id, frame48) } }
+        return controls.withLock {
+            token == generation.get() && session === driver.sourceOutputSession() &&
+                command { frame, id -> EngineCommand.SeekOriginalSource(frame, id, frame48) } && session === driver.sourceOutputSession()
+        }
     }
     /**
      * Varispeed for listening: pitch and tempo change together. Kept even when no output takes it now (hidden,
      * lost or still opening); the next source sent to an output carries it.
      */
-    suspend fun pitch(semitones: Float): Boolean {
+    override suspend fun pitch(semitones: Float): Boolean {
         require(semitones.isFinite() && semitones in -24f..24f)
         return controls.withLock {
             this.semitones = semitones
@@ -136,7 +145,7 @@ class SourceAuditionController(
         }
     }
     private suspend fun sendKey(): Boolean = command { frame, id -> EngineCommand.SetOriginalPitch(frame, id, semitones) }.also { keyApplied = it }
-    suspend fun originalGain(gain: Float): Boolean {
+    override suspend fun originalGain(gain: Float): Boolean {
         require(gain.isFinite() && gain in 0f..1f)
         return controls.withLock { command { frame, id -> EngineCommand.SetOriginalMonitorGain(frame, id, gain) } }
     }
@@ -163,14 +172,16 @@ class SourceAuditionController(
         val last48 = ProgramFrames.to48k(end, asset.sampleRate)
         // Sub-sample native regions can collapse when normalized to 48 kHz. Refuse that empty region.
         if (last48 <= first48 || last48 > Int.MAX_VALUE) return false
-        if (!ensureSource(asset, token)) return false
+        val session = driver.sourceOutputSession() ?: return false
+        if (!ensureSource(asset, token, session)) return false
         val first = first48.toInt()
         val last = last48.toInt()
         val at = from * 48_000.0 / asset.sampleRate
         if (!warm(token, at.toLong())) return false
         return controls.withLock {
-            token == generation.get() && command { frame, id -> EngineCommand.SetHandMonitorGain(frame, id, handMonitorGain) } &&
-                token == generation.get() && command { frame, id -> EngineCommand.ScratchOriginalStart(frame, id, at, first, last) }
+            token == generation.get() && session === driver.sourceOutputSession() &&
+                command { frame, id -> EngineCommand.SetHandMonitorGain(frame, id, handMonitorGain) } &&
+                token == generation.get() && session === driver.sourceOutputSession() && command { frame, id -> EngineCommand.ScratchOriginalStart(frame, id, at, first, last) }
         }
     }
     /**
@@ -213,7 +224,7 @@ class SourceAuditionController(
         val hand = driver.handPlayback().sourceFrame
         return if (hand < 0) -1.0 else (hand * asset.sampleRate / 48_000).coerceIn(0.0, asset.frames.toDouble())
     }
-    fun nativeFrame(): Long = nativeFrame(null)
+    override fun nativeFrame(): Long = nativeFrame(null)
 
     /** Convert an existing readout when the position and gain must describe one render block. */
     internal fun nativeFrame(readout: OriginalPlayback?): Long {

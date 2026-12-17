@@ -336,6 +336,88 @@ class StreamingOutputRecoveryTest {
         } finally { firstOpen.countDown(); driver.close() }
     }
 
+    @Test fun quickReturnDuringAPartialWriteRetiresTheOutputAndCannotResumeAnyVoice() = runBlocking<Unit> {
+        val blocked = CompletableDeferred<Unit>()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val intercept = AtomicBoolean()
+        val writesAfterRelease = AtomicInteger()
+        val devices = CopyOnWriteArrayList<Sink>()
+        val driver = StreamingEnginePort(compiler(), {
+            val sink = Sink().also { devices += it }
+            if (devices.size > 1) sink else object : AudioSink by sink {
+                override fun write(bytes: ByteArray, offset: Int, length: Int): Int {
+                    if (intercept.compareAndSet(true, false)) {
+                        blocked.complete(Unit)
+                        check(gate.await(15, java.util.concurrent.TimeUnit.SECONDS))
+                        return 8 // One stereo frame accepted by the old device.
+                    }
+                    if (blocked.isCompleted) writesAfterRelease.incrementAndGet()
+                    return sink.write(bytes, offset, length)
+                }
+            }
+        })
+        try {
+            waitUntil { driver.status.value.phase == DriverPhase.ATTACHED }
+            val original = PcmAsset.fromInterleaved(FloatArray(8192) { .07f })
+            assertTrue(driver.apply(EngineCommand.SwapProgram(0, 1, program())))
+            assertTrue(driver.apply(EngineCommand.Trigger(driver.snapshot().frame, 2, 0)))
+            assertTrue(driver.applyMonitoring(EngineCommand.SetOriginalSource(driver.snapshot().frame, 1, OriginalSource(original, loop = true))))
+            assertTrue(driver.applyMonitoring(EngineCommand.PlayOriginalSource(driver.snapshot().frame, 2)))
+            waitUntil { devices.first().energy > 1 }
+            val old = assertNotNull(driver.sourceOutputSession())
+            assertTrue(driver.originalPlayback().playing)
+            intercept.set(true)
+            withTimeout(5_000) { blocked.await() }
+            assertTrue(driver.releaseOutput())
+            assertFalse(driver.retryLostOutput(), "Automatic recovery cannot undo an explicit release")
+            assertTrue(driver.reattach())
+            assertNull(driver.sourceOutputSession())
+            assertEquals(OriginalPlaybackProbe.Unavailable, driver.originalPlaybackProbe())
+            assertFalse(driver.snapshot().outputAttached)
+            assertNull(driver.liveChopOutput())
+            gate.countDown()
+            waitUntil { devices.size == 2 && driver.sourceOutputSession() != null && driver.health().measuredBlocks >= 4 }
+            assertNotSame(old, driver.sourceOutputSession())
+            assertTrue(devices.first().closed)
+            assertEquals(0, writesAfterRelease.get())
+            assertEquals(0.0, devices.last().energy)
+            assertFalse(driver.originalPlayback().loaded)
+            assertEquals(0, driver.snapshot().activeVoices)
+            assertEquals(1L, driver.snapshot().programRevision)
+            assertEquals(0L, driver.status.value.faults)
+            assertTrue(driver.apply(EngineCommand.Trigger(driver.snapshot().frame, 3, 0)))
+            waitUntil { devices.last().energy > 1 }
+        } finally { gate.countDown(); driver.close() }
+    }
+
+    @Test fun releaseAndReturnDuringOpeningDiscardTheStaleDeviceOrItsFailure() = runBlocking<Unit> {
+        for (fails in listOf(false, true)) {
+            val entered = CompletableDeferred<Unit>()
+            val release = java.util.concurrent.CountDownLatch(1)
+            val opens = AtomicInteger()
+            val old = Sink()
+            val driver = StreamingEnginePort(compiler(), {
+                if (opens.incrementAndGet() == 1) {
+                    entered.complete(Unit)
+                    check(release.await(15, java.util.concurrent.TimeUnit.SECONDS))
+                    check(!fails) { "Old device vanished while opening" }
+                    old
+                } else Sink()
+            })
+            try {
+                withTimeout(5_000) { entered.await() }
+                assertTrue(driver.releaseOutput())
+                assertTrue(driver.reattach())
+                release.countDown()
+                waitUntil { driver.sourceOutputSession() != null }
+                assertEquals(2, opens.get())
+                if (!fails) assertTrue(old.closed)
+                assertEquals(0L, driver.status.value.faults)
+                assertFalse(driver.reattach())
+            } finally { release.countDown(); driver.close() }
+        }
+    }
+
     @Test fun quickReturnAfterReleaseEndsAttached() = runBlocking<Unit> {
         val sinks = CopyOnWriteArrayList<Sink>()
         val driver = StreamingEnginePort(compiler(), { Sink().also { sinks += it } })

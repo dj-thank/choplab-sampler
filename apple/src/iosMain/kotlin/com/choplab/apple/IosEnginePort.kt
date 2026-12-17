@@ -79,8 +79,7 @@ internal class IosEnginePort(
     val status: StateFlow<DriverStatus> = statusValue.asStateFlow()
     @Volatile private var closed = false
     @Volatile private var ownerStopped = false
-    @Volatile private var outputWanted = true
-    private val faultLatched = AtomicInt(0)
+    private val outputLifecycle = OutputLifecycle()
     @Volatile private var requestedMonitorGain = 1f
     @Volatile private var engineView: EngineView? = null
     @Volatile private var acknowledgedReadout: AcknowledgedReadout? = null
@@ -143,11 +142,7 @@ internal class IosEnginePort(
 
     /** Opens a fresh route after a fault or [releaseOutput]; false while starting, attached or closed. */
     fun reattach(): Boolean {
-        if (closed) return false
-        val releasing = !outputWanted
-        outputWanted = true
-        if (!releasing && statusValue.value.phase != DriverPhase.EDITING_ONLY) return false
-        faultLatched.store(0)
+        if (closed || !outputLifecycle.reattach()) return false
         dispatch_semaphore_signal(wake)
         return true
     }
@@ -155,7 +150,7 @@ internal class IosEnginePort(
     /** Lifecycle: close the route while the app is in the background; edits stay usable. */
     fun releaseOutput(): Boolean {
         if (closed) return false
-        outputWanted = false
+        outputLifecycle.release()
         dispatch_semaphore_signal(wake)
         return true
     }
@@ -196,7 +191,7 @@ internal class IosEnginePort(
         val snapshot = readout()
         val current = engineView
         return TransportState(snapshot.frame + (current?.offset ?: 0), snapshot.sequencePlaying, snapshot.programRevision,
-            snapshot.activeVoices, snapshot.eventOverflows, statusValue.value.phase == DriverPhase.ATTACHED,
+            snapshot.activeVoices, snapshot.eventOverflows, sourceOutputSession() != null,
             sequenceFrame = snapshot.sequenceFrame, sequencePaused = snapshot.sequencePaused, scratchFrame = snapshot.scratchFrame,
             metronomeEnabled = snapshot.metronomeEnabled, countInBeatsRemaining = snapshot.countInBeatsRemaining,
             recordingStartFrame = if (snapshot.recordingStartFrame < 0) -1 else snapshot.recordingStartFrame + (current?.offset ?: 0),
@@ -228,11 +223,10 @@ internal class IosEnginePort(
     fun originalPlayback(): OriginalPlayback = readout().let { OriginalPlayback(it.originalLoaded, it.originalPlaying, it.originalSourceFrame, it.originalMonitorGain) }
     fun originalPlaybackProbe(): OriginalPlaybackProbe {
         val current = engineView ?: return OriginalPlaybackProbe.Unavailable
-        val session = outputSession
-        if (statusValue.value.phase != DriverPhase.ATTACHED) return OriginalPlaybackProbe.Unavailable
+        val session = sourceOutputSession() ?: return OriginalPlaybackProbe.Unavailable
         val snapshot = EngineSnapshot()
         val copied = current.engine.readout.copyInto(snapshot)
-        if (current !== engineView || session !== outputSession || statusValue.value.phase != DriverPhase.ATTACHED) return OriginalPlaybackProbe.Unavailable
+        if (current !== engineView || session !== sourceOutputSession()) return OriginalPlaybackProbe.Unavailable
         if (!copied) return OriginalPlaybackProbe.Contended
         return OriginalPlaybackProbe.Ready(OriginalPlayback(snapshot.originalLoaded, snapshot.originalPlaying, snapshot.originalSourceFrame, snapshot.originalMonitorGain))
     }
@@ -241,11 +235,12 @@ internal class IosEnginePort(
     fun sourceOutputSession(): Any? {
         val session = outputSession
         val device = attached ?: return null
-        return if (!closed && statusValue.value.phase == DriverPhase.ATTACHED && session === outputSession && device === attached) session else null
+        return if (!closed && statusValue.value.phase == DriverPhase.ATTACHED &&
+            session === outputSession && device === attached && session === outputLifecycle.requested) session else null
     }
 
     fun health(): OutputHealth {
-        val device = attached.takeIf { statusValue.value.phase == DriverPhase.ATTACHED }
+        val device = attached.takeIf { sourceOutputSession() != null }
         val window = minOf(renderedBlocks, RENDER_WINDOW.toLong()).toInt()
         val times = renderNanos.copyOf(window).also { it.sort() }
         val blockNanos = blockFrames * 1_000_000_000.0 / EngineFormat.SAMPLE_RATE
@@ -255,16 +250,16 @@ internal class IosEnginePort(
     }
 
     /** Actual AVAudioPlayerNode completion count; absent when a hardware route is not attached. */
-    fun outputConsumedFrames(): Long? = attached.takeIf { statusValue.value.phase == DriverPhase.ATTACHED }?.consumedFrameCount()
+    fun outputConsumedFrames(): Long? = attached.takeIf { sourceOutputSession() != null }?.consumedFrameCount()
 
     /** Control-thread estimate of when an engine frame reaches the speaker; not a route calibration. */
     fun estimatedOutputNanos(engineFrame: Long): Long? {
         val device = attached ?: return null
-        if (statusValue.value.phase != DriverPhase.ATTACHED) return null
+        val session = sourceOutputSession() ?: return null
         val written = writtenFrame
         if (written < 0) return null
         val remaining = engineFrame - written + device.pendingFrames() + MasterLimiter.LOOKAHEAD_FRAMES
-        if (remaining !in -48_000L..720_000L) return null
+        if (remaining !in -48_000L..720_000L || device !== attached || session !== sourceOutputSession()) return null
         return monotonicNanos() + remaining * 1_000_000_000L / EngineFormat.SAMPLE_RATE
     }
 
@@ -287,6 +282,7 @@ internal class IosEnginePort(
             request.dropped = dropped; request.releasePcm(); request.answer.complete(accepted)
         }
         fun resetToEditingOnly(fault: DriverFault) {
+            if (fault != DriverFault.NONE && output != null) outputLifecycle.fail(outputSession)
             writtenFrame = -1
             attached = null
             outputSession = Any()
@@ -298,24 +294,26 @@ internal class IosEnginePort(
             engineView = EngineView(activeEngine, offset)
             acknowledgedReadout = null
             previousLosses = 0
-            if (fault != DriverFault.NONE) faultLatched.store(1)
             statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, fault, if (fault == DriverFault.NONE) faults else ++faults)
             inFlight.indices.forEach { index -> inFlight[index]?.let { complete(it, false, dropped = true) }; inFlight[index] = null }
         }
-        fun openRoute() {
+        fun openRoute(request: Any) {
             val result = openOutput()
             outputCapability = result.capability
             val opened = result.output
             when {
+                closed || request !== outputLifecycle.requested -> {
+                    opened?.close()
+                    statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, faults = faults)
+                }
                 opened == null -> {
-                    faultLatched.store(1)
+                    outputLifecycle.fail(request)
                     statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, DriverFault.NO_OUTPUT, ++faults)
                 }
-                !outputWanted || closed -> { opened.close(); statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, faults = faults) }
                 else -> {
                     output = opened
                     renderedBlocks = 0
-                    outputSession = Any()
+                    outputSession = request
                     attached = opened
                     writtenFrame = requireNotNull(engineView).offset + activeEngine.frame
                     statusValue.value = DriverStatus(DriverPhase.ATTACHED, faults = faults)
@@ -326,9 +324,14 @@ internal class IosEnginePort(
         try {
             while (!closed) {
                 ownerLoops++
-                if (output != null && !outputWanted) resetToEditingOnly(DriverFault.NONE)
+                if (output != null && outputSession !== outputLifecycle.requested) resetToEditingOnly(DriverFault.NONE)
                 if (output?.faulted == true) resetToEditingOnly(DriverFault.WRITE_FAILED)
-                if (output == null && outputWanted && faultLatched.load() == 0) openRoute()
+                if (output == null) {
+                    val request = outputLifecycle.requested
+                    if (request != null) openRoute(request)
+                    else if (statusValue.value.phase == DriverPhase.STARTING)
+                        statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, faults = faults)
+                }
                 var work = false
                 inFlight.firstOrNull { it?.cancelled == true }?.let { resetToEditingOnly(it.cancelFault) }
                 while (true) {
@@ -358,7 +361,7 @@ internal class IosEnginePort(
                     if (!work && inFlightCount == 0) { dispatch_semaphore_wait(wake, dispatch_time(DISPATCH_TIME_NOW, 20_000_000)); continue }
                 } else {
                     route.awaitSpace(3_000_000)
-                    if (!route.hasSpace()) continue
+                    if (outputSession !== outputLifecycle.requested || !route.hasSpace()) continue
                 }
 
                 val count = if (route == null) 1 else blockFrames
@@ -404,7 +407,7 @@ internal class IosEnginePort(
                 // An interruption may have stopped the route during awaitSpace or render.
                 // Never enqueue the finished block once that interruption is visible here.
                 if (closed) break
-                if (!outputWanted) { resetToEditingOnly(DriverFault.NONE); continue }
+                if (outputSession !== outputLifecycle.requested) { resetToEditingOnly(DriverFault.NONE); continue }
                 if (route.faulted) { resetToEditingOnly(DriverFault.WRITE_FAILED); continue }
                 // This long-lived NSThread has no UIKit run loop to drain temporary
                 // Objective-C objects created while scheduling AVAudioPlayerNode buffers.

@@ -1,6 +1,7 @@
 package com.choplab.apple
 
 import com.choplab.core.PcmPort
+import com.choplab.core.ai.SourcePreviewTransport
 import com.choplab.core.model.Asset
 import com.choplab.core.model.FrameRange
 import com.choplab.engine.EngineCommand
@@ -17,7 +18,7 @@ import kotlin.concurrent.atomics.AtomicReference
  * Independent original (SOURCE) transport and HAND scratch, ported from the JVM hosts' SourceAuditionController.
  * It never replaces Studio's document program or PAD table. PCM here is resident, so no prefetch step is needed.
  */
-internal class IosSourceAudition(private val driver: IosEnginePort, private val pcm: PcmPort, scope: CoroutineScope) : AutoCloseable {
+internal class IosSourceAudition(private val driver: IosEnginePort, private val pcm: PcmPort, scope: CoroutineScope) : SourcePreviewTransport, AutoCloseable {
     private val owner = SupervisorJob(scope.coroutineContext[Job])
     private val jobs = CoroutineScope(scope.coroutineContext + owner)
     private val generation = AtomicLong(0)
@@ -33,13 +34,14 @@ internal class IosSourceAudition(private val driver: IosEnginePort, private val 
     @Volatile private var keyApplied = false
     @Volatile private var handMonitorGain = 1f
 
-    fun cancelPreparation() {
+    override fun cancelPreparation() {
         generation.addAndFetch(1)
         preparation.exchange(null)?.cancel()
     }
 
-    private suspend fun ensureSource(asset: Asset, token: Long, loop: Boolean = false, range: FrameRange? = null): Boolean {
+    private suspend fun ensureSource(asset: Asset, token: Long, session: Any, loop: Boolean = false, range: FrameRange? = null): Boolean {
         require(range == null || range.end <= asset.frames)
+        if (driver.sourceOutputSession() !== session) return false
         if (loaded.load() == asset && loadedLoop == loop && loadedRange == range && hasCurrentSource()) return true
         val delivery = AtomicReference<PcmLease?>(null)
         val job = jobs.async { pcm.acquire(asset).also { delivery.store(it); ensureActive() } }
@@ -55,7 +57,7 @@ internal class IosSourceAudition(private val driver: IosEnginePort, private val 
             if (last <= first) return false
             return controls.withLock {
                 if (token != generation.load()) return@withLock false
-                val session = driver.sourceOutputSession() ?: return@withLock false
+                if (session !== driver.sourceOutputSession()) return@withLock false
                 loadedSession = null
                 val accepted = command { frame, id -> EngineCommand.SetOriginalSource(frame, id, OriginalSource(data, first, last, loop = loop, loopCrossfadeFrames = if (loop) 480 else 0)) } &&
                     command { frame, id -> EngineCommand.SetOriginalPitch(frame, id, semitones) }
@@ -80,42 +82,49 @@ internal class IosSourceAudition(private val driver: IosEnginePort, private val 
         return present && session === driver.sourceOutputSession()
     }
 
-    suspend fun play(asset: Asset, loop: Boolean = false, range: FrameRange? = null): Boolean {
+    override suspend fun play(asset: Asset, loop: Boolean, range: FrameRange?, expectedSession: Any?): Boolean {
         cancelPreparation()
         val token = generation.load()
-        if (!ensureSource(asset, token, loop, range)) return false
+        val session = expectedSession ?: driver.sourceOutputSession() ?: return false
+        if (!ensureSource(asset, token, session, loop, range)) return false
         return controls.withLock {
-            token == generation.load() && (keyApplied || sendKey()) && command { frame, id -> EngineCommand.PlayOriginalSource(frame, id) }
+            token == generation.load() && session === driver.sourceOutputSession() && (keyApplied || sendKey()) &&
+                token == generation.load() && session === driver.sourceOutputSession() &&
+                command { frame, id -> EngineCommand.PlayOriginalSource(frame, id) } && session === driver.sourceOutputSession()
         }
     }
-    suspend fun pause(): Boolean {
+    override suspend fun pause(): Boolean {
         cancelPreparation()
         return controls.withLock { command { frame, id -> EngineCommand.PauseOriginalSource(frame, id) } }
     }
-    suspend fun clear(): Boolean {
+    override suspend fun clear(): Boolean {
         cancelPreparation()
         loadedSession = null
         loaded.store(null)
         loadedPcm.exchange(null)?.close()
         return controls.withLock { command { frame, id -> EngineCommand.SetOriginalSource(frame, id, null) } }
     }
-    suspend fun seek(asset: Asset, nativeFrame: Long, loop: Boolean = false, range: FrameRange? = null): Boolean {
+    override suspend fun seek(asset: Asset, nativeFrame: Long, loop: Boolean, range: FrameRange?, expectedSession: Any?): Boolean {
         require(nativeFrame in 0..asset.frames)
         require(range == null || nativeFrame in range.start..range.end)
         cancelPreparation()
         val token = generation.load()
-        if (!ensureSource(asset, token, loop, range)) return false
+        val session = expectedSession ?: driver.sourceOutputSession() ?: return false
+        if (!ensureSource(asset, token, session, loop, range)) return false
         val frame48 = if (range == null) to48k(nativeFrame, asset.sampleRate) else
             to48k(nativeFrame, asset.sampleRate).coerceIn((range.start * 48_000 + asset.sampleRate - 1) / asset.sampleRate, range.end * 48_000 / asset.sampleRate)
-        return controls.withLock { token == generation.load() && command { frame, id -> EngineCommand.SeekOriginalSource(frame, id, frame48) } }
+        return controls.withLock {
+            token == generation.load() && session === driver.sourceOutputSession() &&
+                command { frame, id -> EngineCommand.SeekOriginalSource(frame, id, frame48) } && session === driver.sourceOutputSession()
+        }
     }
     /** Varispeed for listening; kept for the next source even when no route takes it now. */
-    suspend fun pitch(semitones: Float): Boolean {
+    override suspend fun pitch(semitones: Float): Boolean {
         require(semitones.isFinite() && semitones in -24f..24f)
         return controls.withLock { this.semitones = semitones; sendKey() }
     }
     private suspend fun sendKey(): Boolean = command { frame, id -> EngineCommand.SetOriginalPitch(frame, id, semitones) }.also { keyApplied = it }
-    suspend fun originalGain(gain: Float): Boolean {
+    override suspend fun originalGain(gain: Float): Boolean {
         require(gain.isFinite() && gain in 0f..1f)
         return controls.withLock { command { frame, id -> EngineCommand.SetOriginalMonitorGain(frame, id, gain) } }
     }
@@ -135,11 +144,13 @@ internal class IosSourceAudition(private val driver: IosEnginePort, private val 
         val first48 = to48k(start, asset.sampleRate)
         val last48 = to48k(end, asset.sampleRate)
         if (last48 <= first48 || last48 > Int.MAX_VALUE) return false
-        if (!ensureSource(asset, token)) return false
+        val session = driver.sourceOutputSession() ?: return false
+        if (!ensureSource(asset, token, session)) return false
         val at = from * 48_000.0 / asset.sampleRate
         return controls.withLock {
-            token == generation.load() && command { frame, id -> EngineCommand.SetHandMonitorGain(frame, id, handMonitorGain) } &&
-                token == generation.load() && command { frame, id -> EngineCommand.ScratchOriginalStart(frame, id, at, first48.toInt(), last48.toInt()) }
+            token == generation.load() && session === driver.sourceOutputSession() &&
+                command { frame, id -> EngineCommand.SetHandMonitorGain(frame, id, handMonitorGain) } &&
+                token == generation.load() && session === driver.sourceOutputSession() && command { frame, id -> EngineCommand.ScratchOriginalStart(frame, id, at, first48.toInt(), last48.toInt()) }
         }
     }
     suspend fun scratchTo(position: Double, durationFrames: Int): Boolean {
@@ -161,7 +172,7 @@ internal class IosSourceAudition(private val driver: IosEnginePort, private val 
         val hand = driver.handPlayback().sourceFrame
         return if (hand < 0) -1.0 else (hand * asset.sampleRate / 48_000).coerceIn(0.0, asset.frames.toDouble())
     }
-    fun nativeFrame(): Long = nativeFrame(null)
+    override fun nativeFrame(): Long = nativeFrame(null)
 
     fun nativeFrame(readout: OriginalPlayback?): Long {
         val asset = loaded.load() ?: return 0
