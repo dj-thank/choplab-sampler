@@ -10,6 +10,23 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.*
 
 class ContinuousPcmIdleTest {
+    @Test fun residentPcmHostsStayIdleWithoutPollingStreamingCounters() = runBlocking<Unit> {
+        var reads = 0
+        val scene = ImageComposeScene(500, 100, coroutineContext = coroutineContext) {
+            CEPcmHealth(ContinuousEditorFixture.state(), {}, { reads++; ContinuousEditorReadout() },
+                refreshKey = 0, monitorPcmPages = false) {}
+        }
+        try {
+            assertTrue(scene.becomesIdle())
+            repeat(3) {
+                delay(120)
+                assertFalse(scene.hasInvalidations(), "A resident-only host should not request streaming health frames")
+                scene.render(System.nanoTime()).close()
+            }
+            assertEquals(0, reads)
+        } finally { scene.close() }
+    }
+
     @Test fun healthyHeaderReleasesTheFrameClockAndStillObservesLaterPcmFailure() = runBlocking<Unit> {
         val latest = AtomicReference(ContinuousPcmReadout())
         var reads = 0

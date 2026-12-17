@@ -35,7 +35,7 @@ import kotlinx.coroutines.delay
 
 /** Uses the existing brand space: no extra row takes height away from the playable PADs. */
 @Composable internal fun CEPcmHealth(state: ContinuousEditorState, onAction: (ContinuousEditorAction) -> Unit,
-    readout: () -> ContinuousEditorReadout, refreshKey: Long, monitorPcmPages: Boolean, normal: @Composable () -> Unit) {
+    readout: () -> ContinuousEditorReadout, refreshKey: Long, monitorPcmPages: Boolean = true, normal: @Composable () -> Unit) {
     if (!monitorPcmPages) { normal(); return }
     val latestRead by rememberUpdatedState(readout)
     var pcm by remember { mutableStateOf(readout().pcm) }
