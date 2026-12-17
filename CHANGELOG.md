@@ -4,9 +4,12 @@
 
 - Validate Mac bundle identity and deployment target before installation. Review the December Homebrew libraries and pin the Mac and Windows media helper.
 - Reduce duplicate PCM accounting for up to 1,152 assets. Test rollback, reversed reservations and the steady-state render allocation budget.
-- Check autosave audio from the newest valid document first. Keep all three generations available for recovery.
+- Check the newest valid autosave first. Preserve new edits when temporarily unavailable audio returns and report competing writes before closing.
+- Maintain the stereo limiter peak in a fixed tree. Check both output channels against the direct window calculation, including resets and peak expiry.
 - Preserve the preferred BEAT split across window sizes and support the focused divider's arrow keys.
-- Check iPad Simulator process identity and bind release signing to tag pushes and the verified source repository.
+- Check iPad Simulator process identity, audio consumption, stereo exports, memory limits and recovery after a write error.
+- Compile against Android 37.1 with Compose BOM 2026.11.01 and AGP 9.5.3. Continue supporting Android 10 and targeting API 36.
+- Pin installer inputs, deliver the standalone media tool notices and restrict release signing to tag pushes from the verified source repository.
 
 ### Earlier rebuild work
 

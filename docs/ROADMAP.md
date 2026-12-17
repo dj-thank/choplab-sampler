@@ -5,9 +5,9 @@
 ## 現在地
 
 - **Macを優先**　Apple Silicon向けNEXTで、取込・チョップ・ビート・保存の4工程を扱います。配布用ZIPからの導入、更新、起動、保存再開は [Mac CI](../.github/workflows/mac-preview.yml) の対象です。実音、物理マイク、システム音声、VoiceOverでの確認が残ります。
-- **制作データ**　現行形式はschema 16です。schema 10〜15を読み込み、原音と加工履歴、Undo、ステレオの左右を保持します。さらに古い形式は原音救出の経路を使います。自動保存は3世代を保持し、必要な音源を検証できた最新の世代から開きます。
-- **音声と操作**　128 PADと1,024クリップを別々の音源で埋めた場合の再登録、再生中の割り当て、処理時間を計測します。ウィンドウ変更後のPADとタイムラインの幅、キーボード操作、録音と終了の競合を回帰試験に含めます。
-- **Android / Windows**　[共通CI](../.github/workflows/ci.yml) でテスト、パッケージ、履歴検査と依存一覧を確認します。Android SDK 37.0で動作するCompose BOMを維持し、37.1を要求する版はSDK更新と一緒に再検証します。
+- **制作データ**　現行形式はschema 16です。schema 10〜15を読み込み、原音と加工履歴、Undo、ステレオの左右を保持します。さらに古い形式は原音救出の経路を使います。自動保存は3世代を保持し、必要な音源を検証できた最新の世代から開きます。復旧後に元の音源が戻っても新しい編集を優先し、保存競合があれば終了前に確認します。
+- **音声と操作**　128 PADと1,024クリップを別々の音源で埋めた場合の再登録、再生中の割り当て、処理時間を計測します。リミッターは左右のピークをまとめて追跡し、従来の全走査とサンプル単位で出力を照合します。ウィンドウ変更後のPADとタイムラインの幅、キーボード操作、録音と終了の競合を回帰試験に含めます。
+- **Android / Windows**　[共通CI](../.github/workflows/ci.yml) でテスト、パッケージ、履歴検査と依存一覧を確認します。Compose BOM 2026.11.01に合わせてコンパイル用SDKを37.1に更新。最低対応はAndroid 10（API 29）、targetSdkは36を維持します。
 - **iPadOS**　[Appleホスト](../apple/README.md) と [Simulator CI](../.github/workflows/ipad-native-foundation.yml) があります。未署名ビルド、実機への署名導入、物理入出力は各々の結果で判断します。
 
 ## 使う・開発する
@@ -31,7 +31,7 @@
 | 9 4パート分離 | 本番ORT経路、メモリ境界、取消、固定モデル推論。JVM既定HTTPSの初回取得/修復を実通信で確認 | 長尺/実曲品質、取得UIと他OSのネットワーク経路、実機受入 |
 | 10 練習coach | 練習・履歴・掛合いの制作接続 | 実音・人の体験受入 |
 | 11 仕上げ・1.0 | WASAPI、初回guide、配布/NOTICE基盤 | 正式署名/公証、完全source、実route/性能/VoiceOver/TalkBack、HUMAN_GO |
-| iPadOS | Apple host、厳密な保存/資産、AVAudioEngine、4工程、構想、24bit WAV、Simulator/実機向けbuild入口 | 実Simulator/未署名device appのbuild・導入・再起動はCI成功。署名・所有iPadでの制作通し。未接続adapterは[Apple host](../apple/README.md)に明記 |
+| iPadOS | Apple host、厳密な保存/資産、AVAudioEngine、4工程、構想、24bit WAV、Simulator/実機向けbuild入口 | Simulatorの導入と再起動、未署名の実機向けビルドをCIで確認。署名と所有iPadでの制作通しは未確認。未接続adapterは[Apple host](../apple/README.md)に明記 |
 
 ## 次に取り組む残課題
 
