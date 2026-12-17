@@ -3,6 +3,7 @@
   "reviewedOn": "2026-12-17",
   "scope": "Mac preview dependency review against the 40 files observed on Apple Silicon. Seven formulae changed 13 filenames. Eight additional formulae changed archives without a filename change.",
   "policy": "config/mac-media-tool-files-20261217.txt",
+  "packagedOnAppleSilicon": "https://github.com/dj-thank/choplab-sampler/actions/runs/49998202658/job/154117860229",
   "observation": "https://github.com/dj-thank/choplab-sampler/actions/runs/49994058762/job/154104351748",
   "baseline": "https://github.com/Homebrew/homebrew-core/tree/bed60148717a449139f904b19296f84552eb1a8f",
   "previousReview": "config/mac-media-source-review-20261025.json",

@@ -231,8 +231,13 @@ fun registerWindowsImage(taskName: String, imageName: String, outputFolder: org.
         require(spotifyClient.isEmpty() || spotifyClient.matches(Regex("[A-Za-z0-9]{16,128}")))
         if (spotifyClient.isNotEmpty()) args("--java-options", "-Dchoplab.spotifyClientId=$spotifyClient")
         doLast {
+            val media = rootProject.file(windowsMediaToolsDirectory)
+            val receipt = groovy.json.JsonSlurper().parse(media.resolve("runtime.json")) as Map<*, *>
+            val verifiedFiles = (receipt["sha256"] as Map<*, *>).keys.map { it as String } + "runtime.json"
             project.copy {
-                from(rootProject.file(windowsMediaToolsDirectory))
+                from(media)
+                include(verifiedFiles)
+                includeEmptyDirs = false
                 into(destinationDir.resolve("$imageName/tools"))
             }
             project.copy {
@@ -250,7 +255,7 @@ require(windowsPreviewPackageDirectory.get() != windowsPackageDirectory.get()) {
 registerWindowsImage("packageWindowsPreview", "ChopLab Preview", windowsPreviewPackageDirectory, true)
 registerWindowsImage("packageWindowsLinkedPreview", "ChopLab Preview", providers.provider { "windows-linked-preview-app-image" }, true, linked = true)
 
-val macMediaToolsDirectory = layout.buildDirectory.dir("mac-media-tools")
+val macMediaToolsDirectory = layout.buildDirectory.dir("mac-media-tools-20261212")
 val prepareMacMediaTools = tasks.register<Exec>("prepareMacMediaTools") {
     group = "distribution"
     description = "Prepare and hash the self-contained local Mac media tool bundle"

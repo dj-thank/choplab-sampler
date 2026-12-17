@@ -1,11 +1,12 @@
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from scripts import prepare_mac_media_tools as tools
-from scripts.mac_tool_policy import media_file_sets, matching_policy
+from scripts.mac_tool_policy import audio_file_sets, media_file_sets, matching_policy
 
 
 class MacToolPolicyTest(unittest.TestCase):
@@ -39,6 +40,40 @@ class MacToolPolicyTest(unittest.TestCase):
             self.assertTrue(set(row["files"]) <= self.dec17)
         for old, new in zip(sorted(removed), sorted(added)):
             self.assertIsNone(matching_policy(self.dec17 - {new} | {old}, self.policies))
+
+    def test_audio_only_graphs_are_complete_coherent_subsets(self):
+        policies = audio_file_sets(Path(__file__).resolve().parents[2])
+        old, current = policies.values()
+        self.assertTrue(old < self.old and current < self.dec17)
+        self.assertEqual(21, len(old))
+        self.assertEqual(21, len(current))
+        self.assertEqual(11, len(current - old))
+        for name, files in policies.items():
+            self.assertEqual(name, matching_policy(files, policies))
+        self.assertIsNone(matching_policy(current - {"libssl.4.dylib"} | {"libssl.3.dylib"}, policies))
+        self.assertIsNone(matching_policy(current | {"node"}, policies))
+
+    @unittest.skipUnless(os.name == "posix", "Mac uses POSIX directory rename")
+    def test_interrupted_preparation_leaves_an_empty_destination_and_can_retry(self):
+        def stage(out, *_):
+            (out / "ffmpeg").write_bytes(b"staged")
+            if fail:
+                raise RuntimeError("interrupted build")
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(tools.platform, "system", return_value="Darwin"), \
+                patch.object(tools, "_build", side_effect=stage):
+            out = Path(directory) / "bundle"
+            fail = True
+            with self.assertRaisesRegex(RuntimeError, "interrupted build"):
+                tools.prepare(out, audio_only=True)
+            self.assertEqual([], list(out.iterdir()))
+            self.assertEqual([out], list(out.parent.iterdir()))
+            fail = False
+            tools.prepare(out, audio_only=True)
+            self.assertEqual(b"staged", (out / "ffmpeg").read_bytes())
+            with self.assertRaisesRegex(RuntimeError, "hash-verified"):
+                tools.prepare(out, audio_only=True)
+            self.assertEqual(b"staged", (out / "ffmpeg").read_bytes())
 
     def test_cached_media_needs_the_upstream_digest_even_with_a_consistent_manifest(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(tools.platform, 'system', return_value='Darwin'):

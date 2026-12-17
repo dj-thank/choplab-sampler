@@ -186,7 +186,7 @@ def build(java_home, tools, signed=False, linked=False):
             if path.is_file():
                 with path.open('rb') as stream:
                     digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-                manifest['files'][str(path.relative_to(app))] = {'sha256': digest, 'bytes': path.stat().st_size}
+                manifest['files'][path.relative_to(app).as_posix()] = {'sha256': digest, 'bytes': path.stat().st_size}
         parent.mkdir(parents=True, exist_ok=True)
         # Generated app-only destination; never touches Application Support or installed apps.
         backup = stage / 'previous.app'

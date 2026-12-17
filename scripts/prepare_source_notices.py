@@ -22,6 +22,7 @@ REPOSITORY = "dj-thank/choplab-sampler"
 INPUTS = (
     "LICENSE", "NOTICE.md", "docs/RELEASE.md",
     "licenses/onnxruntime-LICENSE.txt", "licenses/quickjs-LICENSE.txt",
+    "licenses/yt-dlp-LICENSE.txt", "licenses/yt-dlp-THIRD-PARTY.txt",
     "licenses/Apache-2.0.txt", "licenses/LGPL-2.1.txt", "licenses/GPL-3.0.txt", "licenses/jna-NOTICE.txt",
     "config/source-notice-texts.json",
     "config/android-ffmpeg-audio.json", "scripts/android_runtime_pins.json",
@@ -29,6 +30,7 @@ INPUTS = (
     "config/nio-source-class-map-20261025.json", "licenses/r8-verification-BSD.txt", "licenses/desugar-jdk-libs-LICENSE.txt",
     "config/nio-configuration-source-class-map-20261025.json",
     "config/windows-onnxruntime.json", "config/windows-quickjs.json",
+    "config/mac-audio-tool-files.txt", "config/mac-audio-tool-files-20261217.txt",
     "config/mac-media-tool-files.txt",
     "config/mac-media-tool-files-20261006.txt", "scripts/mac_tool_policy.py",
     "config/mac-media-tool-files-20261013.txt",

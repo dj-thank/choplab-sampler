@@ -52,7 +52,7 @@ def verify_package(app, manifest_path=None):
     manifest = json.loads((manifest_path if manifest_path is not None else app.parent / 'manifest.json').read_text())
     if manifest['profile'] != 'preview-next':
         raise RuntimeError('Select the isolated NEXT package')
-    actual = {str(path.relative_to(app)) for path in app.rglob('*') if path.is_file() and not path.is_symlink()}
+    actual = {path.relative_to(app).as_posix() for path in app.rglob('*') if path.is_file() and not path.is_symlink()}
     if actual != set(manifest['files']):
         raise RuntimeError('App files differ from the package manifest')
     for name, expected in manifest['files'].items():

@@ -55,7 +55,8 @@ class SourceNoticesTest(unittest.TestCase):
         index = self.stage(require_committed=True)
         self.assertEqual(b"existing native bytes", native.read_bytes())
         self.assertEqual((ROOT / "NOTICE.md").read_bytes(), (self.output / "NOTICE.md").read_bytes())
-        for name in ("LICENSE", "licenses/onnxruntime-LICENSE.txt", "licenses/quickjs-LICENSE.txt"):
+        for name in ("LICENSE", "licenses/onnxruntime-LICENSE.txt", "licenses/quickjs-LICENSE.txt",
+                     "licenses/yt-dlp-LICENSE.txt", "licenses/yt-dlp-THIRD-PARTY.txt"):
             self.assertEqual((ROOT / name).read_bytes(), (self.output / name).read_bytes())
         nio = (self.output / notices.NIO_LICENSE).read_bytes()
         self.assertEqual(1491, len(nio))
@@ -106,7 +107,7 @@ class SourceNoticesTest(unittest.TestCase):
         self.assertIn("原source bytesは無改変", (self.output / notices.README).read_text())
         self.assertIn("再build用の元 `.py`", (self.output / notices.README).read_text())
         with zipfile.ZipFile(self.archive) as archive:
-            self.assertEqual(44, len(archive.namelist()))
+            self.assertEqual(48, len(archive.namelist()))
             for name in ("mac-media-tool-files-20261217.txt", "mac-media-source-review-20261217.json"):
                 self.assertEqual((ROOT / "config" / name).read_bytes(), archive.read("source-notices/config/" + name))
             self.assertIn("source-notices/config/nio-configuration-source-class-map-20261025.json", archive.namelist())

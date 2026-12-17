@@ -37,7 +37,7 @@ def verify_package(app, manifest_path):
         raise RuntimeError('The app and manifest profiles do not match')
     if not re.fullmatch(r'[0-9a-f]{40}', manifest.get('source', '')) or manifest.get('working_tree_dirty') is not False:
         raise RuntimeError('The package must identify a clean source revision')
-    actual = {str(p.relative_to(app)) for p in app.rglob('*') if p.is_file() and not p.is_symlink()}
+    actual = {p.relative_to(app).as_posix() for p in app.rglob('*') if p.is_file() and not p.is_symlink()}
     if actual != set(manifest['files']):
         raise RuntimeError('The app file list differs from its manifest')
     for name, expected in manifest['files'].items():

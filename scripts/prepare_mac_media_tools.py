@@ -12,12 +12,13 @@ import platform
 import re
 import shutil
 import subprocess
+import tempfile
 import urllib.request
 
 if __package__:
-    from .mac_tool_policy import media_file_sets, matching_policy
+    from .mac_tool_policy import audio_file_sets, media_file_sets, matching_policy
 else:
-    from mac_tool_policy import media_file_sets, matching_policy
+    from mac_tool_policy import audio_file_sets, media_file_sets, matching_policy
 
 YTDLP_VERSION = '2026.12.12'
 YTDLP_SHA256 = '1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619'
@@ -51,8 +52,7 @@ def locate(name):
 
 def prepare(out, audio_only=False):
     root = Path(__file__).resolve().parents[1]
-    policy = "config/mac-audio-tool-files.txt" if audio_only else "config/mac-media-tool-files.txt"
-    policies = {policy: frozenset((root / policy).read_text().splitlines())} if audio_only else media_file_sets(root)
+    policies = audio_file_sets(root) if audio_only else media_file_sets(root)
     commands = [("ffmpeg", "-version"), ("ffprobe", "-version")] + ([] if audio_only else [("node", "--version")])
     if platform.system() != 'Darwin':
         raise RuntimeError('Mac tools must be prepared on macOS')
@@ -77,6 +77,18 @@ def prepare(out, audio_only=False):
                 print('Existing Mac tool bundle verified')
                 return
         raise RuntimeError('Use an empty staging directory or a complete hash-verified Mac tool bundle')
+    # Interrupted downloads, relocation or signing must leave the destination retryable.
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix=".mac-tools-") as temporary:
+        stage = Path(temporary) / "tools"
+        stage.mkdir()
+        _build(stage, audio_only, policies, commands)
+        if out.is_symlink() or any(out.iterdir()):
+            raise RuntimeError("Mac tool destination changed while staging")
+        # POSIX rename replaces only an empty directory. Never remove an existing bundle.
+        stage.replace(out)
+
+
+def _build(out, audio_only, policies, commands):
     copied = {}
     origins = {}
     edges = {}
