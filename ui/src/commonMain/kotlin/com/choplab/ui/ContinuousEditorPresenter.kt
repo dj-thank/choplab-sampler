@@ -2032,6 +2032,13 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         view.update { it.copy(recordingSource = false, systemSource = false, pendingRecording = pending, recordingInterruption = reason, status = ContinuousStatus.SAVING) }
         return saveSource(pending)
     }
+    /** Even an empty or not-yet-cued input owns a device until the host can stop it. */
+    private suspend fun discardEmptyInput(system: Boolean = false): Boolean = try {
+        if (system) ports.systemAudioCapture?.discard() else ports.discardVoice()
+        true
+    } catch (cancel: CancellationException) { throw cancel }
+    catch (_: Exception) { false }
+
     private suspend fun saveSource(pending: PendingRecording): Boolean {
         if (pending.applied) return acknowledgeRecording(pending)
         val system = pending.system
@@ -2050,7 +2057,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { return report(ContinuousStatus.VOICE_NOT_SAVED, false) }
             ?: run {
-                if (system) ports.systemAudioCapture?.discard() else ports.discardVoice()
+                if (!discardEmptyInput(system)) return report(ContinuousStatus.VOICE_NOT_SAVED, false)
                 view.update { it.copy(pendingRecording = null) }
                 return report(if (system) ContinuousStatus.SYSTEM_EMPTY else ContinuousStatus.VOICE_EMPTY, true)
             }
@@ -2216,7 +2223,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         }
         val timedOut = ports.recordingCue?.armingTimedOut() == true
         if (timedOut || (recording.cueFrame >= 0 && !recordingCueHasStarted(recording.cueFrame))) {
-            ports.discardVoice()
+            if (!discardEmptyInput()) return report(ContinuousStatus.VOICE_NOT_SAVED, false)
             return report(if (timedOut) ContinuousStatus.RECORDING_ARM_TIMEOUT else ContinuousStatus.RECORDING_CUE_CANCELLED, true)
         }
         val pending = PendingRecording(voice = recording, full = ports.voiceFull(), interrupted = ports.voiceInterrupted())
@@ -2238,7 +2245,11 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         val take = try { ports.stopVoice("VOICE $number") }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { return report(ContinuousStatus.VOICE_NOT_SAVED, false) }
-            ?: run { ports.discardVoice(); view.update { it.copy(pendingRecording = null) }; return report(ContinuousStatus.VOICE_EMPTY, true) }
+            ?: run {
+                if (!discardEmptyInput()) return report(ContinuousStatus.VOICE_NOT_SAVED, false)
+                view.update { it.copy(pendingRecording = null) }
+                return report(ContinuousStatus.VOICE_EMPTY, true)
+            }
         val asset = take.asset
         val rate = asset.sampleRate.toLong()
         // Take frames ahead of the song: cut from the clip's start, or (negative) how late the clip starts.
@@ -2967,7 +2978,12 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             else -> false
         }
         if (writingFile()) return QuitReadiness.WRITING_FILE
-        val recorded = finishRecording()
+        val recorded = try { finishRecording() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) {
+                view.update { it.copy(status = ContinuousStatus.VOICE_NOT_SAVED) }
+                false
+            }
         return when {
             writingFile() -> QuitReadiness.WRITING_FILE
             !recorded -> QuitReadiness.RECORDING_UNSAVED

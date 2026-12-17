@@ -2435,6 +2435,52 @@ class ContinuousEditorPresenterTest {
         } finally { h.close() }
     }
 
+    @Test fun quitDuringCountInReportsAStopTimeoutAndAllowsReturningToTheEditor() = runBlocking<Unit> {
+        val h = Harness(voice = true, decoratePorts = { base -> object : ContinuousEditorPorts by base {
+            override val recordingCue = object : RecordingCuePort {
+                override suspend fun startArmedVoice(maxSeconds: Int) = base.startVoice(maxSeconds)
+                override fun cueVoiceAt(engineFrame: Long) = engineFrame > 0
+                override fun armingTimedOut() = false
+            }
+            override suspend fun discardVoice(): Unit = error("The microphone did not stop within its deadline")
+        } })
+        try {
+            h.until { it.permits(ContinuousCapability.RECORD_VOICE) }
+            val before = h.studio.document.value
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordingGuide(RecordingGuideAction.CountInBars(1))))
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordVoice))
+            h.until { it.recordingVoice && it.recordingGuide.beatsRemaining > 0 }
+            assertEquals(ContinuousEditorPresenter.QuitReadiness.RECORDING_UNSAVED, h.presenter.prepareForQuit())
+            h.presenter.cancelClose()
+            h.until { !it.closing && !it.recordingVoice && it.status == ContinuousStatus.VOICE_NOT_SAVED }
+            assertEquals(before, h.studio.document.value)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.SelectPad(1)))
+        } finally { h.close() }
+    }
+
+    @Test fun quitKeepsAnEmptyTakePendingUntilItsFailedCleanupCanBeRetried() = runBlocking<Unit> {
+        var failOnce = true
+        val h = Harness(voice = true, decoratePorts = { base -> object : ContinuousEditorPorts by base {
+            override suspend fun discardVoice() {
+                if (failOnce) { failOnce = false; error("Device busy") }
+                base.discardVoice()
+            }
+        } })
+        try {
+            h.ports.takeFrames = null
+            h.until { it.permits(ContinuousCapability.RECORD_VOICE) }
+            val before = h.studio.document.value
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordVoice))
+            assertEquals(ContinuousEditorPresenter.QuitReadiness.RECORDING_UNSAVED, h.presenter.prepareForQuit())
+            h.presenter.cancelClose()
+            h.until { !it.closing && it.pendingRecording && it.status == ContinuousStatus.VOICE_NOT_SAVED }
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
+            h.until { !it.pendingRecording && it.status == ContinuousStatus.VOICE_EMPTY }
+            assertEquals(before, h.studio.document.value)
+            assertEquals(1, h.ports.discards)
+        } finally { h.close() }
+    }
+
     @Test fun theFirstVoiceTakeNeedsNoPadsAndClearsItsClockAfterSaveUndoOrOutputLoss() = runBlocking<Unit> {
         val h = Harness(voice = true) { Project() }
         try {
@@ -3593,7 +3639,10 @@ class ContinuousEditorPresenterTest {
             // The song's transport as the engine would report it.
             transport = when (command) {
                 is EngineCommand.Resume -> transport.copy(playing = true, sequencePaused = false)
-                is EngineCommand.Pause -> transport.copy(playing = false, sequencePaused = true)
+                is EngineCommand.CountInAndResume -> transport.copy(countInBeatsRemaining = command.bars * 4,
+                    recordingStartFrame = transport.frame + command.bars * 96_000L, playing = command.bars == 0,
+                    recordingStartedFrame = if (command.bars == 0) transport.frame else -1)
+                is EngineCommand.Pause -> transport.copy(playing = false, sequencePaused = true, countInBeatsRemaining = 0)
                 is EngineCommand.Stop -> {
                     // A successful safety Stop drains/fences the full queue; later route effects can be acknowledged.
                     refuseReleases = false
