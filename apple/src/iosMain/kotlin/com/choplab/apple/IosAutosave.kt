@@ -13,26 +13,31 @@ internal data class Recovery(val project: Project, val revision: Long, val gener
 internal class IosAutosave(directory: String, private val assets: IosAssetStore,
     private val beforeCommit: () -> Unit = {}) {
     val directory = canonicalDirectory(directory)
-    private val lock = HostLock()
-    private var baselineInitialized = false
+    // Editors in the same app can briefly share a profile while a window is reopening.
+    private companion object { val lock = HostLock() }
+    private var observedGeneration: Long? = null
     private var lastPersisted: Recovery? = null
     init { ensureDirectory(directory) }
 
     /** False means this exact document/revision is already durable, never that a newer unreadable slot won. */
     fun save(project: Project, revision: Long): Boolean = lock.withLock {
         require(revision >= 0)
-        if (!baselineInitialized) initializeBaseline(latestValid())
+        val slots = documents()
+        val highest = slots.maxOfOrNull { it.generation } ?: -1L
+        if (observedGeneration == null) initializeBaseline(latestValid(slots), highest)
+        check(highest == observedGeneration) { "Another editor saved this document" }
         lastPersisted?.let { previous ->
             require(revision >= previous.revision) { "Stale autosave revision" }
             if (revision == previous.revision) {
                 require(project == previous.project) { "Conflicting autosave revision" }
-                if (readGeneration("$directory/autosave.${previous.generation % 3}.json") == previous) return@withLock false
+                if (latestValid(slots) == previous) return@withLock false
+                check(previous.generation == highest) { "A newer document became available" }
             }
         }
         // A temporarily unavailable asset must not reset the generation counter and make an older slot win later.
-        val previous = (0..2).mapNotNull { readGeneration("$directory/autosave.$it.json", verifyAssets = false) }.maxByOrNull { it.generation }
         require(project.assets.all { !it.required || assets.verified(it) }) { "Autosave cannot commit missing assets" }
-        val generation = (previous?.generation ?: -1L).also { check(it < Long.MAX_VALUE) } + 1
+        check(highest < Long.MAX_VALUE)
+        val generation = highest + 1
         val document = ProjectJson.encode(project)
         val envelope = ProjectJson.encodeElement(obj("generation" to num(generation), "revision" to num(revision),
             "documentHash" to str(sha256(document)), "project" to ProjectJson.toJson(project)))
@@ -47,30 +52,35 @@ internal class IosAutosave(directory: String, private val assets: IosAssetStore,
             if (regularFileSize(destination) != null && readGeneration(destination) == null)
                 renameReplacing(destination, "$directory/" + uniqueName("retained-unreadable-") + ".json")
             renameReplacing(pending, destination)
-            lastPersisted = Recovery(project, revision, generation)
+            initializeBaseline(Recovery(project, revision, generation), generation)
             true
         } finally { deleteFile(pending) }
     }
 
     fun recover(): Recovery? = lock.withLock {
-        latestValid().also { if (!baselineInitialized) initializeBaseline(it) }
+        val slots = documents()
+        latestValid(slots).also { initializeBaseline(it, slots.maxOfOrNull { slot -> slot.generation } ?: -1L) }
     }
 
     fun contains(project: Project, revision: Long): Boolean = lock.withLock {
-        (0..2).any { index ->
-            val slot = readGeneration("$directory/autosave.$index.json", verifyAssets = false)
-            slot?.revision == revision && slot.project == project && hasAssets(slot)
-        }
+        val slots = documents()
+        val latest = latestValid(slots)
+        latest?.revision == revision && latest.project == project &&
+            slots.maxOfOrNull { it.generation } == observedGeneration
     }
 
-    private fun initializeBaseline(value: Recovery?) { lastPersisted = value; baselineInitialized = true }
+    private fun initializeBaseline(value: Recovery?, highest: Long) {
+        lastPersisted = value
+        observedGeneration = highest
+    }
 
     /** Whether any slot file exists, valid or not; a failed recovery must then not start over silently. */
     fun hasSavedDocument(): Boolean = (0..2).any { regularFileSize("$directory/autosave.$it.json") != null }
 
-    private fun latestValid(): Recovery? =
-        (0..2).mapNotNull { readGeneration("$directory/autosave.$it.json", verifyAssets = false) }
-            .sortedByDescending { it.generation }.firstOrNull(::hasAssets)
+    private fun documents() = (0..2).mapNotNull { readGeneration("$directory/autosave.$it.json", verifyAssets = false) }
+
+    private fun latestValid(slots: List<Recovery>): Recovery? =
+        slots.sortedByDescending { it.generation }.firstOrNull(::hasAssets)
 
     private fun hasAssets(slot: Recovery): Boolean = try {
         slot.project.assets.all { !it.required || assets.verified(it) }

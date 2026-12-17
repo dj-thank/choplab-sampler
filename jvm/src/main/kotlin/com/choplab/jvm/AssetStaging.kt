@@ -10,6 +10,16 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption.*
 import java.util.UUID
 
+/** Keep the inode in place after unlocking. Callers serialize opens in-process on their path monitor. */
+internal fun <T> withStoreFileLock(path: Path, ifBusy: () -> T, action: () -> T): T {
+    FileChannel.open(path, CREATE, READ, WRITE, NOFOLLOW_LINKS).use { channel ->
+        require(Files.isRegularFile(path, NOFOLLOW_LINKS) && channel.size() == 0L) { "Invalid store lock" }
+        val lease = try { channel.tryLock() } catch (_: OverlappingFileLockException) { null }
+        if (lease == null) return ifBusy()
+        lease.use { return action() }
+    }
+}
+
 /** Worker-only publication ownership. The stable lock inode is deliberately never deleted. */
 internal class AssetStaging(private val directory: Path, private val monitor: StoreLock) {
     fun <T> publish(action: () -> T): T = synchronized(monitor) {
@@ -28,13 +38,7 @@ internal class AssetStaging(private val directory: Path, private val monitor: St
     }
 
     private fun <T> withLock(ifBusy: () -> T, action: () -> T): T {
-        val path = directory.resolve(LOCK_NAME)
-        FileChannel.open(path, CREATE, READ, WRITE, NOFOLLOW_LINKS).use { channel ->
-            require(Files.isRegularFile(path, NOFOLLOW_LINKS) && channel.size() == 0L) { "Invalid asset publication lock" }
-            val lock = try { channel.tryLock() } catch (_: OverlappingFileLockException) { null }
-            if (lock == null) return ifBusy()
-            lock.use { return action() }
-        }
+        return withStoreFileLock(directory.resolve(LOCK_NAME), ifBusy, action)
     }
 
     /** Register before creating payload: an incomplete registration can never own large audio bytes. */

@@ -4,6 +4,9 @@ import com.choplab.core.*
 import com.choplab.core.edit.*
 import com.choplab.core.model.*
 import com.choplab.core.persistence.ProjectJson
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
@@ -63,6 +66,23 @@ class AppleStorageTest {
         assertEquals(4L, autosave.recover()?.revision)
         FileWriter("$autosaveRoot/autosave.0.json", exclusive = false).use { it.write(byteArrayOf(1)); it.syncAndClose() }
         assertEquals(3L, autosave.recover()?.revision)
+    }
+    @Test fun staleEditorCannotConfirmOrReplaceANewerAutosave() {
+        val store = IosAssetStore(directory())
+        val root = directory()
+        val first = IosAutosave(root, store)
+        val old = Project(title = "First")
+        val newer = Project(title = "Second")
+        assertTrue(first.save(old, 10))
+        val second = IosAutosave(root, store)
+        assertEquals(10L, second.recover()?.revision)
+        assertTrue(second.save(newer, 11))
+        assertFalse(first.contains(old, 10))
+        assertFails { first.save(old, 10) }
+        assertFails { first.save(old.copy(title = "Late"), 12) }
+        assertEquals(newer, first.recover()?.project)
+        assertFalse(first.save(newer, 11))
+        assertTrue(first.save(newer.copy(title = "After reload"), 12))
     }
     @Test fun unavailableOldAssetDoesNotResetAutosaveGeneration(): Unit = runBlocking {
         val store = IosAssetStore(directory())
@@ -162,6 +182,30 @@ class AppleStorageTest {
         pcm.close()
         assertEquals(0L, store.memory.usedBytes)
         assertContentEquals(bytes, store.read(asset))
+    }
+    @Test fun replacementStopDoesNotResetTheSilentEditor(): Unit = runBlocking {
+        val store = IosAssetStore(directory())
+        val pcm = IosPcmPort(store, store.memory)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val driver = IosEnginePort(ProgramCompiler(pcm), {
+            entered.complete(Unit)
+            runBlocking { withTimeout(15_000) { release.await() } }
+            AudioOutputOpen.disabled()
+        }, memory = store.memory)
+        try {
+            withTimeout(10_000) { entered.await() }
+            val future = async(start = CoroutineStart.UNDISPATCHED) { driver.apply(EngineCommand.Release(48_000, 100, 0)) }
+            val stop = async(start = CoroutineStart.UNDISPATCHED) { driver.apply(EngineCommand.Stop(256, 101)) }
+            val urgent = async(start = CoroutineStart.UNDISPATCHED) { driver.apply(EngineCommand.Stop(0, 102)) }
+            release.complete(Unit)
+            assertTrue(urgent.await())
+            assertFalse(stop.await())
+            assertFalse(future.await())
+            assertEquals(DriverStatus(DriverPhase.EDITING_ONLY, DriverFault.NO_OUTPUT, 1), driver.status.value)
+            assertTrue(driver.apply(EngineCommand.StopAll(driver.snapshot().frame, 103)))
+        } finally { release.complete(Unit); driver.close(); pcm.close() }
+        assertEquals(0L, store.memory.usedBytes)
     }
     @Test fun unavailableOutputRefusesPlaybackButAcknowledgesEditsAndStop(): Unit = runBlocking {
         val store = IosAssetStore(directory())

@@ -189,7 +189,8 @@ class PersistenceTest {
         assertTrue(autosave.save(project, 1, mapOf(asset.hash to bytes)))
         repeat(3) { assertTrue(autosave.save(project.copy(title = "Generation ${it + 2}"), it + 2L)) }
         assertFalse(autosave.save(project, 3))
-        assertEquals(3L, Files.list(autosave.directory).use { it.count() })
+        assertEquals(setOf("autosave.0.json", "autosave.1.json", "autosave.2.json", AutosaveStore.LOCK_NAME),
+            Files.list(autosave.directory).use { it.map { path -> path.fileName.toString() }.toList().toSet() })
         assertEquals(4L, autosave.recover()!!.revision)
         assertTrue(asset.hash in autosave.protectedAssets(setOf("u".repeat(64)), setOf("j".repeat(64))))
         assertTrue("u".repeat(64) in autosave.protectedAssets(setOf("u".repeat(64))))
@@ -221,7 +222,9 @@ class PersistenceTest {
             assertEquals(listOf(items.last().hash), inspected)
             inspected.clear()
             assertFalse(saves.save(Fixtures.project(items.last()), 4))
-            assertEquals(listOf(items.last().hash), inspected)
+            assertTrue(inspected.isEmpty(), "A skipped duplicate does not require another decode")
+            saves.ensureSaved(Fixtures.project(items.last()), 4)
+            assertEquals(listOf(items.last().hash), inspected, "Final acknowledgement verifies durable audio")
             assertEquals(items.drop(1).map { it.hash }.toSet(), saves.protectedAssets())
 
             val newest = items.last()
@@ -288,6 +291,24 @@ class PersistenceTest {
         }
     }
 
+    @Test fun autosaveRefusesRecursivePublicationAndPreservesAnUnknownLockFile() {
+        val root = directory()
+        try {
+            val assets = FileAssetStore(root.resolve("assets"))
+            val documents = root.resolve("documents")
+            val nested = AutosaveStore(documents, assets)
+            val primary = AutosaveStore(documents, assets) {
+                assertFailsWith<IllegalStateException> { nested.save(Project(title = "Nested"), 2) }
+            }
+            assertTrue(primary.save(Project(title = "Original"), 1))
+            val lock = documents.resolve(AutosaveStore.LOCK_NAME)
+            Files.writeString(lock, "unknown")
+            assertFailsWith<IllegalArgumentException> { nested.save(Project(title = "Blocked"), 2) }
+            assertEquals("unknown", Files.readString(lock))
+            assertEquals("Original", primary.recover()?.project?.title)
+        } finally { root.toFile().deleteRecursively() }
+    }
+
     @Test fun exactAutosaveAcknowledgementRejectsConflictingDocumentsAndAcceptsRetries() {
         val root = directory()
         try {
@@ -321,6 +342,36 @@ class PersistenceTest {
             assertTrue(other.save(newProject, 11))
             assertFalse(saves.save(Project(title = "Late"), 2))
             assertEquals(Recovery(newProject, 11, 2), saves.recover())
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun aSecondOutageCannotReviveAnOlderBranchOrRejectTheActiveEdit() {
+        val root = directory()
+        try {
+            val assets = FileAssetStore(root.resolve("assets"))
+            val old = AutosaveStore(root.resolve("documents"), assets)
+            val firstBytes = Fixtures.wav()
+            val secondBytes = Fixtures.wav(samples = shortArrayOf(9, 8, 7, 6, 5, 4, 3, 2))
+            val first = Fixtures.asset(firstBytes)
+            val second = Fixtures.asset(secondBytes)
+            val original = Fixtures.project(first)
+            assertTrue(old.save(Project(), 2))
+            assertTrue(old.save(original, 100, mapOf(first.hash to firstBytes)))
+            assertEquals(100L, old.recover()?.revision)
+            val firstFile = assets.verifiedPath(first)
+            val firstHeld = Files.move(firstFile, root.resolve("held-first.wav"))
+            val active = AutosaveStore(old.directory, assets)
+            assertEquals(2L, active.recover()?.revision)
+            assertTrue(active.save(Fixtures.project(second), 3, mapOf(second.hash to secondBytes)))
+            Files.move(firstHeld, firstFile)
+            assertFailsWith<IllegalStateException> { old.ensureSaved(original, 100) }
+            assertFalse(old.save(original.copy(title = "Late edit"), 101))
+            val secondFile = assets.verifiedPath(second)
+            val secondHeld = Files.move(secondFile, root.resolve("held-second.wav"))
+            val latest = Project(title = "New clean project")
+            active.ensureSaved(latest, 4)
+            Files.move(secondHeld, secondFile)
+            assertEquals(Recovery(latest, 4, 3), AutosaveStore(old.directory, assets).recover())
         } finally { root.toFile().deleteRecursively() }
     }
 

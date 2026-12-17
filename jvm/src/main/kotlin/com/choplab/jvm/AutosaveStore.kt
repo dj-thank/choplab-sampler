@@ -4,6 +4,7 @@ import com.choplab.core.persistence.*
 import com.choplab.core.model.Project
 import java.io.ByteArrayInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.file.*
 import java.util.UUID
 
@@ -16,9 +17,9 @@ data class Recovery(val project: Project, val revision: Long, val generation: Lo
  */
 class AutosaveStore(directory: Path, private val assets: FileAssetStore, private val beforeDocumentCommit: () -> Unit = {}) {
     val directory: Path
-    private val lock: Any
-    private data class Fallback(val highestGeneration: Long, val revision: Long)
-    private var fallback: Fallback? = null
+    private val lock: StoreLock
+    private data class Baseline(val highestGeneration: Long, val revision: Long?)
+    private var baseline: Baseline? = null
     init {
         Files.createDirectories(directory); require(!Files.isSymbolicLink(directory))
         this.directory = directory.toRealPath(); lock = StoreLocks.forPath(this.directory)
@@ -34,21 +35,35 @@ class AutosaveStore(directory: Path, private val assets: FileAssetStore, private
     private fun commit(project: Project, revision: Long, newAssets: Map<String, ByteArray>,
         requireCurrent: Boolean): Boolean = synchronized(lock) {
         require(revision >= 0)
+        check(!lock.saving) { "Recursive autosave" }
+        lock.saving = true
+        try {
+            withStoreFileLock(directory.resolve(LOCK_NAME), ifBusy = {
+                throw IOException("Another process is saving this document")
+            }) { commitLocked(project, revision, newAssets, requireCurrent) }
+        } finally { lock.saving = false }
+    }
+
+    private fun commitLocked(project: Project, revision: Long, newAssets: Map<String, ByteArray>,
+        requireCurrent: Boolean): Boolean {
         val slots = documents()
         val highest = slots.maxOfOrNull { it.generation } ?: -1L
-        // An unavailable file can reappear while editing a recovered project. Keep the revision
-        // the user actually opened until this or another writer publishes a newer generation.
-        val opened = fallback?.takeIf { it.highestGeneration == highest }
-        val latest = if (opened == null) latestValid(slots) else null
-        val baseline = opened?.revision ?: latest?.revision
-        if (baseline != null && revision <= baseline) {
+        // Revisions only order edits inside one recovered session. A different writer can
+        // legitimately publish revision 3 after recovering 2 while revision 100 is offline.
+        val opened = baseline
+        val changed = opened != null && opened.highestGeneration != highest
+        val initial = if (opened == null) latestValid(slots) else null
+        val lastRevision = opened?.revision ?: initial?.revision
+        if (changed || (lastRevision != null && revision <= lastRevision)) {
             if (requireCurrent) {
-                val current = latest ?: latestValid(slots)
-                check(current != null && current.revision == revision && current.project == project) {
+                val current = initial ?: latestValid(slots)
+                check(current != null && current.revision == revision && current.project == project &&
+                    (if (changed) current.generation == highest else revision == lastRevision)) {
                     "A different document is already saved in this profile"
                 }
+                if (changed) baseline = Baseline(highest, revision)
             }
-            return@synchronized false
+            return false
         }
         require(newAssets.keys.all { hash -> project.assets.any { it.hash == hash } })
         newAssets.forEach { (hash, bytes) -> assets.publish(project.asset(hash), ByteArrayInputStream(bytes)) }
@@ -68,15 +83,15 @@ class AutosaveStore(directory: Path, private val assets: FileAssetStore, private
             val target = directory.resolve("autosave.${generation % 3}.json")
             require(!Files.isSymbolicLink(target))
             Files.move(pending, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            fallback = null
-            true
+            baseline = Baseline(generation, revision)
+            return true
         } finally { Files.deleteIfExists(pending) }
     }
     fun recover(): Recovery? = synchronized(lock) {
         val slots = documents()
         val highest = slots.maxOfOrNull { it.generation } ?: -1L
         val recovered = latestValid(slots)
-        fallback = recovered?.takeIf { it.generation < highest }?.let { Fallback(highest, it.revision) }
+        baseline = Baseline(highest, recovered?.revision)
         recovered
     }
     fun protectedAssets(undoRedo: Set<String> = emptySet(), activeJobs: Set<String> = emptySet()): Set<String> = synchronized(lock) {
@@ -89,6 +104,10 @@ class AutosaveStore(directory: Path, private val assets: FileAssetStore, private
     private fun hasRequiredAssets(candidate: Recovery): Boolean = try {
         candidate.project.assets.all { !it.required || assets.verified(it) }
     } catch (_: Exception) { false }
+
+    internal companion object {
+        const val LOCK_NAME = ".autosave-v1.lock"
+    }
 
     private fun readDocument(path: Path): Recovery? {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return null
