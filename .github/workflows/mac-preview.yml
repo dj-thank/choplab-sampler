@@ -151,7 +151,7 @@ jobs:
               --tests 'com.choplab.ui.ContinuousEditorTest.sliderDrags*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.onlyAnActiveExport*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.recordingReadoutAndPending*' \
-            :core:desktopTest --tests com.choplab.core.StudioTest \
+            :core:desktopTest --tests com.choplab.core.StudioTest --tests com.choplab.core.OutputLifecycleTest \
             :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
               --tests 'com.choplab.desktop.next.NextLyricsTest.closingCancels*' \
               --tests 'com.choplab.desktop.next.NextBackendTest.autosaveRestores*' \
@@ -160,6 +160,7 @@ jobs:
               --tests 'com.choplab.desktop.next.NextLoopOverdubTest.twoMixedBanks*' \
               --tests 'com.choplab.desktop.next.AutoChopHostTest.temporaryReadoutContention*' \
               --tests com.choplab.desktop.next.LiveChopCompletionHostTest \
+              --tests com.choplab.desktop.next.NextDisplaySettingsTest \
               --tests 'com.choplab.desktop.next.VocalPitchHostIntegrationTest.normalVocalEntry*' \
             --tests com.choplab.desktop.next.JavaSoundMicInputTest \
             --tests com.choplab.desktop.next.NextMacAudioTest \

@@ -473,9 +473,11 @@ class AutoChopHostTest {
                     }
                     val rate = if (locale == Locale.JAPANESE) 44_100 else 96_000
                     val input = directory.resolve("native.wav")
-                    val samples = FloatArray(rate * 12 * 2) { n -> (kotlin.math.sin((n / 2) * .037) * if (n % 2 == 0) .4 else -.2).toFloat() }
-                    Files.newOutputStream(input).use { WavCodec.writeFloat(it, samples, rate, 2) }
-                    val originalBytes = Files.readAllBytes(input)
+                    val originalBytes = withContext(Dispatchers.IO) {
+                        val samples = FloatArray(rate * 12 * 2) { n -> (kotlin.math.sin((n / 2) * .037) * if (n % 2 == 0) .4 else -.2).toFloat() }
+                        Files.newOutputStream(input).use { WavCodec.writeFloat(it, samples, rate, 2) }
+                        Files.readAllBytes(input)
+                    }
                     assertTrue(backend.importAudio(input).accepted); idle(backend)
                     assertTrue(presenter.dispatch(ContinuousEditorAction.Navigate(ContinuousStage.CHOP)))
                     assertTrue(presenter.dispatch(ContinuousEditorAction.SetOriginalPitch(12f)))
@@ -591,14 +593,16 @@ class AutoChopHostTest {
                     assertTrue(backend.studio.dispatch(Action.Edit(Intent.FillPadPattern("pattern-1", 2, 960))).accepted)
                     assertTrue(backend.studio.dispatch(Action.Export(ExportRequest(backend.files.register(directory.resolve("beat.wav")), 24_000, bits = 24), PlaybackTarget.Pattern("pattern-1"))).accepted)
                     idle(backend)
-                    assertTrue(Files.newInputStream(directory.resolve("beat.wav")).use(WavCodec::read).samples.any { abs(it) > .01f })
-                    val final = backend.studio.document.value.project
-                    val archive = ByteArrayOutputStream().also { ArchiveCodec().write(final, backend.assets, it) }.toByteArray()
-                    val fresh = FileAssetStore(directory.resolve("fresh"))
-                    assertEquals(final, ArchiveCodec().read(ByteArrayInputStream(archive), fresh))
-                    assertContentEquals(originalBytes, fresh.read(final.asset(final.source!!.assetHash)))
-                    backend.flushAutosave()
-                    assertEquals(final, AutosaveStore(directory.resolve("profile/autosave"), fresh).recover()!!.project)
+                    withContext(Dispatchers.IO) {
+                        assertTrue(Files.newInputStream(directory.resolve("beat.wav")).use(WavCodec::read).samples.any { abs(it) > .01f })
+                        val final = backend.studio.document.value.project
+                        val archive = ByteArrayOutputStream().also { ArchiveCodec().write(final, backend.assets, it) }.toByteArray()
+                        val fresh = FileAssetStore(directory.resolve("fresh"))
+                        assertEquals(final, ArchiveCodec().read(ByteArrayInputStream(archive), fresh))
+                        assertContentEquals(originalBytes, fresh.read(final.asset(final.source!!.assetHash)))
+                        backend.flushAutosave()
+                        assertEquals(final, AutosaveStore(directory.resolve("profile/autosave"), fresh).recover()!!.project)
+                    }
                 }
             }
         } finally { Locale.setDefault(previous) }
