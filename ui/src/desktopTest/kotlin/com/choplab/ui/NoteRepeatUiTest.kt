@@ -54,6 +54,43 @@ class NoteRepeatUiTest {
         } finally { Locale.setDefault(previous) }
     }
 
+    @Test fun chopPadTargetsStayReachableIncludingTheLastEmptyPad() = runSceneTest {
+        val previous = Locale.getDefault()
+        try {
+            for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(
+                Triple(1440, 1024, 1f), Triple(1024, 540, 2f), Triple(390, 844, 2f)
+            )) {
+                Locale.setDefault(locale)
+                var state by mutableStateOf(ContinuousEditorFixture.state(ContinuousStage.CHOP))
+                val actions = mutableListOf<ContinuousEditorAction>()
+                val scene = ImageComposeScene(width, height, Density(1f, font), coroutineContext = coroutineContext) {
+                    ContinuousEditor(state, { action ->
+                        actions += action
+                        if (action is ContinuousEditorAction.SelectPad) state = state.copy(selectedPadId = action.padId)
+                    }, ContinuousEditorFixture::readout)
+                }
+                try {
+                    scene.settle()
+                    fun hint() = scene.nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
+                        .map { it.text }.first { it.contains(if (locale == Locale.JAPAN) "「切り出しを保存」" else "Save cut ") }
+                    assertContains(hint(), "A03")
+                    assertContains(hint(), if (locale == Locale.JAPAN) "入れ替え" else "replaces")
+                    scene.click("ce-chop-pad-settings", width, height)
+                    assertEquals(ContinuousEditorAction.OpenPadPlay, actions.removeLast())
+                    if (font == 1f) for (id in 0..15) scene.hit("ce-pad-$id", width, height)
+                    scene.click("ce-pad-15", width, height)
+                    assertEquals(listOf<ContinuousEditorAction>(ContinuousEditorAction.SelectPad(15)), actions)
+                    assertContains(hint(), "A16")
+                    assertFalse(hint().contains(if (locale == Locale.JAPAN) "入れ替え" else "replaces"))
+                    scene.click("ce-assign", width, height)
+                    val source = requireNotNull(state.original)
+                    assertEquals(ContinuousEditorAction.AssignSourceRange(15, state.documentRevision,
+                        ContinuousRangeOrigin(source.id, source.rangeStartFrame, source.rangeEndFrame, state.sourceRangeRejections)), actions.last())
+                } finally { scene.close() }
+            }
+        } finally { Locale.setDefault(previous) }
+    }
+
     @Test fun heldPointerReleasesOnFingerUpAndDisposalAndKeyboardAndAccessibilitySendOneFiniteClick() = runSceneTest {
         var show by mutableStateOf(true)
         val actions = mutableListOf<ContinuousEditorAction>()

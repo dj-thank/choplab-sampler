@@ -46,12 +46,14 @@
     <string name="ce_system_empty">端末音を録れませんでした。ほかのアプリで録音可能な音を再生してからお試しください。このアプリ自身の音は録りません。</string>
     <string name="ce_device_record">端末音声を録音</string>
     <string name="ce_chop_start">チョップ開始</string>
+    <string name="ce_chop_busy">「チョップを止める」を押してから切り位置を調整してください。</string>
     <string name="ce_chop_stop">チョップを止める</string>
     <string name="ce_chop_live_hint">音に合わせてPADを叩くと、その瞬間から切ります。</string>
     <string name="ce_chop_pad_action">今の位置で切る</string>
     <string name="ce_play_from_start">頭から再生</string>
     <string name="ce_add_audio">音源を追加</string>
-    <string name="ce_chop_hint">音を流しながらPADで切る。音ありPADを長押しして微調整</string>
+    <string name="ce_chop_replace_hint">「切り出しを保存」で %1$s の音を選んだ範囲に入れ替えます。</string>
+    <string name="ce_chop_hint">「切り出しを保存」で選んだ範囲を %1$s に入れます。</string>
     <string name="ce_range">範囲で切り出す  %1$s — %2$s</string>
     <string name="ce_save_cut">切り出しを保存</string>
     <string name="ce_auto_chop">切れ目で分ける</string>

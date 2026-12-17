@@ -155,6 +155,10 @@ jobs:
               --tests 'com.choplab.ui.ContinuousEditorTest.changingSourcesWithTheSameLength*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.rapid*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.recoveredPad*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPadsStartAndEndMove*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.changingBothRangeThumbs*' --tests 'com.choplab.ui.ContinuousEditorTest.preciseSourceRange*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.chopPad*' --tests 'com.choplab.ui.NoteRepeatUiTest.chopPad*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.liveChopCuts*' --tests 'com.choplab.ui.ContinuousEditorTest.liveChopCuts*' \
               --tests com.choplab.ui.AccessibilityFollowupTest \
               --tests 'com.choplab.ui.ContinuousEditorTest.sliderDrags*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.onlyAnActiveExport*' \

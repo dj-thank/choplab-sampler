@@ -39,7 +39,7 @@ enum class ContinuousCapability {
     /** Recording what the PADs play into the song while it plays. */
     RECORD_HITS,
 }
-enum class ContinuousUnavailable { NOT_CONNECTED, BUSY, NO_SOURCE, EMPTY_PAD, NO_CLIP, NO_OUTPUT, NO_SONG, RECORDING }
+enum class ContinuousUnavailable { NOT_CONNECTED, BUSY, NO_SOURCE, EMPTY_PAD, NO_CLIP, NO_OUTPUT, NO_SONG, RECORDING, LIVE_CHOP }
 enum class ContinuousStatus {
     LOADING, SAVING, SAVED, EXPORTING, EXPORTED, CANCELLED, FAILED, NO_OUTPUT, COPIED,
     IMPORT_FAILED, OPEN_FAILED, SAVE_FAILED, EXPORT_FAILED, OUTPUT_UNAVAILABLE, BUSY, SOURCE_STOP_FAILED, SPLIT_POSITION,
@@ -416,8 +416,11 @@ sealed interface ContinuousEditorAction {
     data class CapturePad(val padId: Int, val gesture: ContinuousChopGesture) : ContinuousEditorAction
     data object AutoChop : ContinuousEditorAction
     data object CloseAutoChop : ContinuousEditorAction
-    data class AssignSourceSlice(val slice: Int, val padId: Int, val assetHash: String, val startFrame: Long, val endFrame: Long) : ContinuousEditorAction
-    data class AssignSourceRange(val padId: Int) : ContinuousEditorAction
+    data class AssignSourceSlice(val slice: Int, val padId: Int, val assetHash: String, val startFrame: Long, val endFrame: Long,
+        val expectedRevision: Long? = null) : ContinuousEditorAction
+    /** UI saves bind both the selected destination and the source range shown when the button was pressed. */
+    data class AssignSourceRange(val padId: Int, val expectedRevision: Long? = null,
+        val origin: ContinuousRangeOrigin? = null) : ContinuousEditorAction
     data class SelectBank(val bankId: Int) : ContinuousEditorAction
     data class SelectPad(val padId: Int) : ContinuousEditorAction
     data class TapPad(val padId: Int) : ContinuousEditorAction

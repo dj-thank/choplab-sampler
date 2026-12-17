@@ -385,6 +385,8 @@ class ContinuousEditorPresenterTest {
             assertEquals(3L, undone.revision)
             assertEquals(FrameRange(1200, 96_000), undone.project.source!!.range)
             assertFalse(h.presenter.dispatch(dragA))
+            val queued = ContinuousEditorAction.AssignSourceRange(0, 3, dragB.predecessor)
+            assertFalse(h.presenter.dispatch(queued), "Undo cannot stand in for the rejected range shown at save")
             assertFalse(h.presenter.dispatch(dragB), "Even matching bounds must not revive a rejected gesture chain")
             val sameRevision = requireNotNull(dragB.predecessor)
             assertFalse(h.presenter.dispatch(dragB.copy(predecessor = sameRevision.copy(assetHash = h.chopped.hash, rejections = 2))))
@@ -392,6 +394,36 @@ class ContinuousEditorPresenterTest {
             assertEquals(undone, h.studio.document.value)
             assertTrue(h.presenter.dispatch(dragB.copy(predecessor = null)), "A fresh gesture can still use the restored revision")
             assertEquals(FrameRange(1200, 48_000), h.studio.document.value.project.source!!.range)
+        } finally { h.close() }
+    }
+
+    @Test fun chopPadSaveVerifiesTheVisibleTargetBeforeUpdatingTheProject() = runBlocking<Unit> {
+        val h = Harness()
+        try {
+            val editor = h.presenter
+            assertTrue(editor.dispatch(ContinuousEditorAction.SelectPad(5)))
+            val origin = ContinuousRangeOrigin(h.original.hash, 1200, 48_000, 0)
+            val save = ContinuousEditorAction.AssignSourceRange(5, 1, origin)
+            assertTrue(editor.dispatch(ContinuousEditorAction.SetSourceRange(1200, 48_000, 0)))
+            val before = h.studio.document.value
+            assertFalse(editor.dispatch(save.copy(expectedRevision = 0)))
+            assertFalse(editor.dispatch(save.copy(origin = origin.copy(assetHash = h.chopped.hash))))
+            assertFalse(editor.dispatch(save.copy(origin = origin.copy(startFrame = 0))))
+            assertFalse(editor.dispatch(save.copy(origin = origin.copy(endFrame = 48_001))))
+            assertFalse(editor.dispatch(save.copy(origin = origin.copy(rejections = 1))))
+            assertFalse(editor.dispatch(save.copy(padId = 4)))
+            assertFalse(editor.dispatch(save.copy(origin = null)))
+            val slice = ContinuousEditorAction.AssignSourceSlice(0, 5, h.original.hash, 1200, 48_000, 1)
+            assertFalse(editor.dispatch(slice.copy(expectedRevision = 0)))
+            assertFalse(editor.dispatch(slice.copy(padId = 4)))
+            assertEquals(before, h.studio.document.value)
+            assertTrue(editor.dispatch(save))
+            assertEquals(FrameRange(1200, 48_000), h.studio.document.value.project.pads[5].range)
+            assertFalse(editor.dispatch(save), "The same queued click cannot replace the PAD again")
+            assertTrue(editor.dispatch(ContinuousEditorAction.Undo))
+            assertEquals(before.project, h.studio.document.value.project)
+            assertTrue(editor.dispatch(slice.copy(expectedRevision = h.studio.document.value.revision)))
+            assertEquals(FrameRange(1200, 48_000), h.studio.document.value.project.pads[5].range)
         } finally { h.close() }
     }
 
@@ -931,6 +963,36 @@ class ContinuousEditorPresenterTest {
                 progress: (com.choplab.engine.PitchCorrectionPhase, Int, Int) -> Unit) = error("No correction requested")
             override suspend fun original(project: Project, draft: com.choplab.core.vocal.VocalPitchDraft) = error("No pitch audition requested")
         }
+    }
+
+    @Test fun chopPadSelectionAndTrimmingKeepBeatRepeatOutOfTheAudition() = runBlocking<Unit> {
+        val h = Harness(render = true)
+        try {
+            val editor = h.presenter
+            h.until { it.permits(ContinuousCapability.NOTE_REPEAT) }
+            assertTrue(editor.dispatch(ContinuousEditorAction.Navigate(ContinuousStage.BEAT)))
+            assertTrue(editor.dispatch(ContinuousEditorAction.SetNoteRepeat(ContinuousNoteRepeat.EIGHTH_TRIPLET)))
+            assertTrue(editor.dispatch(ContinuousEditorAction.Navigate(ContinuousStage.CHOP)))
+            assertEquals(ContinuousNoteRepeat.OFF, h.until { it.stage == ContinuousStage.CHOP }.noteRepeat)
+            assertTrue(editor.dispatch(ContinuousEditorAction.HoldPad(0)))
+            assertTrue(h.engine.commands.last() is EngineCommand.Trigger)
+            assertTrue(editor.dispatch(ContinuousEditorAction.ReleasePad(0)))
+            assertTrue(editor.dispatch(ContinuousEditorAction.TapPad(1)))
+            assertTrue(h.engine.commands.last() is EngineCommand.Trigger)
+            assertTrue(editor.dispatch(ContinuousEditorAction.SelectPad(5)))
+            val empty = h.until { it.selectedPadId == 5 }
+            assertEquals(ContinuousUnavailable.EMPTY_PAD, empty.unavailable[ContinuousCapability.PAD_PLAY])
+            assertFalse(editor.dispatch(ContinuousEditorAction.OpenPadPlay))
+            assertTrue(editor.dispatch(ContinuousEditorAction.AssignSourceRange(5)))
+            h.until { it.selectedPadId == 5 && it.permits(ContinuousCapability.PAD_PLAY) }
+            assertTrue(editor.dispatch(ContinuousEditorAction.OpenPadPlay))
+            h.until { it.padPlayOpen }
+            assertTrue(editor.dispatch(ContinuousEditorAction.NudgePadBoundary(5, end = false, milliseconds = 1)))
+            assertEquals(48L, h.studio.document.value.project.pads[5].range!!.start)
+            assertTrue(editor.dispatch(ContinuousEditorAction.ClosePadPlay))
+            assertTrue(editor.dispatch(ContinuousEditorAction.Navigate(ContinuousStage.BEAT)))
+            assertEquals(ContinuousNoteRepeat.EIGHTH_TRIPLET, h.until { it.stage == ContinuousStage.BEAT }.noteRepeat)
+        } finally { h.close() }
     }
 
     @Test fun noteRepeatIsAPerformancePreferenceAndAccessibleClickIsOneFiniteBeat() = runBlocking<Unit> {
@@ -1841,6 +1903,11 @@ class ContinuousEditorPresenterTest {
             // A millisecond is counted at the sound's own rate: 44 frames at 44.1 kHz.
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.NudgePadBoundary(3, end = true, milliseconds = -1)))
             assertEquals(FrameRange(0, 44_056), requireNotNull(h.studio.document.value.project.pads[3].range))
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.NudgePadBoundary(3, end = false, milliseconds = 1)))
+            val moved = requireNotNull(h.studio.document.value.project.pads[3].range)
+            assertEquals(FrameRange(44, 44_056), moved)
+            assertEquals("0:00.001", ceTimeMillis(moved.start, 44_100))
+            assertEquals("0:00.999", ceTimeMillis(moved.end, 44_100))
             // Only a PAD with a sound, by a nonzero step of at most a second.
             assertFalse(h.presenter.dispatch(ContinuousEditorAction.NudgePadBoundary(5, end = false, milliseconds = 1)))
             assertFalse(h.presenter.dispatch(ContinuousEditorAction.NudgePadBoundary(0, end = false, milliseconds = 0)))
@@ -2101,14 +2168,35 @@ class ContinuousEditorPresenterTest {
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.CapturePad(3, h.press(40_000))), "A tap outside a pass is not an error")
             assertEquals(untouched, h.studio.document.value.project, "It cuts nothing")
 
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.OpenPadPlay))
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.BeginLiveChop))
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.OpenLiveChopTiming))
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.ClosePadPlay))
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.BeginLiveChop))
             assertEquals(listOf(12_000L), h.ports.seeks, "A pass plays the original from the start of the range")
-            withTimeout(2000) { h.presenter.state.first { it.liveChopping && it.originalPlaying } }
+            val live = withTimeout(2000) { h.presenter.state.first { it.liveChopping && it.originalPlaying } }
+            assertFalse(live.permits(ContinuousCapability.PAD_PLAY))
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.OpenPadPlay), "A queued click cannot edit a live pass")
             // The fixture reports 60 ms (2 880 output frames); the press binds that reading before release.
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.CapturePad(3, h.press(42_880))))
             assertEquals(FrameRange(40_000, 90_000), pads()[3].range)
             assertEquals(h.original.hash, pads()[3].assetHash)
             assertEquals(3, h.studio.selection.value.padId, "The chopped PAD is selected")
+            val captured = h.studio.document.value
+            val current = h.until { it.liveChopping && it.selectedPadId == 3 && it.documentRevision == captured.revision }
+            for (capability in listOf(ContinuousCapability.PAD_PLAY, ContinuousCapability.ASSIGN_SOURCE_RANGE,
+                ContinuousCapability.SOURCE_RANGE, ContinuousCapability.ORIGINAL_PITCH)) {
+                assertFalse(current.permits(capability))
+                assertEquals(ContinuousUnavailable.LIVE_CHOP, current.unavailable[capability])
+            }
+            val source = requireNotNull(captured.project.source)
+            val slice = source.slices().first()
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.AssignSourceRange(3)))
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.AssignSourceSlice(0, 3, source.assetHash, slice.start, slice.end)))
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.SetSourceRange(0, 96_000)))
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.SetOriginalPitch(1f)))
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.NudgePadBoundary(3, end = false, milliseconds = 1)))
+            assertEquals(captured, h.studio.document.value)
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.CapturePad(0, h.press(62_880))))
             assertEquals(listOf(FrameRange(40_000, 60_000), FrameRange(60_000, 90_000)), listOf(pads()[3].range, pads()[0].range))
             assertEquals(h.original.hash, pads()[0].assetHash, "A PAD that held another sound takes the original")

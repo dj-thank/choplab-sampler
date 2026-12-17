@@ -121,6 +121,10 @@ jobs:
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.handOwnershipEndsOnce*' \
               --tests com.choplab.ui.vocal.VocalPitchControllerTest --tests com.choplab.ui.vocal.VocalPitchPresenterTest \
               --tests com.choplab.ui.stretch.BeatStretchControllerTest \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPadsStartAndEndMove*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.changingBothRangeThumbs*' --tests 'com.choplab.ui.ContinuousEditorTest.preciseSourceRange*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.chopPad*' --tests 'com.choplab.ui.NoteRepeatUiTest.chopPad*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.liveChopCuts*' --tests 'com.choplab.ui.ContinuousEditorTest.liveChopCuts*' \
               --tests com.choplab.ui.AccessibilityFollowupTest --tests com.choplab.ui.ContinuousKeyboardAccessibilityTest \
             :core:desktopTest --tests com.choplab.core.StudioTest --tests com.choplab.core.OutputLifecycleTest --tests com.choplab.core.vocal.RecordingAlignmentTest \
             :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \

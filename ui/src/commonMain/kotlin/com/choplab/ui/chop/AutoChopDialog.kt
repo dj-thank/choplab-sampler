@@ -97,7 +97,8 @@ import org.jetbrains.compose.resources.stringResource
 }
 
 /** Saved native cuts remain visible and individually assignable after closing the proposal or reopening a project. */
-@Composable internal fun CEChopSlices(source: ContinuousSource, padId: Int, enabled: Boolean, onAction: (ContinuousEditorAction) -> Unit) {
+@Composable internal fun CEChopSlices(source: ContinuousSource, padId: Int, revision: Long, enabled: Boolean,
+    onAction: (ContinuousEditorAction) -> Unit) {
     if (source.markers.isEmpty()) return
     val ends = listOf(source.rangeStartFrame) + source.markers + source.rangeEndFrame
     var selected by remember(source.id, source.rangeStartFrame, source.rangeEndFrame, source.markers) { mutableIntStateOf(0) }
@@ -109,7 +110,7 @@ import org.jetbrains.compose.resources.stringResource
             CEButton(stringResource(Res.string.chop_auto_next), { selected++ }, Modifier.weight(1f), enabled = selected < ends.size - 2, tag = "ce-chop-slice-next")
         }
         CEButton(stringResource(Res.string.chop_auto_assign, ('A' + padId / 16).toString(), padId % 16 + 1),
-            { onAction(ContinuousEditorAction.AssignSourceSlice(selected, padId, source.id, ends[selected], ends[selected + 1])) },
+            { onAction(ContinuousEditorAction.AssignSourceSlice(selected, padId, source.id, ends[selected], ends[selected + 1], revision)) },
             Modifier.fillMaxWidth(), enabled = enabled, tag = "ce-chop-assign-slice")
     }
 }

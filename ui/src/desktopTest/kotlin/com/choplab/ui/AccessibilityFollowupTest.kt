@@ -23,6 +23,44 @@ import javax.imageio.ImageIO
 import kotlin.test.*
 
 class AccessibilityFollowupTest {
+    @Test fun chopSettingsTargetTheChosenPadAndStayOutOfLiveCapture() = runSceneTest {
+        val previous = Locale.getDefault()
+        try {
+            for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(
+                Triple(1440, 1024, 1f), Triple(390, 844, 2f)
+            )) {
+                Locale.setDefault(locale)
+                var state by mutableStateOf(ContinuousEditorFixture.state(ContinuousStage.CHOP))
+                val actions = mutableListOf<ContinuousEditorAction>()
+                val scene = ImageComposeScene(width, height, Density(1f, font), coroutineContext = coroutineContext) {
+                    ContinuousEditor(state, { action ->
+                        actions += action
+                        when (action) {
+                            ContinuousEditorAction.OpenPadPlay -> state = state.copy(padPlayOpen = true)
+                            ContinuousEditorAction.ClosePadPlay -> state = state.copy(padPlayOpen = false)
+                            else -> Unit
+                        }
+                    }, ContinuousEditorFixture::readout)
+                }
+                try {
+                    scene.settle()
+                    scene.invoke("ce-chop-pad-settings")
+                    scene.node("ce-pad-play-panel")
+                    scene.invoke("ce-trim-start-later-1")
+                    assertEquals(ContinuousEditorAction.NudgePadBoundary(2, end = false, milliseconds = 1), actions.last())
+                    scene.invoke("ce-pad-play-close")
+                    state = state.copy(selectedPadId = 5, capabilities = state.capabilities - ContinuousCapability.PAD_PLAY,
+                        unavailable = mapOf(ContinuousCapability.PAD_PLAY to ContinuousUnavailable.EMPTY_PAD))
+                    scene.settle()
+                    assertTrue(scene.node("ce-chop-pad-settings").config.contains(SemanticsProperties.Disabled))
+                    state = state.copy(liveChopping = true)
+                    scene.settle()
+                    assertTrue(scene.nodes().none { it.config.getOrNull(SemanticsProperties.TestTag) == "ce-chop-pad-settings" })
+                } finally { scene.close() }
+            }
+        } finally { Locale.setDefault(previous) }
+    }
+
     @Test fun keyboardAndNamedTrackActionsPreserveAnOffGridStart() = runSceneTest {
         val base = ContinuousEditorFixture.state()
         val clip = base.selectedClip!!.copy(timelineStartFrame = 288_001)

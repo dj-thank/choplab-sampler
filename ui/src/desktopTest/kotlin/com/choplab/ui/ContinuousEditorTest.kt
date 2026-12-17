@@ -240,6 +240,9 @@ class ContinuousEditorTest {
                 ContinuousEditorAction.SetSourceRange(0, 4200, 2, ContinuousRangeOrigin(hash, 2400, 4200, 0)),
                 ContinuousEditorAction.SetSourceRange(0, 4800, 3, ContinuousRangeOrigin(hash, 0, 4200, 0)),
             ), actions)
+            scene.settle(); scene.click("ce-assign")
+            assertEquals(ContinuousEditorAction.AssignSourceRange(state.selectedPadId, 4, ContinuousRangeOrigin(hash, 0, 4800, 0)),
+                actions.last())
         } finally { scene.close() }
     }
 
@@ -259,6 +262,9 @@ class ContinuousEditorTest {
             assertTrue(actions.isEmpty())
             scene.click("ce-source-exact-apply")
             assertEquals(listOf<ContinuousEditorAction>(ContinuousEditorAction.SetSourceRange(20_000_001, 20_000_017, state.documentRevision)), actions)
+            scene.settle(); scene.click("ce-assign")
+            assertEquals(ContinuousEditorAction.AssignSourceRange(state.selectedPadId, state.documentRevision + 1,
+                ContinuousRangeOrigin(requireNotNull(state.original).id, 20_000_001, 20_000_017, 0)), actions.last())
         } finally { scene.close() }
     }
 

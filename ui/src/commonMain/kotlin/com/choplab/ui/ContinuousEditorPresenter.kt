@@ -284,6 +284,11 @@ private data class EditorView(
     /** The selected PAD's play settings panel is open. */
     val padPlay: Boolean = false,
 )
+
+// CHOP needs every pad, including an empty one, to be selectable. Keep the saved performance rate for BEAT.
+private val EditorView.padRepeat: ContinuousNoteRepeat
+    get() = if (stage == ContinuousStage.CHOP) ContinuousNoteRepeat.OFF else noteRepeat
+
 private data class EditorInputs(val document: DocumentState, val selection: SelectionState,
                                 val work: WorkState, val playing: Boolean, val attached: Boolean,
                                 val metronome: Boolean = false, val countInBeats: Int = 0)
@@ -715,6 +720,13 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         if (interrupts(action)) interrupt(action)
         return serialized.withLock {
         if (closingRequested) return@withLock false
+        // A queued manual assignment must not replace the live cut that just selected the same PAD.
+        if (view.value.liveChop != null) when (action) {
+            is ContinuousEditorAction.AssignSourceRange, is ContinuousEditorAction.AssignSourceSlice,
+            is ContinuousEditorAction.SetSourceRange, is ContinuousEditorAction.SetOriginalPitch,
+            is ContinuousEditorAction.NudgePadBoundary, ContinuousEditorAction.OpenPadPlay -> return@withLock false
+            else -> Unit
+        }
         // A rejected PAD pass is in memory. Keep its document and routes stable
         // until it can be placed or the user explicitly discards the pass.
         if (view.value.pendingRecording?.pass != null) when (action) {
@@ -1008,19 +1020,30 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 ContinuousEditorAction.AutoChop -> openAutoChop()
                 ContinuousEditorAction.CloseAutoChop -> true // handled before the serialized edit lock
                 is ContinuousEditorAction.AssignSourceSlice -> {
-                    val source = project.source
+                    val document = studio.document.value
+                    val source = document.project.source
                     val shown = FrameRange(action.startFrame, action.endFrame)
-                    source?.assetHash == action.assetHash && source.slices().getOrNull(action.slice) == shown &&
-                        edit(Intent.AssignRange(action.assetHash, shown, action.padId))
+                    val matches = action.expectedRevision == null || (document.revision == action.expectedRevision &&
+                        studio.selection.value.padId == action.padId)
+                    matches && source?.assetHash == action.assetHash && source.slices().getOrNull(action.slice) == shown &&
+                        send(Action.Edit(Intent.AssignRange(action.assetHash, shown, action.padId), document.revision))
                 }
-                is ContinuousEditorAction.AssignSourceRange -> project.source?.let {
-                    edit(Intent.AssignRange(it.assetHash, it.range, action.padId))
-                } ?: false
+                is ContinuousEditorAction.AssignSourceRange -> {
+                    val document = studio.document.value
+                    val source = document.project.source
+                    val origin = action.origin
+                    val matches = if (origin == null) action.expectedRevision == null else
+                        document.revision == action.expectedRevision && studio.selection.value.padId == action.padId &&
+                            view.value.sourceRangeRejections == origin.rejections && source?.assetHash == origin.assetHash &&
+                            source.range.start == origin.startFrame && source.range.end == origin.endFrame
+                    matches && source != null &&
+                        send(Action.Edit(Intent.AssignRange(source.assetHash, source.range, action.padId), document.revision))
+                }
                 is ContinuousEditorAction.SelectBank -> { require(action.bankId in 0..7); releaseHeld(); send(Action.SelectPad(action.bankId * 16)) }
                 is ContinuousEditorAction.SelectPad -> { releaseHeld(); send(Action.SelectPad(action.padId)) }
                 is ContinuousEditorAction.TapPad -> {
                     taps.remove(action.padId)?.cancel()
-                    val rate = view.value.noteRepeat
+                    val rate = view.value.padRepeat
                     val duration = ((960 * com.choplab.engine.SequenceClock.UNITS_PER_TICK + project.tempo.milliBpm - 1) / project.tempo.milliBpm).toInt()
                     val played = if (rate == ContinuousNoteRepeat.OFF) send(Action.Trigger(action.padId))
                         else ports.noteRepeatAvailable && send(Action.StartNoteRepeat(action.padId, rate.ticks, duration))
@@ -1042,7 +1065,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 is ContinuousEditorAction.HoldPad -> {
                     // A new hold takes ownership from a preceding accessible finite click.
                     taps.remove(action.padId)?.cancel()
-                    val rate = view.value.noteRepeat
+                    val rate = view.value.padRepeat
                     val played = if (rate == ContinuousNoteRepeat.OFF) send(Action.Trigger(action.padId))
                         else ports.noteRepeatAvailable && send(Action.StartNoteRepeat(action.padId, rate.ticks))
                     if (played) {
@@ -1082,7 +1105,8 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 is ContinuousEditorAction.SetPadPitch -> edit(Intent.SetPad(project.pads[action.padId].copy(pitchSemitones = action.semitones.toDouble())))
                 is ContinuousEditorAction.SetPadGain -> edit(Intent.SetPad(project.pads[action.padId].copy(gain = action.gain)))
                 is ContinuousEditorAction.SetPadTone -> edit(Intent.SetPad(project.pads[action.padId].copy(tone = action.tone)))
-                ContinuousEditorAction.OpenPadPlay -> (project.pads[studio.selection.value.padId].assetHash != null).also { ok ->
+                ContinuousEditorAction.OpenPadPlay -> (!view.value.liveTiming.open &&
+                    project.pads[studio.selection.value.padId].assetHash != null).also { ok ->
                     if (ok) view.update { it.copy(padPlay = true) }
                 }
                 ContinuousEditorAction.ClosePadPlay -> { view.update { it.copy(padPlay = false) }; true }
@@ -1204,7 +1228,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                         else -> {
                             val heard = ContinuousHit(press.padId, (press.songFrame - recording.outputDelayFrames).coerceAtLeast(0),
                                 performed = true, limitFrames = (recording.songEnd - press.songFrame).coerceAtMost(com.choplab.engine.PadRender.MAX_FRAMES.toLong()).toInt(),
-                                repeatTicks = view.value.noteRepeat.ticks)
+                                repeatTicks = view.value.padRepeat.ticks)
                             val group = project.pads[press.padId].chokeGroup
                             fun choked(hit: ContinuousHit): ContinuousHit =
                                 if (group != 0 && hit.performed && hit.repeatTicks == 0 && project.pads[hit.padId].chokeGroup == group)
@@ -3211,6 +3235,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
     }
 
     private suspend fun prepareLiveChopEntry(): Boolean {
+        if (view.value.padPlay) return false
         // Recheck after waiting for the edit lock; a prepared proposal may now own its commit.
         if (vocal.value?.state?.value?.phase == VocalGuidePhase.APPLYING || !closeSourceAnalysis() ||
             bankPadBlock(view.value, studio.work.value) != null || !closeFourStems() || !closeVocalTakes() ||
@@ -3368,11 +3393,14 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             capabilities += setOf(ContinuousCapability.SAVE_PROJECT, ContinuousCapability.HISTORY, ContinuousCapability.MIXER, ContinuousCapability.TEMPO,
                 ContinuousCapability.MOVE_CLIP, ContinuousCapability.TRIM_CLIP, ContinuousCapability.SPLIT_CLIP,
                 ContinuousCapability.DUPLICATE_CLIP, ContinuousCapability.DELETE_CLIP, ContinuousCapability.TRACK_MUTE, ContinuousCapability.CLIP_GAIN)
-            if (source != null) capabilities += setOf(ContinuousCapability.SOURCE_RANGE, ContinuousCapability.ASSIGN_SOURCE_RANGE,
-                ContinuousCapability.AUTO_CHOP, ContinuousCapability.ORIGINAL_PITCH)
+            if (source != null) {
+                capabilities += ContinuousCapability.AUTO_CHOP
+                if (v.liveChop == null) capabilities += setOf(ContinuousCapability.SOURCE_RANGE,
+                    ContinuousCapability.ASSIGN_SOURCE_RANGE, ContinuousCapability.ORIGINAL_PITCH)
+            }
             if (selected.assetHash != null) {
-                capabilities += setOf(ContinuousCapability.PAD_PITCH, ContinuousCapability.PAD_TONE, ContinuousCapability.PAD_GAIN,
-                    ContinuousCapability.PAD_PLAY)
+                capabilities += setOf(ContinuousCapability.PAD_PITCH, ContinuousCapability.PAD_TONE, ContinuousCapability.PAD_GAIN)
+                if (v.liveChop == null) capabilities += ContinuousCapability.PAD_PLAY
                 // A placed clip plays its sound as it is: a transformed PAD needs a host that renders it first.
                 if (!ContinuousClipEdits.transformed(selected) || ports.padRenderAvailable) capabilities += ContinuousCapability.PLACE_PAD
             }
@@ -3438,7 +3466,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             selectedClipId = v.clip?.takeIf { id -> p.clips.any { it.id == id } }, selectedTrackId = p.clips.firstOrNull { it.id == v.clip }?.trackId ?: v.track?.takeIf { track -> p.tracks.any { it.id == track } },
             timelineDurationFrames = maxOf(songFrames(p), v.voice?.songEnd ?: 0, v.hits?.songEnd ?: 0), pixelsPerSecond = v.pixelsPerSecond, paneFraction = v.paneFraction,
             compactPane = v.pane, songPlaying = input.playing, songMonitorGain = v.songGain, bpm = p.tempo.milliBpm / 1000,
-            milliBpm = p.tempo.milliBpm, swingPermille = p.tempo.swingPermille, grid = v.grid, noteRepeat = v.noteRepeat,
+            milliBpm = p.tempo.milliBpm, swingPermille = p.tempo.swingPermille, grid = v.grid, noteRepeat = v.padRepeat,
             canUndo = input.document.canUndo, canRedo = input.document.canRedo, capabilities = capabilities,
             unavailable = ContinuousCapability.entries.filterNot { it in capabilities }.associateWith { capability ->
                 // Recording needs an attached output clock and (for the PADs) a PAD with a sound.
@@ -3446,9 +3474,13 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 when {
                     busy || pending -> ContinuousUnavailable.BUSY
                     recording || (capability == ContinuousCapability.FOUR_STEMS && (v.startingSource || finishingTake)) -> ContinuousUnavailable.RECORDING
-                    capability in setOf(ContinuousCapability.FOUR_STEMS, ContinuousCapability.SOURCE_ANALYSIS) && source == null -> ContinuousUnavailable.NO_SOURCE
+                    v.liveChop != null && capability in setOf(ContinuousCapability.PAD_PLAY, ContinuousCapability.SOURCE_RANGE,
+                        ContinuousCapability.ASSIGN_SOURCE_RANGE, ContinuousCapability.ORIGINAL_PITCH) -> ContinuousUnavailable.LIVE_CHOP
+                    source == null && capability in setOf(ContinuousCapability.FOUR_STEMS, ContinuousCapability.SOURCE_ANALYSIS,
+                        ContinuousCapability.SOURCE_RANGE, ContinuousCapability.ASSIGN_SOURCE_RANGE, ContinuousCapability.ORIGINAL_PITCH) -> ContinuousUnavailable.NO_SOURCE
                     toSong && !input.attached -> ContinuousUnavailable.NO_OUTPUT
                     (capability == ContinuousCapability.EXPORT_WAV || capability == ContinuousCapability.EXPORT_STEMS && ports.stemsAvailable) && p.clips.isEmpty() -> ContinuousUnavailable.NO_SONG
+                    capability == ContinuousCapability.PAD_PLAY && selected.assetHash == null -> ContinuousUnavailable.EMPTY_PAD
                     capability == ContinuousCapability.RECORD_HITS && p.pads.none { it.assetHash != null } -> ContinuousUnavailable.EMPTY_PAD
                     else -> ContinuousUnavailable.NOT_CONNECTED
                 }

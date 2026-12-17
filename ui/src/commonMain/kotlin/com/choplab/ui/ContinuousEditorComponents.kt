@@ -70,6 +70,7 @@ internal object CEColor {
         ContinuousUnavailable.NO_OUTPUT -> Res.string.ce_no_output
         ContinuousUnavailable.NO_SONG -> Res.string.ce_missing_song
         ContinuousUnavailable.RECORDING -> Res.string.ce_recording_busy
+        ContinuousUnavailable.LIVE_CHOP -> Res.string.ce_chop_busy
     })
 
 @Composable internal fun CEButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
@@ -398,12 +399,13 @@ internal fun ceTapBpm(taps: List<Long>): Int? {
     return if (interval <= 0) 240 else kotlin.math.round(60_000 / interval).toInt().coerceIn(40, 240)
 }
 
-/** Minutes, seconds and milliseconds, for trims a millisecond at a time. */
 internal fun ceOriginalPosition(source: ContinuousSource?, frame: Long): String = if (source == null) "–" else
     "${ceTime(frame.coerceIn(0, source.frames), source.sampleRate, true)} / ${ceTime(source.frames, source.sampleRate, true)}"
 
+/** Show the nearest millisecond. At 44.1 kHz a 1 ms nudge moves 44 whole frames. */
 internal fun ceTimeMillis(frame: Long, rate: Int): String {
-    val millis = frame.coerceAtLeast(0) * 1000 / rate.coerceAtLeast(1)
+    val hz = rate.coerceAtLeast(1)
+    val millis = (frame.coerceAtLeast(0) * 1000 + hz / 2) / hz
     return "${millis / 60_000}:${(millis / 1000 % 60).toString().padStart(2, '0')}.${(millis % 1000).toString().padStart(3, '0')}"
 }
 internal fun ceTime(frame: Long, rate: Int = CONTINUOUS_TIMELINE_RATE, precise: Boolean = false): String {

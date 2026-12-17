@@ -632,6 +632,7 @@ import kotlin.math.roundToLong
     if (compact) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CEChopSource(state, onAction, readout, refreshKey, Modifier.fillMaxWidth(), 240.dp)
         CEBanks(state, onAction)
+        CEChopPadControls(state, onAction)
         CEPads(state, onAction, maximumSide = 140.dp, capture = capture)
     } else Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.weight(.58f).fillMaxHeight()) {
@@ -639,8 +640,12 @@ import kotlin.math.roundToLong
         }
         Column(Modifier.weight(.42f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CEBanks(state, onAction)
-            CEChopHint(state)
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CEPads(state, onAction, maximumSide = 160.dp, capture = capture) }
+            CEChopPadControls(state, onAction)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                // Fit all four rows when possible. At the minimum target size scroll to the remaining pads.
+                val side = ((maxHeight - 18.dp) / 4).coerceAtMost(160.dp)
+                CEPads(state, onAction, Modifier.verticalScroll(rememberScrollState()), maximumSide = side, capture = capture)
+            }
         }
     }
 }
@@ -672,7 +677,11 @@ import kotlin.math.roundToLong
         CEButton(stringResource(Res.string.chop_timing_title), { onAction(ContinuousEditorAction.OpenLiveChopTiming) },
             Modifier.fillMaxWidth(), enabled = state.permits(ContinuousCapability.LIVE_CHOP), tag = "ce-live-timing")
         CELiveChopTimingLabel(state.liveChopTiming)
-        CEChopHint(state)
+        if (original != null && !state.liveChopping) {
+            val occupied = state.selectedPad?.let { it.kind != ContinuousPadKind.EMPTY } == true
+            val hint = if (occupied) Res.string.ce_chop_replace_hint else Res.string.ce_chop_hint
+            Text(stringResource(hint, cePadName(state.selectedPadId)), fontSize = 14.sp, color = CEColor.Ink)
+        }
         val frames = original?.frames ?: 1L
         val bounds = SelectionBounds(original?.rangeStartFrame ?: 0L, original?.rangeEndFrame ?: 0L)
         val rangeEnabled = original != null && state.permits(ContinuousCapability.SOURCE_RANGE)
@@ -680,7 +689,19 @@ import kotlin.math.roundToLong
             mutableStateOf(SourceRangePreview(state.documentRevision, bounds))
         }
         fun current() = preview.reconcile(state.documentRevision, bounds)
-        val displayed = current().visible
+        fun submit(prior: SourceRangePreview) {
+            val released = prior.release()
+            preview = released
+            if (!rangeEnabled || released.latest == prior.latest) return
+            val selection = released.latest
+            val predecessor = prior.submitted.lastOrNull()?.let {
+                ContinuousRangeOrigin(original.id, it.start, it.end, state.sourceRangeRejections)
+            }
+            onAction(ContinuousEditorAction.SetSourceRange(selection.start, selection.end,
+                prior.revision + prior.submitted.size, predecessor))
+        }
+        val selection = current()
+        val displayed = selection.visible
         val rangeLabel = stringResource(Res.string.ce_a11y_source_range)
         val startLabel = stringResource(Res.string.ce_a11y_source_start)
         val endLabel = stringResource(Res.string.ce_a11y_source_end)
@@ -695,19 +716,7 @@ import kotlin.math.roundToLong
             if (rangeEnabled) preview = current().move(value, frames)
         },
             Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ce-source-range").semantics { contentDescription = rangeLabel; stateDescription = rangeState }, enabled = rangeEnabled,
-            onValueChangeFinished = {
-                val prior = current()
-                val released = prior.release()
-                preview = released
-                if (rangeEnabled && released.latest != prior.latest) {
-                    val selection = released.latest
-                    val predecessor = prior.submitted.lastOrNull()?.let {
-                        ContinuousRangeOrigin(original.id, it.start, it.end, state.sourceRangeRejections)
-                    }
-                    onAction(ContinuousEditorAction.SetSourceRange(selection.start, selection.end,
-                        prior.revision + prior.submitted.size, predecessor))
-                }
-            },
+            onValueChangeFinished = { submit(current()) },
             colors = rangeColors, startInteractionSource = startInteraction, endInteractionSource = endInteraction,
             startThumb = { SliderDefaults.Thumb(startInteraction, enabled = rangeEnabled, colors = rangeColors,
                 modifier = Modifier.testTag("ce-source-range-start").semantics { contentDescription = startLabel; stateDescription = startTime }) },
@@ -715,25 +724,31 @@ import kotlin.math.roundToLong
                 modifier = Modifier.testTag("ce-source-range-end").semantics { contentDescription = endLabel; stateDescription = endTime }) })
         original?.let { source ->
             key(source.id, state.documentRevision) {
-                CEExactRange(source.rangeStartFrame, source.rangeEndFrame, source.frames,
-                    source.sampleRate, state.permits(ContinuousCapability.SOURCE_RANGE), "ce-source-exact") { a, b ->
-                    onAction(ContinuousEditorAction.SetSourceRange(a, b, state.documentRevision))
+                CEExactRange(selection.latest.start, selection.latest.end, source.frames,
+                    source.sampleRate, rangeEnabled, "ce-source-exact") { a, b ->
+                    submit(current().copy(dragging = SelectionBounds(a, b)))
                 }
             }
         }
-        original?.let { CEChopSlices(it, state.selectedPadId, state.permits(ContinuousCapability.ASSIGN_SOURCE_RANGE), onAction) }
+        original?.let { CEChopSlices(it, state.selectedPadId, state.documentRevision,
+            state.permits(ContinuousCapability.ASSIGN_SOURCE_RANGE) && selection.dragging == null && selection.submitted.isEmpty(), onAction) }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            CEActionButton(stringResource(Res.string.ce_save_cut), ContinuousEditorAction.AssignSourceRange(state.selectedPadId), state,
-                ContinuousCapability.ASSIGN_SOURCE_RANGE, onAction, Modifier.weight(1f), tag = "ce-assign")
+            val origin = original?.let { ContinuousRangeOrigin(it.id, displayed.start, displayed.end, state.sourceRangeRejections) }
+            val assign = ContinuousEditorAction.AssignSourceRange(state.selectedPadId, selection.revision + selection.submitted.size, origin)
+            CEActionButton(stringResource(Res.string.ce_save_cut), assign, state, ContinuousCapability.ASSIGN_SOURCE_RANGE,
+                onAction, Modifier.weight(1f), tag = "ce-assign", additionallyEnabled = origin != null && selection.dragging == null)
             CEActionButton(stringResource(Res.string.ce_auto_chop), ContinuousEditorAction.AutoChop, state, ContinuousCapability.AUTO_CHOP, onAction, Modifier.weight(1f), tag = "ce-auto-chop")
             CEButton(stringResource(Res.string.ce_to_beat), { onAction(ContinuousEditorAction.Navigate(ContinuousStage.BEAT)) }, Modifier.weight(1f), primary = true)
         }
     }
 }
 
-@Composable private fun CEChopHint(state: ContinuousEditorState) {
-    if (state.liveChopping) Text(stringResource(Res.string.ce_chop_live_hint), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = CEColor.Ink)
-    else Text(stringResource(Res.string.ce_chop_hint), fontSize = 12.sp, color = CEColor.Border)
+@Composable private fun CEChopPadControls(state: ContinuousEditorState, onAction: (ContinuousEditorAction) -> Unit) {
+    if (state.liveChopping) Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+        Text(stringResource(Res.string.ce_chop_live_hint), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = CEColor.Ink)
+    } else CEActionButton(stringResource(Res.string.ce_pad_play_title, cePadName(state.selectedPadId)),
+        ContinuousEditorAction.OpenPadPlay, state, ContinuousCapability.PAD_PLAY, onAction,
+        Modifier.fillMaxWidth(), tag = "ce-chop-pad-settings")
 }
 
 @Composable internal fun CEAdjustment(label: String, value: Float, state: ContinuousEditorState, capability: ContinuousCapability,
