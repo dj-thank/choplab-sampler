@@ -30,7 +30,7 @@ DUSTY JAZZ、BOOM BAP、VINYL SOUL、LO-FI TAPE、CLEAN STUDIO は、
 | youtubedl-android | [youtubedl-android](https://github.com/yausername/youtubedl-android) / GPL-3.0 | 現在のAndroid取込に同梱。Python/FFmpeg等の条件と対応sourceを含めて扱う |
 | NewPipeExtractor v0.26.5 | [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.26.5) / GPL-3.0-or-later | 新しい取込workerのruntime依存。正確なcommit・JAR/POM/module/source JARのhashと推移依存は `config/newpipe-dependencies.json` に固定。公開時は組合せのライセンス条件、対応sourceとbuild手順、表示を実物に合わせて提供 |
 | NewPipeExtractorの推移依存とAndroid NIO desugar | nanojson、jsoup、jsr305、protobuf-javalite、Rhino、`desugar_jdk_libs_nio`、`desugar_jdk_libs_configuration_nio` | 固定座標・個別license表示・取得物hashは `config/newpipe-dependencies.json` を参照。最終APKに実際に含むものを照合し、必要なlicense本文・表示・source提供条件を満たす |
-| yt-dlp | [yt-dlp](https://github.com/yt-dlp/yt-dlp) / 本体Unlicense、配布EXEの依存には個別条件あり | 固定したReleaseのLICENSEとbinaryの構成を保持 |
+| yt-dlp 2026.12.12 | [本体](https://github.com/yt-dlp/yt-dlp/blob/2026.12.12/README.md#licensing) はUnlicense。Mac・Windows同梱のPyInstaller版はGPL-3.0-or-later | [本体の表示](licenses/yt-dlp-LICENSE.txt)・[第三者の表示](licenses/yt-dlp-THIRD-PARTY.txt)・[GPL全文](licenses/GPL-3.0.txt)を同梱。第三者の表示は行末の空白のみ正規化 |
 | FFmpeg / FFprobe | [FFmpeg](https://ffmpeg.org/legal.html)、[Windows build](https://www.gyan.dev/ffmpeg/builds/) | build構成によりGPL等が適用される。実際の固定buildに対応するlicense/sourceを提供 |
 | Node.js | [Node.js](https://github.com/nodejs/node) / MITおよび同梱部品の条件 | 固定versionのLICENSEをtoolと一緒に保持 |
 | Windows 音声専用 FFmpeg 候補 | [FFmpeg 8.1.2](https://ffmpeg.org/releases/)、[Rubber Band 4.0.0](https://breakfastquay.com/rubberband/)、[MSYS2 CLANG64](https://packages.msys2.org/) | opt-in。GPL-3.0-or-later の FFmpeg tools と固定した音声 codec/TLS の DLL。`config/windows-ffmpeg-audio.json` が元 binary・対応 source archive・派生 files を固定し、`ffmpeg-notices/` と `FFmpeg-SOURCES.json` を保持する。対応 source は app ZIP と別に提供し、公開提供条件の確認は release gate |
@@ -135,6 +135,6 @@ a legal notice, here is a blessing:
    May you share freely, never taking more than you give.
 ```
 
-Mac NEXTもオンライン音源取得のため同じFFmpeg/FFprobe・Node・yt-dlpとdylibを同梱し、上記の完全一致policyと同じlicense/source条件を適用します。NEXTにも既存Previewと同じcommit/SHA-256固定のドラム分離モデルを同梱し、上記モデルのライセンス条件を適用します。ローカルcodecだけの準備用部分集合は `config/mac-audio-tool-files.txt` に残します。
+Mac NEXTもオンライン音源取得のため同じFFmpeg/FFprobe・Node・yt-dlpとdylibを同梱し、上記の完全一致policyと同じlicense/source条件を適用します。NEXTにも既存Previewと同じcommit/SHA-256固定のドラム分離モデルを同梱し、上記モデルのライセンス条件を適用します。ローカルcodecだけの構成も、旧版と現在の21件を `scripts/mac_tool_policy.py` で個別に確認します。
 
 このローカルbundleは一般配布のlicense適合済みartifactではありません。FFmpegのGPL構成、Nodeの内包/共有library、yt-dlp standalone内の依存のlicense本文・対応source/build手順の提供を、公証/公開前に完了する必要があります。JDKのlegal文書は内容を保ち、bundle内の参照リンクを通常ファイルとして同梱します。

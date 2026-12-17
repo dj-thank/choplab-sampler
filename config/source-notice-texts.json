@@ -55,6 +55,25 @@
           "sha256": "464beb5e7bf0c311e68b45ae2f04e9cc2af88851abb4082231742a74d97b524c"
         }
       }
+    },
+    {
+      "path": "licenses/yt-dlp-LICENSE.txt",
+      "bytes": 1211,
+      "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c",
+      "source": {
+        "url": "https://raw.githubusercontent.com/yt-dlp/yt-dlp/2026.12.12/LICENSE"
+      }
+    },
+    {
+      "path": "licenses/yt-dlp-THIRD-PARTY.txt",
+      "bytes": 244981,
+      "sha256": "e0dbbc45fb55d71643ecbcc9a3cfa71d527a3fdd7b0e3aeb30d70f06eefea921",
+      "source": {
+        "url": "https://raw.githubusercontent.com/yt-dlp/yt-dlp/2026.12.12/THIRD_PARTY_LICENSES.txt",
+        "textBytes": 245018,
+        "textSha256": "510233b06ab5222b087d3384ac82ee3f369fde9991fb71e08175d88b72383584",
+        "normalization": "Trim trailing spaces and tabs only"
+      }
     }
   ]
 }

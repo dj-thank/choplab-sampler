@@ -6,7 +6,7 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
-from scripts.prepare_media_tools import REQUIRED_FILES, TOOL_VERSIONS, cache_valid, digest, download, fetch
+from scripts.prepare_media_tools import FFMPEG_SHA256, REQUIRED_FILES, TOOL_VERSIONS, cache_valid, digest, download, fetch
 
 
 class MediaToolsCacheTest(unittest.TestCase):
@@ -21,7 +21,9 @@ class MediaToolsCacheTest(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch('scripts.prepare_media_tools.QUICKJS_PIN', self.pin).start()
         patch('scripts.prepare_media_tools.YTDLP_SHA256', digest(self.root / 'yt-dlp.exe')).start()
-        self.manifest = dict(TOOL_VERSIONS, quickjsSource=self.pin, sha256={name: digest(self.root/name) for name in REQUIRED_FILES})
+        patch('scripts.prepare_media_tools.YTDLP_LICENSE_SHA256', digest(self.root / 'yt-dlp-LICENSE.txt')).start()
+        self.manifest = dict(TOOL_VERSIONS, quickjsSource=self.pin, ffmpegArchiveSha256=FFMPEG_SHA256,
+                             sha256={name: digest(self.root/name) for name in REQUIRED_FILES})
         self.write()
 
     def write(self):
@@ -34,6 +36,13 @@ class MediaToolsCacheTest(unittest.TestCase):
         self.manifest['sha256'] = {}
         self.write()
         self.assertFalse(cache_valid(self.root))
+
+    def test_standard_ffmpeg_archive_must_match_the_reviewed_release(self):
+        for value in (None, "0" * 64):
+            with self.subTest(archive=value):
+                self.manifest['ffmpegArchiveSha256'] = value
+                self.write()
+                self.assertFalse(cache_valid(self.root))
 
     def test_stale_or_ambient_version_manifest_fails(self):
         self.manifest['ffmpeg'] = 'ambient'
@@ -53,6 +62,13 @@ class MediaToolsCacheTest(unittest.TestCase):
     def test_local_manifest_cannot_replace_the_pinned_yt_dlp_digest(self):
         target = self.root / 'yt-dlp.exe'
         target.write_bytes(b'changed')
+        self.manifest['sha256'][target.name] = digest(target)
+        self.write()
+        self.assertFalse(cache_valid(self.root))
+
+    def test_rehashed_stale_yt_dlp_license_is_not_a_valid_cache(self):
+        target = self.root / 'yt-dlp-LICENSE.txt'
+        target.write_bytes(b'old license')
         self.manifest['sha256'][target.name] = digest(target)
         self.write()
         self.assertFalse(cache_valid(self.root))
