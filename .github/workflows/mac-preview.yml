@@ -128,7 +128,7 @@ jobs:
           ./gradlew --no-daemon --stacktrace \
             :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
-              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.rejectedSourceRangeGestures*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.rejectedSourceRange*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.recoveredPadAudio*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aStopWhileTheTake*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aSongThatRefusesTheTake*' \
@@ -151,6 +151,9 @@ jobs:
             :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
               --tests 'com.choplab.desktop.next.NextLyricsTest.closingCancels*' \
               --tests 'com.choplab.desktop.next.NextBackendTest.autosaveRestores*' \
+              --tests com.choplab.desktop.next.NextEmptyRecordingTest --tests com.choplab.desktop.next.NextNoteRepeatTest \
+              --tests 'com.choplab.desktop.next.NextLoopOverdubTest.nextPassAudio*' \
+              --tests 'com.choplab.desktop.next.NextLoopOverdubTest.twoMixedBanks*' \
             --tests com.choplab.desktop.next.JavaSoundMicInputTest \
             --tests com.choplab.desktop.next.NextMacAudioTest \
             --tests com.choplab.desktop.next.NextStartupTest \

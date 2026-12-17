@@ -325,6 +325,30 @@ class ContinuousEditorPresenterTest {
     }
 
 
+    @Test fun recoveredPadAudioHoldsTheWavPickerUntilTheProgramIsReady() = runBlocking<Unit> {
+        val release = CompletableDeferred<Unit>()
+        val h = Harness(recoveryGate = release) { p ->
+            p.copy(tracks = frozenListOf(Track("a", "A", TrackKind.BANK)),
+                clips = frozenListOf(Clip("first", "a", p.assets[1].hash, FrameRange(0, 48_000), timelineStartFrame = 0)))
+        }
+        try {
+            val waiting = h.until { it.original != null }
+            assertNotNull(h.studio.work.value.preparationId)
+            assertFalse(waiting.permits(ContinuousCapability.EXPORT_WAV))
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.ExportWav))
+            assertEquals(0L, h.ports.exportFrames, "Do not ask for a destination while loading")
+            assertNull(h.exportTarget)
+            release.complete(Unit)
+            h.until { it.permits(ContinuousCapability.EXPORT_WAV) }
+            assertFalse(h.studio.document.value.padAudioPending)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.ExportWav))
+            h.until { it.status == ContinuousStatus.EXPORTED }
+            assertEquals(48_000L, h.ports.exportFrames)
+            assertEquals(PlaybackTarget.Arrangement(), h.exportTarget)
+            assertEquals(h.initial, h.studio.document.value.project)
+        } finally { release.complete(Unit); h.close() }
+    }
+
     @Test fun recoveredPadAudioCanBeRetriedWithoutAnEditOrAPlaybackStart() = runBlocking<Unit> {
         val h = Harness(restoreWithFailure = true)
         try {
@@ -3650,13 +3674,17 @@ class ContinuousEditorPresenterTest {
                           lyricProposal: LyricProposalPort? = null,
                           decoratePorts: (ContinuousEditorPorts) -> ContinuousEditorPorts = { it },
                           presenterDispatcher: CoroutineDispatcher = Dispatchers.Default,
-                          rescue: Notice.Rescued? = null, restoreWithFailure: Boolean = false, adjust: (Project) -> Project = { it }) {
+                          rescue: Notice.Rescued? = null, restoreWithFailure: Boolean = false,
+                          recoveryGate: CompletableDeferred<Unit>? = null, adjust: (Project) -> Project = { it }) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val original = Asset("a".repeat(64), "wav", 100, 48_000, 2, originalFrames, "Original")
         val chopped = Asset("b".repeat(64), "wav", 100, 48_000, 2, 48_000, "Chop")
         val initial = adjust(Project(assets = frozenListOf(original, chopped), source = Source(original.hash, FrameRange(0, 96_000)),
             pads = (0..127).map { if (it < 2) Pad(it, chopped.hash, FrameRange(0, 48_000), mode = PlayMode.GATE) else Pad(it) }.frozen()))
-        val engine = FakeEngine().also { if (restoreWithFailure) it.refuses = { true } }
+        val engine = FakeEngine().also { engine ->
+            if (restoreWithFailure) engine.refuses = { true }
+            if (recoveryGate != null) engine.duringPrepare = { recoveryGate.await() }
+        }
         @Volatile var exportTarget: PlaybackTarget? = null
         @Volatile var saveFails = false
         @Volatile var saveGate: CompletableDeferred<Unit>? = null
@@ -3679,7 +3707,7 @@ class ContinuousEditorPresenterTest {
                     exportGate?.await()
                     return ExportReceipt(request.frames.toLong(), 48_000, 2, request.bits)
                 }
-            }, engine), initial, restorePadAudio = restoreWithFailure)
+            }, engine), initial, restorePadAudio = restoreWithFailure || recoveryGate != null)
         val ports = FakePorts(kits, voice, render).also { it.engine = engine; it.system = system; it.lyricProposal = lyricProposal }
         /** Waits for [condition]; generous, since a loaded CI runner can take a while, and a wait that never ends fails. */
         suspend fun until(condition: (ContinuousEditorState) -> Boolean) = withTimeout(5000) { presenter.state.first(condition) }

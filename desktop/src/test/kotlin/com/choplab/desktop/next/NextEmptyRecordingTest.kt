@@ -81,6 +81,9 @@ class NextEmptyRecordingTest {
         assertEquals(0L, Files.list(profile.resolve("voice-scratch")).use { it.count() })
         val restarted = NextBackend.create(profile, sinkFactory = { error("No output needed for file verification") }, microphone = { null })
         try {
+            idle(restarted)
+            assertFalse(restarted.studio.document.value.padAudioPending, "Recovered PAD audio did not become ready")
+            assertEquals(restarted.studio.document.value.revision, restarted.engine.snapshot().programRevision)
             assertEquals(saved, restarted.studio.document.value.project)
             val output = directory.resolve("reopened.wav")
             assertTrue(restarted.studio.dispatch(Action.Export(ExportRequest(restarted.files.register(output), songFrames.toInt(), bits = 24),

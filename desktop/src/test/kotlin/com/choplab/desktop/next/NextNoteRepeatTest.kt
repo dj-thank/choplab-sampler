@@ -93,6 +93,9 @@ class NextNoteRepeatTest {
         assertTrue(sink.closed)
         val restarted = NextBackend.create(profile, sinkFactory = { error("No device for file readback") }, microphone = { null })
         try {
+            idle(restarted)
+            assertFalse(restarted.studio.document.value.padAudioPending, "Recovered PAD audio did not become ready")
+            assertEquals(restarted.studio.document.value.revision, restarted.engine.snapshot().programRevision)
             assertEquals(saved, restarted.studio.document.value.project)
             val output = directory.resolve("reopened.wav")
             assertTrue(restarted.studio.dispatch(Action.Export(ExportRequest(restarted.files.register(output), songFrames, bits = 24), PlaybackTarget.Arrangement())).accepted)
