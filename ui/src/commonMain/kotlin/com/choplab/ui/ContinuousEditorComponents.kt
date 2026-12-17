@@ -116,7 +116,7 @@ internal object CEColor {
         val interaction = remember { MutableInteractionSource() }
         val colors = SliderDefaults.colors(thumbColor = CEColor.Orange, activeTrackColor = CEColor.Orange,
             inactiveTrackColor = CEColor.Tan, activeTickColor = CEColor.Tan, inactiveTickColor = CEColor.Tan)
-        Slider(shown.coerceIn(range.start, range.endInclusive), { next -> if (commitOnRelease) pending = next else onValue(next) },
+        EditorValueSlider(shown.coerceIn(range.start, range.endInclusive), { next -> if (commitOnRelease) pending = next else onValue(next) },
             Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag).semantics { contentDescription = label },
             enabled = enabled, valueRange = range, interactionSource = interaction,
             onValueChangeFinished = { if (commitOnRelease) pending?.let(onValue) },

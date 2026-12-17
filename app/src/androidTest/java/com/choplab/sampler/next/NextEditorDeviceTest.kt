@@ -2,7 +2,11 @@ package com.choplab.sampler.next
 
 import android.net.Uri
 import android.os.SystemClock
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -10,6 +14,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.choplab.core.Action
@@ -68,6 +73,35 @@ class NextEditorDeviceTest {
         runBlocking { session.backend.flushAutosave() }
         val autosave = File(rule.activity.filesDir, "next-v10/autosave")
         assertTrue("No autosave in $autosave", autosave.listFiles().orEmpty().any { it.name.startsWith("autosave.") })
+
+        // Exercise both adjustable thumbs through AndroidX's runtime, including Undo.
+        // A compile-only check missed the old binary linkage between material3 versions.
+        rule.onNodeWithTag("ce-nav-CHOP").performClick()
+        val range = hasTestTag("ce-source-range")
+        rule.waitUntil(10_000) { rule.onAllNodes(range).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(range).performScrollTo()
+        fun adjust(current: Float, limits: ClosedFloatingPointRange<Float>, next: Float) {
+            val thumb = hasAnyAncestor(range) and hasProgressBarRangeInfo(ProgressBarRangeInfo(current, limits, 0))
+            rule.waitUntil(10_000) { rule.onAllNodes(thumb, useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+            rule.onNode(thumb, useUnmergedTree = true).performSemanticsAction(SemanticsActions.SetProgress) {
+                assertTrue("The range thumb refused a new value", it(next))
+            }
+        }
+        fun waitForRange(start: Long, end: Long) {
+            rule.waitUntil(10_000) {
+                val selected = studio.document.value.project.source?.range
+                studio.work.value.jobId == null && selected != null && selected.start == start && selected.end == end
+            }
+        }
+        adjust(0f, 0f..1f, .25f)
+        waitForRange(1_200, 4_800)
+        adjust(1f, .25f..1f, .75f)
+        waitForRange(1_200, 3_600)
+        assertTrue(runBlocking { studio.dispatch(Action.Undo) }.accepted)
+        waitForRange(1_200, 4_800)
+        assertTrue(runBlocking { studio.dispatch(Action.Undo) }.accepted)
+        waitForRange(0, 4_800)
+        assertEquals(project, studio.document.value.project)
 
         // Leave the developer's NEXT document as it was.
         val undone = runBlocking { studio.dispatch(Action.Undo) }
