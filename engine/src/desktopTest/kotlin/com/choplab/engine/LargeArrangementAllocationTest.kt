@@ -92,20 +92,22 @@ class LargeArrangementAllocationTest {
         val times = LongArray(10_000)
         val engine = EngineCore(config = EngineConfig(residentByteLimit = bytes, outputMode = EngineOutputMode.EXPORT))
         try {
-            fun swap(next: EngineProgram): Long {
+            fun swap(next: EngineProgram): Pair<Long, Long> {
                 val command = EngineCommand.SwapProgram(engine.frame, next.revision, next)
+                val beforeOffer = bean.getThreadAllocatedBytes(thread)
                 val start = System.nanoTime()
                 val result = engine.controls.offer(command)
                 val offerNs = System.nanoTime() - start
+                val offerBytes = bean.getThreadAllocatedBytes(thread) - beforeOffer
                 assertEquals(OfferResult.ACCEPTED, result)
                 engine.render(output)
                 assertEquals(next.revision, engine.programRevision)
                 assertEquals(bytes, engine.residentBytes)
                 assertTrue(assets.all { it.leaseCount == 1 })
-                return offerNs
+                return offerNs to offerBytes
             }
-            val firstOfferNs = swap(first)
-            val reuseOfferNs = swap(reused)
+            val (firstOfferNs, firstOfferBytes) = swap(first)
+            val (reuseOfferNs, reuseOfferBytes) = swap(reused)
             assertEquals(OfferResult.ACCEPTED, engine.controls.offer(EngineCommand.StartSequence(engine.frame, 3)))
             repeat(10_000) { engine.render(output) }
             val cpuBefore = bean.currentThreadCpuTime
@@ -120,6 +122,7 @@ class LargeArrangementAllocationTest {
             check(before >= 0 && cpuBefore >= 0 && cpuNs >= 0)
             times.sort()
             val context = "PCM_ASSET_SCALE assets=${assets.size} residentPcmBytes=$bytes firstOfferNs=$firstOfferNs " +
+                "firstOfferBytes=$firstOfferBytes reuseOfferBytes=$reuseOfferBytes " +
                 "reuseOfferNs=$reuseOfferNs block=192 warmup=10000 blocks=10000 renderAllocatedBytes=$allocated " +
                 "threadCpuNs=$cpuNs p99ns=${times[9899]} maxNs=${times.last()}"
             println(context)

@@ -180,4 +180,41 @@ class DspContractTest {
         meter.measure(asymmetry)
         assertEquals(.5, meter.rmsLeft); assertEquals(.25, meter.rmsRight)
     }
+    @Test fun limiterMatchesDirectStereoWindowsAcrossWrapsAndReset() {
+        val limiter = MasterLimiter()
+        val delay = MasterLimiter.LOOKAHEAD_FRAMES
+        val ceiling = MasterLimiter.CEILING
+        val release = kotlin.math.exp(-1.0 / (0.050 * EngineFormat.SAMPLE_RATE))
+        val left = DoubleArray(8_192) { i -> when {
+            i < 512 -> if (i % 29 == 0) 3.0 else -.125
+            i < 2_000 -> 4.0 - i * .001
+            i == 2_000 -> 100.0
+            i < 2_500 -> .125
+            i % 101 == 0 -> Double.NaN
+            else -> 2.0 * sin(i * .137)
+        } }
+        val right = DoubleArray(left.size) { i -> when {
+            i < 2_500 -> -ceiling
+            i % 97 == 0 -> Double.POSITIVE_INFINITY
+            else -> 3.0 * cos(i * .213)
+        } }
+        fun clean(value: Double) = if (value.isFinite()) value else 0.0
+        var start = 0
+        var gain = 1.0
+        for (i in left.indices) {
+            if (i == 2_001) { limiter.reset(); start = i; gain = 1.0 }
+            limiter.process(left[i], right[i])
+            // Direct scan over the input timeline, independent of ring layout and cached peaks.
+            var peak = 0.0
+            for (j in maxOf(start, i - delay)..i) {
+                peak = maxOf(peak, abs(clean(left[j])), abs(clean(right[j])))
+            }
+            val target = if (peak > ceiling) ceiling / peak else 1.0
+            gain = if (target < gain) target else target + release * (gain - target)
+            fun expected(samples: DoubleArray) = if (i - delay < start) 0f else
+                (clean(samples[i - delay]) * gain).coerceIn(-ceiling, ceiling).toFloat()
+            assertEquals(expected(left).toRawBits(), limiter.outputLeft.toRawBits(), "left frame $i")
+            assertEquals(expected(right).toRawBits(), limiter.outputRight.toRawBits(), "right frame $i")
+        }
+    }
 }

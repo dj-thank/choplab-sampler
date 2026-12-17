@@ -265,4 +265,34 @@ class EngineContractTest {
         assertEquals(3L, engine.frame)
         assertFalse(engine.events.poll(MutableEngineEvent()))
     }
+    @Test fun sparseReservationsReuseTheLastSlotAndRecoverAfterEviction() {
+        val a = asset(1)
+        val b = asset(1)
+        val c = asset(1)
+        val d = asset(2)
+        val evicted = asset(2)
+        fun program(revision: Long, vararg items: PcmAsset) =
+            EngineProgram(items.mapIndexed { id, pcm -> Pad(id, pcm) }, revision = revision)
+        val invalid = program(2, c, evicted)
+        assertTrue(evicted.evictIfUnleased())
+        val engine = EngineCore(program(0, a, b, c), EngineConfig(residentByteLimit = 24))
+        val output = FloatArray(2)
+        try {
+            assertEquals(OfferResult.ACCEPTED, engine.controls.offer(EngineCommand.SwapProgram(0, 1, program(1, c))))
+            engine.render(output)
+            assertEquals(0, a.leaseCount)
+            assertEquals(0, b.leaseCount)
+            assertEquals(1, c.leaseCount)
+            // Only slot 2 remains live. Counting C twice would exceed the exact budget.
+            assertEquals(OfferResult.PCM_LIMIT, engine.controls.offer(EngineCommand.SwapProgram(1, 2, invalid)))
+            assertEquals(1, c.leaseCount)
+            assertEquals(OfferResult.ACCEPTED, engine.controls.offer(EngineCommand.SwapProgram(1, 2, program(2, c, d))))
+            engine.render(output)
+            assertEquals(2L, engine.programRevision)
+            assertEquals(24L, engine.residentBytes)
+            assertEquals(1, c.leaseCount)
+            assertEquals(1, d.leaseCount)
+        } finally { engine.close() }
+        assertTrue(listOf(a, b, c, d).all { it.leaseCount == 0 })
+    }
 }

@@ -251,6 +251,8 @@ private object PitchTables {
 class MasterLimiter {
     private val left = DoubleArray(LOOKAHEAD_FRAMES + 1)
     private val right = DoubleArray(LOOKAHEAD_FRAMES + 1)
+    // One leaf per ring position. Internal nodes hold stereo maxima for the current window.
+    private val peaks = DoubleArray(left.size * 2)
     private var write = 0
     private var gain = 1.0
     private val release = exp(-1.0 / (0.050 * EngineFormat.SAMPLE_RATE))
@@ -261,8 +263,7 @@ class MasterLimiter {
     fun process(inputLeft: Double, inputRight: Double) {
         left[write] = if (inputLeft.isFinite()) inputLeft else 0.0
         right[write] = if (inputRight.isFinite()) inputRight else 0.0
-        var peak = 0.0
-        for (i in left.indices) peak = max(peak, max(abs(left[i]), abs(right[i])))
+        val peak = updatePeak(write)
         val target = if (peak > CEILING) CEILING / peak else 1.0
         gain = if (target < gain) target else target + release * (gain - target)
         val read = (write + 1) % left.size
@@ -270,7 +271,24 @@ class MasterLimiter {
         outputRight = (right[read] * gain).coerceIn(-CEILING, CEILING).toFloat()
         write = read
     }
+
+    // Values at or below the ceiling all select unity gain. Stop on an unchanged branch.
+    // A fading overload still visits at most seven parents for this 73-frame window.
+    private fun updatePeak(slot: Int): Double {
+        var node = left.size + slot
+        var peak = max(abs(left[slot]), abs(right[slot]))
+        if (peak <= CEILING) peak = 0.0
+        while (peaks[node] != peak) {
+            peaks[node] = peak
+            if (node == 1) break
+            peak = max(peak, peaks[node xor 1])
+            node = node ushr 1
+        }
+        return peaks[1]
+    }
+
     fun reset() {
+        peaks.fill(0.0)
         left.fill(0.0); right.fill(0.0); write = 0; gain = 1.0; outputLeft = 0f; outputRight = 0f
     }
     companion object {

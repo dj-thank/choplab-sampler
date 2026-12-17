@@ -15,7 +15,6 @@ internal class PcmOwnership(private val byteLimit: Long, initialProgram: EngineP
         @Volatile var asset: PcmAsset? = null
         @Volatile var acquired = 0L // producer only
         var consumed = 0L // renderer only
-        @Volatile var released = 0L // renderer only
         var liveEpoch = 0L // renderer only
         val state = AtomicInt(0) // 0 free, 1 owned, 2 renderer retirement, 3 producer reservation
     }
@@ -23,6 +22,7 @@ internal class PcmOwnership(private val byteLimit: Long, initialProgram: EngineP
     private val incoming: Array<PcmAsset?> = arrayOfNulls(EngineFormat.PAD_COUNT + Arrangement.MAX_CLIPS)
     // Producer scratch only. A failed reservation may leave marks until the next call.
     private val claimed = BooleanArray(MAX_ASSETS)
+    private val states = IntArray(incoming.size)
     private var epoch = 0L
     var closed = false
         private set
@@ -48,20 +48,31 @@ internal class PcmOwnership(private val byteLimit: Long, initialProgram: EngineP
         reservationBusy = false
         if (closed) { clearIncoming(count); return null }
         val indices = IntArray(count)
-        val states = IntArray(count)
         claimed.fill(false)
         var bytes = 0L
-        for (slot in slots) if (slot.state.load() != 0) bytes += slot.asset?.residentBytes ?: 0L
+        // Only this producer can acquire a free slot. During this pass the renderer may
+        // retire an asset, but cannot populate the empty suffix. Holes below it are valid.
+        var occupiedEnd = 0
+        for (index in slots.indices) {
+            val slot = slots[index]
+            if (slot.state.load() != 0) {
+                bytes += slot.asset?.residentBytes ?: 0L
+                occupiedEnd = index + 1
+            }
+        }
+        var nextFree = 0
         for (i in 0 until count) {
             val asset = incoming[i]!!
             var found = -1
-            for (index in slots.indices) if (slots[index].state.load() == 1 && slots[index].asset === asset) {
-                if (!claimed[index]) { found = index; break }
+            for (index in 0 until occupiedEnd) if (!claimed[index] &&
+                    slots[index].state.load() == 1 && slots[index].asset === asset) {
+                found = index
+                break
             }
             if (found < 0) {
-                for (index in slots.indices) {
-                    if (slots[index].state.load() != 0) continue
-                    if (!claimed[index]) { found = index; break }
+                while (nextFree < slots.size) {
+                    val index = nextFree++
+                    if (!claimed[index] && slots[index].state.load() == 0) { found = index; break }
                 }
             }
             if (found < 0) { clearIncoming(count); return null }
@@ -103,10 +114,8 @@ internal class PcmOwnership(private val byteLimit: Long, initialProgram: EngineP
     fun retain(index: Int) { if (index >= 0) slots[index].liveEpoch = epoch }
     fun finishRetention() {
         for (slot in slots) {
-            if (slot.state.load() != 1) continue
-            val keep = if (slot.liveEpoch == epoch) 1L else 0L
-            slot.released = slot.consumed - keep
-            if (keep == 0L && slot.consumed == slot.acquired && slot.state.compareAndSet(1, 2)) {
+            if (slot.state.load() != 1 || slot.liveEpoch == epoch) continue
+            if (slot.consumed == slot.acquired && slot.state.compareAndSet(1, 2)) {
                 // Producer may have acquired another lease before the CAS. Recheck under this claim.
                 if (slot.consumed == slot.acquired) {
                     val retired = slot.asset
