@@ -36,7 +36,7 @@ python3 scripts/check_repo.py
 ```
 
 `desktopTest` は共通 WAV/予算・起動時資源回収の単体試験です。Apple API・実アプリの成功を証明しません。
-Apple の確認には ARM64 Mac、対応 Xcode/iOS SDK と iPad Simulator が必要です。
+Apple の確認には ARM64 Mac、対応 Xcode/iOS SDK と iPad Simulator が必要です。Xcode は [gradle.properties](../gradle.properties) の版番号とビルド番号からInfo.plist を生成します。Simulator用・実機用の両方で、完成したアプリの値と照合します。
 
 ```sh
 ./gradlew --no-daemon --max-workers=1 --console=plain -PchoplabIosPreview=true \

@@ -1,15 +1,38 @@
 """Local package guards only; these fixtures do not prove an Apple build or device run."""
-import hashlib
 import copy
+import hashlib
 import json
 from pathlib import Path
+import plistlib
 import tempfile
 import unittest
 from unittest.mock import patch
 
+import app_version
 import build_simulator as package
 
 REVISION = "a" * 40
+
+
+class VersionGuards(unittest.TestCase):
+    def test_both_xcode_configurations_use_the_canonical_version(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "Derived Files/ChopLab-Info.plist"
+            app_version.write_plist(path)
+            info = plistlib.loads(path.read_bytes())
+            self.assertEqual("$(PRODUCT_BUNDLE_IDENTIFIER)", info["CFBundleIdentifier"])
+            release = app_version.load_release_metadata(package.ROOT / "gradle.properties")
+            self.assertEqual({"version": release.version, "buildNumber": release.build_number},
+                             app_version.verify_version(info))
+            for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+                with self.assertRaisesRegex(RuntimeError, "version"):
+                    app_version.verify_version({**info, key: "stale"})
+        project = (package.ROOT / "apple/ChopLab.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+        self.assertEqual(2, project.count('INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/ChopLab-Info.plist";'))
+
+    def test_generation_cannot_replace_the_source_template(self):
+        with self.assertRaisesRegex(ValueError, "separate"):
+            app_version.write_plist(package.ROOT / "apple/app/Info.plist")
 
 
 class StudioGuards(unittest.TestCase):

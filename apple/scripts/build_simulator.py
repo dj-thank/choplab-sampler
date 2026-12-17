@@ -18,6 +18,8 @@ import time
 import uuid
 import zipfile
 
+from app_version import verify_version
+
 BUNDLE = "com.choplab.sampler.preview.ipad"
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -80,7 +82,7 @@ def verify_app(app: Path) -> dict:
         raise RuntimeError("Compose localized resources are absent from the app")
     return {"bundleId": BUNDLE, "binaryBytes": binary.stat().st_size, "binarySha256": digest(binary),
             "composeResourceFiles": len(resources), "platform": "iOS Simulator", "architecture": "arm64",
-            **verify_notices(app)}
+            **verify_version(info), **verify_notices(app)}
 
 def launch_pid(output: str, previous: int | None = None) -> int:
     match = re.fullmatch(re.escape(BUNDLE) + r":\s+([1-9][0-9]{0,8})", output.strip())

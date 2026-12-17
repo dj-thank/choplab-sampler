@@ -9,6 +9,7 @@ import platform
 import plistlib
 import zipfile
 
+from app_version import verify_version
 from build_simulator import BUNDLE, ROOT, digest, read, run, verify_notices
 
 
@@ -31,7 +32,7 @@ def verify_device_app(app: Path) -> dict:
         raise RuntimeError("Compose localized resources are absent from the device app")
     return {"bundleId": BUNDLE, "platform": "iPhoneOS", "architecture": "arm64",
             "minimumOS": info.get("MinimumOSVersion"), "binaryBytes": binary.stat().st_size,
-            "binarySha256": digest(binary), "composeResourceFiles": len(resources), **verify_notices(app)}
+            "binarySha256": digest(binary), "composeResourceFiles": len(resources), **verify_version(info), **verify_notices(app)}
 
 
 def main() -> None:
