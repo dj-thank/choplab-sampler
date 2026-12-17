@@ -6,7 +6,7 @@ kotlin = "2.4.21"
 # Retain the packaged version until the upstream bridge/artifact collision is resolved.
 compose-multiplatform = "1.11.1"
 compose-material3 = "1.9.0"
-compose-bom = "2026.11.01"
+compose-bom = "2026.12.00"
 cyclonedx = "3.5.1"
 activity = "1.13.0"
 lifecycle = "2.10.0"
