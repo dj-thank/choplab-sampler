@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 class AndroidDocuments(private val resolver: ContentResolver) : HostDocuments {
     private class Entry(val uri: Uri, val created: Boolean, val title: String? = null, val expectedHash: String? = null)
     private val entries = ConcurrentHashMap<String, Entry>()
+    private val unopened = ConcurrentHashMap.newKeySet<String>()
 
     /** A document the user picked to read. */
     fun opened(uri: Uri): Location = register(Entry(uri, created = false))
@@ -28,7 +29,7 @@ class AndroidDocuments(private val resolver: ContentResolver) : HostDocuments {
         return register(Entry(uri, false, title, expectedHash))
     }
     /** A document the picker has just created for this app to fill. */
-    fun created(uri: Uri): Location = register(Entry(uri, created = true))
+    fun created(uri: Uri): Location = register(Entry(uri, created = true)).also { unopened.add(it.handle) }
     fun uri(location: Location): Uri = entry(location).uri
 
     override fun openInput(location: Location): InputStream {
@@ -37,9 +38,37 @@ class AndroidDocuments(private val resolver: ContentResolver) : HostDocuments {
         return entry.expectedHash?.let { VerifiedLibraryInput(input, it) } ?: input
     }
 
-    override fun openOutput(location: Location): OutputStream =
+    override fun openOutput(location: Location): OutputStream {
+        val document = entry(location)
+        require(document.created && unopened.remove(location.handle)) { "Output is not a fresh picker document" }
         // "wt" truncates, so a shorter file never keeps the tail of an earlier one.
-        requireNotNull(resolver.openOutputStream(entry(location).uri, "wt")) { "Document is unavailable" }
+        try {
+            return requireNotNull(resolver.openOutputStream(document.uri, "wt")) { "Document is unavailable" }
+        } catch (failure: Throwable) {
+            unopened.add(location.handle)
+            throw failure
+        }
+    }
+
+    override fun abandonUnpublished(location: Location) {
+        if (!unopened.remove(location.handle)) return
+        val document = entries.remove(location.handle) ?: return
+        if (!document.created) return
+        // A provider may return an existing document. Never delete an unknown size or nonempty result.
+        val empty = runCatching {
+            resolver.query(document.uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                val size = cursor.getColumnIndex(OpenableColumns.SIZE)
+                size >= 0 && cursor.moveToFirst() && !cursor.isNull(size) && cursor.getLong(size) == 0L
+            }
+        }.getOrNull()
+        if (empty == true) runCatching { DocumentsContract.deleteDocument(resolver, document.uri) }
+    }
+
+    /** After cancellation, release only handles that no writer has claimed. A picker may have returned
+     * just as the editor closed, before the output coroutine ever started. */
+    internal fun releaseUnclaimedOutputs() {
+        for (handle in unopened.toList()) abandonUnpublished(Location(handle))
+    }
 
     override fun displayName(location: Location): String? {
         entry(location).title?.let { return it }
@@ -51,9 +80,17 @@ class AndroidDocuments(private val resolver: ContentResolver) : HostDocuments {
         }.getOrNull() ?: uri.lastPathSegment
     }
 
+    private fun releaseWriter(location: Location): Entry? {
+        val entry = entries[location.handle] ?: return null
+        if (!entry.created || location.handle in unopened) return null
+        return entry.takeIf { entries.remove(location.handle, entry) }
+    }
+
+    override fun published(location: Location) { releaseWriter(location) }
+
     override fun discard(location: Location) {
-        val entry = entries[location.handle] ?: return
-        if (entry.created) runCatching { DocumentsContract.deleteDocument(resolver, entry.uri) }
+        val entry = releaseWriter(location) ?: return
+        runCatching { DocumentsContract.deleteDocument(resolver, entry.uri) }
     }
 
     private fun register(entry: Entry): Location = Location(UUID.randomUUID().toString()).also { entries[it.handle] = entry }

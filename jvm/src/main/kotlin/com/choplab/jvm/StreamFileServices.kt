@@ -5,6 +5,7 @@ import com.choplab.core.model.Asset
 import com.choplab.core.model.Project
 import com.choplab.core.model.ProjectLimits
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.InputStream
@@ -25,6 +26,25 @@ interface HostDocuments {
     fun displayName(location: Location): String?
     /** Called after a write to [location] failed or was cancelled, so a document this app created is not left half-written. */
     fun discard(location: Location) {}
+    /** Release only a new, still-empty picker document when rendering failed before opening its stream. */
+    fun abandonUnpublished(location: Location) {}
+    /** Forget a one-use handle after its stream has closed successfully. */
+    fun published(location: Location) {}
+}
+
+/** Owns the stream and the failure boundary. An open failure never discards an existing document. */
+fun HostDocuments.writeDocument(location: Location, write: (OutputStream) -> Unit) {
+    val output = try { openOutput(location) } catch (failure: Throwable) {
+        try { abandonUnpublished(location) } catch (_: Exception) { }
+        throw failure
+    }
+    try {
+        output.use { write(it); it.flush() }
+    } catch (failure: Throwable) {
+        try { discard(location) } catch (_: Exception) { }
+        throw failure
+    }
+    try { published(location) } catch (_: Exception) { }
 }
 
 /** Turns a document that is not WAV into a WAV file at [target]. A host without decoders passes none. */
@@ -70,12 +90,11 @@ class StreamFileServices(
             }
         }
         val projects = object : ProjectPort {
-            override suspend fun save(project: Project, revision: Long, location: Location) = withContext(Dispatchers.IO) {
-                inScratch { file ->
+            override suspend fun save(project: Project, revision: Long, location: Location) =
+                withOutput(location) { file, commit ->
                     FileProjectPort(assets, { file }).save(project, revision, location)
-                    publish(file, location)
+                    commit(file)
                 }
-            }
             override suspend fun open(location: Location): Project = openDocument(location).project
             override suspend fun openDocument(location: Location): OpenedProject = withContext(Dispatchers.IO) {
                 inScratch { file ->
@@ -86,25 +105,43 @@ class StreamFileServices(
         }
         val exporter = object : ExportPort {
             override suspend fun export(project: Project, patternId: String, request: ExportRequest): ExportReceipt =
-                withContext(Dispatchers.IO) {
-                    inScratch { file -> WavExportPort(compiler) { file }.export(project, patternId, request).also { publish(file, request.location) } }
+                withOutput(request.location) { file, commit ->
+                    WavExportPort(compiler) { file }.export(project, patternId, request).also { commit(file) }
                 }
             override suspend fun export(project: Project, target: PlaybackTarget, request: ExportRequest): ExportReceipt =
-                withContext(Dispatchers.IO) {
-                    inScratch { file -> WavExportPort(compiler) { file }.export(project, target, request).also { publish(file, request.location) } }
+                withOutput(request.location) { file, commit ->
+                    WavExportPort(compiler) { file }.export(project, target, request).also { commit(file) }
                 }
         }
         val stems = object : StemExportPort {
             override suspend fun export(project: Project, target: PlaybackTarget, request: StemExportRequest,
-                progress: (StemExportProgress) -> Unit): StemExportReceipt = withContext(Dispatchers.IO) {
+                progress: (StemExportProgress) -> Unit): StemExportReceipt =
+                withOutput(request.location) { file, commit ->
+                    FileStemExportPort(compiler) { file }.exportStaged(project, target, request, progress, commit)
+                }
+        }
+        return HostFileServices(importer, projects, exporter, stems)
+    }
+
+    private suspend fun <T> withOutput(location: Location, block: suspend (Path, suspend (Path) -> Unit) -> T): T {
+        var publishing = false
+        try {
+            return withContext(Dispatchers.IO) {
                 inScratch { file ->
-                    FileStemExportPort(compiler) { file }.exportStaged(project, target, request, progress) {
-                        publish(it, request.location)
+                    block(file) { completed ->
+                        coroutineContext.ensureActive()
+                        // From here on publish() owns failed copies. A later cancellation,
+                        // including a failed COMPLETE notification, cannot erase a finished output.
+                        publishing = true
+                        publish(completed, location)
                     }
                 }
             }
+        } finally {
+            if (!publishing) withContext(NonCancellable + Dispatchers.IO) {
+                try { documents.abandonUnpublished(location) } catch (_: Exception) { }
+            }
         }
-        return HostFileServices(importer, projects, exporter, stems)
     }
 
     private suspend fun <T> inScratch(block: suspend (Path) -> T): T {
@@ -116,14 +153,8 @@ class StreamFileServices(
     /** Copies the finished scratch file to the host document; a failed or cancelled copy is discarded. */
     private suspend fun publish(file: Path, location: Location) {
         val context = coroutineContext
-        try {
-            documents.openOutput(location).use { output ->
-                Files.newInputStream(file).use { input -> pump(input, output, Long.MAX_VALUE, context) }
-                output.flush()
-            }
-        } catch (failure: Throwable) {
-            try { documents.discard(location) } catch (_: Exception) { }
-            throw failure
+        documents.writeDocument(location) { output ->
+            Files.newInputStream(file).use { input -> pump(input, output, Long.MAX_VALUE, context) }
         }
     }
 }

@@ -21,9 +21,27 @@ class StreamFileServicesTest {
         val names = ConcurrentHashMap<String, String>()
         val outputs = ConcurrentHashMap<String, ByteArray>()
         val discarded = ConcurrentHashMap.newKeySet<String>()
+        val reserved = ConcurrentHashMap.newKeySet<String>()
+        val published = ConcurrentHashMap.newKeySet<String>()
+        fun reserve(handle: String) {
+            check(outputs.putIfAbsent(handle, ByteArray(0)) == null)
+            reserved += handle
+        }
+        override fun abandonUnpublished(location: Location) {
+            if (reserved.remove(location.handle) && outputs[location.handle]?.isEmpty() == true) discard(location)
+        }
+        override fun published(location: Location) {
+            reserved.remove(location.handle)
+            published += location.handle
+        }
+        @Volatile var failOpen = false
         @Volatile var failAfterBytes: Int? = null
         override fun openInput(location: Location): InputStream = ByteArrayInputStream(inputs.getValue(location.handle))
-        override fun openOutput(location: Location): OutputStream = object : ByteArrayOutputStream() {
+        override fun openOutput(location: Location): OutputStream {
+            if (failOpen) throw IOException("Permission expired")
+            return writer(location)
+        }
+        private fun writer(location: Location) = object : ByteArrayOutputStream() {
             override fun write(bytes: ByteArray, offset: Int, length: Int) {
                 failAfterBytes?.let { limit -> if (size() + length > limit) throw IOException("Storage provider went away") }
                 super.write(bytes, offset, length)
@@ -152,12 +170,15 @@ class StreamFileServicesTest {
             assertTrue("failed" in setup.documents.discarded); assertNull(setup.documents.outputs["failed"])
             assertTrue(setup.scratch.isEmptyDirectory())
             setup.documents.failAfterBytes = null
+            setup.documents.reserve("cancelled")
             assertFailsWith<kotlinx.coroutines.CancellationException> {
                 exporter.export(project, PlaybackTarget.Pattern("pattern-1"), request.copy(location = Location("cancelled"))) {
                     throw kotlinx.coroutines.CancellationException("cancel before publishing")
                 }
             }
             assertNull(setup.documents.outputs["cancelled"]); assertTrue(setup.scratch.isEmptyDirectory())
+            assertTrue("cancelled" in setup.documents.discarded)
+            assertTrue("stems" in setup.documents.published)
             val retained = setup.documents.outputs.getValue("stems")
             PcmScratchBudget.reserve(com.choplab.core.model.ProjectLimits.MAX_TOTAL_BYTES).use {
                 assertFailsWith<IllegalArgumentException> { exporter.export(project, PlaybackTarget.Pattern("pattern-1"), request) }
@@ -166,6 +187,57 @@ class StreamFileServicesTest {
             }
             assertContentEquals(loop, setup.assets.read(project.assets.single()))
         } finally { setup.close() }
+    }
+
+    @Test fun failedOpenCleansOnlyNewEmptyDocumentsAndNeverDiscardsExistingBytes() {
+        val documents = MemoryDocuments()
+        documents.reserve("empty")
+        documents.reserve("changed")
+        documents.outputs["changed"] = loop
+        documents.outputs["old"] = loop
+        documents.failOpen = true
+        for (name in listOf("old", "changed", "empty")) {
+            assertFailsWith<IOException> { documents.writeDocument(Location(name)) { fail("Cannot open") } }
+        }
+        assertEquals(setOf("empty"), documents.discarded)
+        assertNull(documents.outputs["empty"])
+        assertContentEquals(loop, documents.outputs["old"])
+        assertContentEquals(loop, documents.outputs["changed"])
+        assertTrue(documents.published.isEmpty())
+    }
+
+    @Test fun cancellationAfterStemPublicationKeepsTheCompleteDocument() = runBlocking<Unit> {
+        val setup = setup()
+        val project = Fixtures.project(seed(setup))
+        setup.documents.reserve("final")
+        val request = StemExportRequest(Location("final"), 4096, tailMode = ExportTailMode.EXACT)
+        assertFailsWith<kotlinx.coroutines.CancellationException> {
+            requireNotNull(setup.services.stems).export(project, PlaybackTarget.Pattern("pattern-1"), request) {
+                if (it.phase == StemExportPhase.COMPLETE) throw kotlinx.coroutines.CancellationException("UI detached")
+            }
+        }
+        assertTrue(setup.documents.discarded.isEmpty())
+        assertEquals(setOf("final"), setup.documents.published)
+        val entries = Fixtures.unzip(setup.documents.outputs.getValue("final")).toMap()
+        assertEquals(4096L, entries.getValue("stem-01.wav").inputStream().use(WavCodec::inspect).frames.toLong())
+        assertTrue(setup.scratch.isEmptyDirectory())
+    }
+
+    @Test fun failureBeforeRenderingReleasesAPickerDocumentButKeepsExistingWav() = runBlocking<Unit> {
+        val setup = setup()
+        val project = Fixtures.project(seed(setup))
+        setup.documents.reserve("empty")
+        setup.documents.outputs["old"] = loop
+        for (name in listOf("empty", "old")) {
+            assertFails {
+                setup.services.exporter.export(project, PlaybackTarget.Pattern("no-such-pattern"),
+                    ExportRequest(Location(name), 4096, bits = 16))
+            }
+        }
+        assertEquals(setOf("empty"), setup.documents.discarded)
+        assertNull(setup.documents.outputs["empty"])
+        assertContentEquals(loop, setup.documents.outputs["old"])
+        assertTrue(setup.scratch.isEmptyDirectory())
     }
 
     @Test fun exportPublishesTheRenderedWav() = runBlocking<Unit> {

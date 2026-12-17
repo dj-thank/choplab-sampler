@@ -21,6 +21,7 @@ import com.choplab.core.Action
 import com.choplab.core.Notice
 import com.choplab.core.kits.DrumKits
 import com.choplab.jvm.DriverDiagnostics
+import com.choplab.jvm.writeDocument
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -156,6 +157,23 @@ class NextEditorDeviceTest {
         assertTrue("Undo was refused: $undone", undone.accepted)
         rule.waitUntil(10_000) { studio.document.value.project == before.project }
         runBlocking { session.backend.flushAutosave() }
+    }
+
+    @Test
+    fun aFinishedDocumentCannotBeReopenedOrDiscardedThroughItsOldOutputHandle() {
+        val session = startedSession()
+        val file = File(session.backend.assets.directory.parent.parent.toFile(), "delivered.wav")
+        val documents = session.documents
+        val output = documents.created(Uri.fromFile(file))
+        val wav = stereoWav(1024)
+        documents.writeDocument(output) { it.write(wav) }
+        val reused = runCatching { documents.writeDocument(output) { it.write(1) } }
+        assertTrue("Output handle should expire after publication", reused.isFailure)
+        documents.discard(output)
+        documents.abandonUnpublished(output)
+        val source = documents.opened(Uri.fromFile(file))
+        assertTrue(runCatching { documents.writeDocument(source) { it.write(2) } }.isFailure)
+        assertTrue(wav.contentEquals(documents.openInput(source).use { it.readBytes() }))
     }
 
     private fun startedSession(): NextSession {

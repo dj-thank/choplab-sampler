@@ -25,9 +25,10 @@ class NextViewModel(application: Application) : AndroidViewModel(application) {
 
     private val startup = MutableStateFlow<Startup>(Startup.Loading)
     val state: StateFlow<Startup> = startup.asStateFlow()
-    private val closeQuestion = MutableStateFlow<CompletableDeferred<Boolean>?>(null)
+    data class CloseQuestion(val unsavedTake: Boolean, val answer: CompletableDeferred<Boolean>)
+    private val closeQuestion = MutableStateFlow<CloseQuestion?>(null)
     /** Non-null while the editor asks whether to close without the final autosave. */
-    val askingToClose: StateFlow<CompletableDeferred<Boolean>?> = closeQuestion.asStateFlow()
+    val askingToClose: StateFlow<CloseQuestion?> = closeQuestion.asStateFlow()
     private val finished = MutableStateFlow(false)
     /** Becomes true once closing may finish the Activity. */
     val closed: StateFlow<Boolean> = finished.asStateFlow()
@@ -96,14 +97,14 @@ class NextViewModel(application: Application) : AndroidViewModel(application) {
         if (closing) return
         closing = true
         viewModelScope.launch {
-            val done = opened.close({ ask() }) { finished.value = true }
-            if (!done) closing = false
+            try { opened.close(::ask) { finished.value = true } }
+            finally { if (!finished.value) closing = false }
         }
     }
 
-    private suspend fun ask(): Boolean {
+    private suspend fun ask(unsavedTake: Boolean): Boolean {
         val answer = CompletableDeferred<Boolean>()
-        closeQuestion.value = answer
+        closeQuestion.value = CloseQuestion(unsavedTake, answer)
         return try { answer.await() } finally { closeQuestion.value = null }
     }
 

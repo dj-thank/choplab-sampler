@@ -103,10 +103,27 @@ class NextSession private constructor(
     /** Another app took audio focus or the headphones were unplugged: stop, and never resume by itself. */
     fun stopForInterruption() { scope.launch { stopSound() } }
 
-    /** Closes the editor after the final autosave, or after the user accepted closing without it. */
-    suspend fun close(confirmWithoutAutosave: suspend () -> Boolean, finish: suspend () -> Unit): Boolean =
-        closeAfterAutosave({ check(presenter.finishRecording()); backend.flushAutosave() },
-            { confirmWithoutAutosave().also { if (it) closedWithoutAutosave = true } }, finish)
+    /** Back must not cancel a save or export that already has a destination. */
+    suspend fun close(confirmWithoutAutosave: suspend (Boolean) -> Boolean, finish: suspend () -> Unit): Boolean {
+        var closed = false
+        try {
+            val readiness = presenter.prepareForQuit()
+            if (readiness == ContinuousEditorPresenter.QuitReadiness.WRITING_FILE) {
+                message(context.getString(R.string.next_close_writing))
+                return false
+            }
+            val unsavedTake = readiness == ContinuousEditorPresenter.QuitReadiness.RECORDING_UNSAVED
+            closed = closeAfterAutosave({
+                backend.flushAutosave()
+                check(!unsavedTake)
+            }, {
+                confirmWithoutAutosave(unsavedTake).also { if (it) closedWithoutAutosave = true }
+            }, finish)
+            return closed
+        } finally {
+            if (!closed) presenter.cancelClose()
+        }
+    }
 
     suspend fun shutdown() {
         inception.close()
@@ -118,7 +135,10 @@ class NextSession private constructor(
         finally {
             withContext(NonCancellable) {
                 try { try { speechPreview.close() } finally { voice.close() } }
-                finally { backend.shutdown(flush = !closedWithoutAutosave) }
+                finally {
+                    try { backend.shutdown(flush = !closedWithoutAutosave) }
+                    finally { withContext(Dispatchers.IO) { documents.releaseUnclaimedOutputs() } }
+                }
             }
             scope.cancel()
             // Each instrumented activity owns a fresh cache directory, never a production path.
@@ -190,11 +210,9 @@ class NextSession private constructor(
                 // Reject malformed/oversized text before opening the system picker.
                 withContext(Dispatchers.IO) { LrcTextIO.validate(text) }
                 val uri = pickers.pick(PickerKind.EXPORT_LRC, suggestedName("lrc")) ?: return false
-                withContext(Dispatchers.IO) {
-                    LrcTextIO.write(text) {
-                        ensureActive()
-                        requireNotNull(context.contentResolver.openOutputStream(uri, "wt"))
-                    }
+                // The picker has already created this file. Finish the bounded write, or clean up a partial result.
+                withContext(NonCancellable + Dispatchers.IO) {
+                    documents.writeDocument(documents.created(uri)) { output -> LrcTextIO.write(output, text) }
                 }
                 return true
             }
