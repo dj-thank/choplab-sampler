@@ -109,19 +109,25 @@ class ParameterSmoother(initial: Float = 0f) {
 }
 
 /** Prepared Kaiser-windowed polyphase FIR. Table interpolation is linear, accumulation double. */
-internal class SincTable(val taps: Int, val phases: Int, cutoff: Double, beta: Double) {
+internal class SincTable private constructor(
+    val taps: Int, val phases: Int, cutoff: Double, beta: Double, sharedWindow: DoubleArray?,
+    checkCancelled: (() -> Unit)?,
+) {
+    constructor(taps: Int, phases: Int, cutoff: Double, beta: Double, checkCancelled: (() -> Unit)? = null) :
+        this(taps, phases, cutoff, beta, null, checkCancelled)
+
     private val coefficients = FloatArray((phases + 1) * taps)
     private val left = taps / 2 - 1
     init {
         require(taps % 2 == 0 && cutoff > 0 && cutoff <= 0.5)
-        val denominator = besselI0(beta)
+        val denominator = if (sharedWindow == null) besselI0(beta) else 1.0
         for (phase in 0..phases) {
+            if (phase % 64 == 0) checkCancelled?.invoke()
             val fraction = phase.toDouble() / phases
             var sum = 0.0
             for (i in 0 until taps) {
                 val x = i - left - fraction
-                val radius = x / (taps / 2.0)
-                val window = if (abs(radius) >= 1.0) 0.0 else besselI0(beta * sqrt(1 - radius * radius)) / denominator
+                val window = sharedWindow?.get(phase * taps + i) ?: kaiser(x, taps, beta, denominator)
                 val coefficient = if (abs(x) < 1e-15) 2 * cutoff else sin(2 * PI * cutoff * x) / (PI * x)
                 val weight = coefficient * window
                 coefficients[phase * taps + i] = weight.toFloat()
@@ -130,6 +136,29 @@ internal class SincTable(val taps: Int, val phases: Int, cutoff: Double, beta: D
             for (i in 0 until taps) coefficients[phase * taps + i] = (coefficients[phase * taps + i] / sum).toFloat()
         }
     }
+    /** Zero extension for worker-owned, interleaved PCM. The two channels share the
+     * phase lookup and interpolated tap while retaining their original accumulation order. */
+    fun readStereo(input: FloatArray, position: Double, output: FloatArray, offset: Int) {
+        val base = floor(position).toInt()
+        val phase = (position - base) * phases
+        val p = phase.toInt().coerceIn(0, phases - 1)
+        val blend = phase - p
+        val a = p * taps
+        val b = a + taps
+        val first = base - left
+        val limit = minOf(taps, input.size / 2 - first)
+        var l = 0.0
+        var r = 0.0
+        for (i in maxOf(0, -first) until limit) {
+            val weight = coefficients[a + i] + (coefficients[b + i] - coefficients[a + i]) * blend
+            val index = (first + i) * 2
+            l += input[index].toDouble() * weight
+            r += input[index + 1].toDouble() * weight
+        }
+        output[offset] = l.toFloat()
+        output[offset + 1] = r.toFloat()
+    }
+
     fun read(asset: PcmAsset, position: Double, channel: Int, start: Int, end: Int, wrap: Boolean,
              crossfadeFrames: Int = 0, cursor: PcmReadCursor? = null): Double {
         val base = floor(position).toInt()
@@ -169,16 +198,37 @@ internal class SincTable(val taps: Int, val phases: Int, cutoff: Double, beta: D
         }
         return result
     }
-    private fun besselI0(x: Double): Double {
-        val y = x * x / 4
-        var sum = 1.0
-        var term = 1.0
-        for (i in 1..40) {
-            term *= y / (i * i)
-            sum += term
-            if (term < sum * 1e-16) break
+    companion object {
+        /** Speeds change the cutoff, never the Kaiser window. This scratch array is
+         * released after initialization. The large offline kernel never allocates one. */
+        fun forPitch(speeds: DoubleArray): Array<SincTable> {
+            val taps = 128
+            val phases = 512
+            val beta = 10.0
+            val denominator = besselI0(beta)
+            val window = DoubleArray((phases + 1) * taps) { index ->
+                val x = index % taps - (taps / 2 - 1) - (index / taps).toDouble() / phases
+                kaiser(x, taps, beta, denominator)
+            }
+            return Array(speeds.size) { SincTable(taps, phases, 0.45 / speeds[it], beta, window, null) }
         }
-        return sum
+
+        private fun kaiser(x: Double, taps: Int, beta: Double, denominator: Double): Double {
+            val radius = x / (taps / 2.0)
+            return if (abs(radius) >= 1.0) 0.0 else besselI0(beta * sqrt(1 - radius * radius)) / denominator
+        }
+
+        private fun besselI0(x: Double): Double {
+            val y = x * x / 4
+            var sum = 1.0
+            var term = 1.0
+            for (i in 1..40) {
+                term *= y / (i * i)
+                sum += term
+                if (term < sum * 1e-16) break
+            }
+            return sum
+        }
     }
 }
 
@@ -193,18 +243,18 @@ object OfflineResampler {
         require(inputRate in 8_000..192_000 && outputRate in 8_000..192_000)
         require(input.isNotEmpty() && input.size % 2 == 0 && input.all { it.isFinite() })
         if (inputRate == outputRate) return input.copyOf()
-        val asset = PcmAsset.fromInterleaved(input)
-        val outputFrames = (asset.frameCount.toLong() * outputRate + inputRate - 1) / inputRate
+        require(input.size.toLong() * 4 <= EngineFormat.MAX_RESIDENT_BYTES)
+        val outputFrames = (input.size / 2L * outputRate + inputRate - 1) / inputRate
         require(outputFrames * 8 <= EngineFormat.MAX_RESIDENT_BYTES)
         val nyquist = minOf(inputRate, outputRate) / 2.0
         val pass = minOf(20_000.0, nyquist * 0.90)
-        val table = SincTable(512, 4096, (pass + nyquist) / (2 * inputRate), 14.0)
+        val samples = input.copyOf()
+        val table = SincTable(512, 4096, (pass + nyquist) / (2 * inputRate), 14.0, checkCancelled)
         val result = FloatArray(outputFrames.toInt() * 2)
         for (frame in 0 until outputFrames.toInt()) {
             if (frame % 4096 == 0) checkCancelled()
             val position = frame.toDouble() * inputRate / outputRate
-            result[frame * 2] = table.read(asset, position, 0, 0, asset.frameCount, false).toFloat()
-            result[frame * 2 + 1] = table.read(asset, position, 1, 0, asset.frameCount, false).toFloat()
+            table.readStereo(samples, position, result, frame * 2)
         }
         return result
     }
@@ -244,7 +294,7 @@ class PitchInterpolator {
 
 private object PitchTables {
     val speeds = doubleArrayOf(1.0, 1.125, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 6.0, 8.0)
-    val tables = Array(speeds.size) { SincTable(128, 512, 0.45 / speeds[it], 10.0) }
+    val tables = SincTable.forPitch(speeds)
 }
 
 /** Linked stereo, sample-peak limiter. Exactly 72 frames latency; no signal tail after delay flush. */

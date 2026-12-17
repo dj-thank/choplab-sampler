@@ -63,6 +63,51 @@ class DspContractTest {
         (if (index % 2 == 0) value else -value * .5).toFloat()
     }
 
+    @Test fun sharedPitchWindowMatchesIndependentTablesForAllBandsAndPhases() {
+        val speeds = doubleArrayOf(1.0, 1.125, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 6.0, 8.0)
+        val bank = SincTable.forPitch(speeds)
+        val asset = PcmAsset.fromInterleaved(FloatArray(700) { ((it * 37) % 257 - 128) / 128f })
+        for (band in speeds.indices) {
+            val reference = SincTable(128, 512, 0.45 / speeds[band], 10.0)
+            for (phase in 0 until 512) {
+                val position = 96 + phase % 149 + (phase + .375) / 512.0
+                val before = reference.read(asset, position, phase % 2, 0, asset.frameCount, false)
+                val after = bank[band].read(asset, position, phase % 2, 0, asset.frameCount, false)
+                assertEquals(before.toRawBits(), after.toRawBits(), "band=$band phase=$phase")
+            }
+        }
+    }
+
+    @Test fun stereoFirMatchesTwoIndependentReadsAtEdgesAndEveryPhase() {
+        val kernel = SincTable(512, 4096, .457, 14.0)
+        val output = FloatArray(6) { -42f }
+        for (frames in listOf(1, 19, 1021)) {
+            val samples = FloatArray(frames * 2) { ((it * 79) % 509 - 254) / 256f }
+            val asset = PcmAsset.fromInterleaved(samples)
+            for (phase in 0 until 4096) {
+                val position = phase % frames + (phase + .625) / 4096.0
+                kernel.readStereo(samples, position, output, 2)
+                for (channel in 0..1) {
+                    val before = kernel.read(asset, position, channel, 0, frames, false).toFloat()
+                    assertEquals(before.toRawBits(), output[2 + channel].toRawBits(), "frames=$frames phase=$phase channel=$channel")
+                }
+            }
+        }
+        assertEquals(-42f, output[1])
+        assertEquals(-42f, output[4])
+    }
+
+    @Test fun cancellationCanInterruptOfflineTablePreparationBeforeTheFirstFrame() {
+        var polls = 0
+        val failure = assertFailsWith<IllegalStateException> {
+            OfflineResampler.resample(floatArrayOf(0f, 0f), 44_100) {
+                if (++polls == 4) error("stop preparing")
+            }
+        }
+        assertEquals("stop preparing", failure.message)
+        assertEquals(4, polls)
+    }
+
     @Test fun resamplingMeasuresPassbandAndStopbandForAllRequiredRatePairs() {
         val frequencies = doubleArrayOf(20.0, 1000.0, 10_000.0, 19_000.0, 20_000.0)
         for ((from, to) in listOf(44100 to 48000, 48000 to 44100, 96000 to 48000)) {
