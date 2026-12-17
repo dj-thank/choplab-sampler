@@ -4,6 +4,7 @@ Only application bundles and installer-owned sidecars/backups are touched. Produ
 profiles, music libraries, running processes and system security settings are never changed.
 """
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -12,6 +13,7 @@ import plistlib
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -109,19 +111,75 @@ def plain_directory(path):
     path.mkdir(parents=True, exist_ok=True)
 
 
+@contextmanager
+def installation_lock(destination):
+    """Serialize updates, including old installers which create a directory at this path."""
+    lock = destination / '.choplab-install-lock'
+    busy = '別のインストールが実行中です。 / Another installation is active.'
+    if lock.is_symlink():
+        raise RuntimeError('The installation lock must not be a symbolic link')
+    if lock.is_dir():
+        # Older installers used an empty directory with no owner record. Its age
+        # cannot distinguish a stalled copy from a running installer.
+        raise RuntimeError(busy + ' 旧版のロックが残る場合は「はじめに.txt」を確認してください。')
+    if os.name == 'nt':
+        # The packaging tests also run on Windows. Delete on last handle close.
+        try:
+            fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_TEMPORARY, 0o600)
+        except FileExistsError:
+            raise RuntimeError(busy) from None
+        try:
+            yield
+        finally:
+            os.close(fd)
+        return
+
+    import fcntl
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size
+                or info.st_uid != os.geteuid()):
+            raise RuntimeError('Unexpected installation lock. No changes made.')
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError(busy) from None
+        # Another finisher could have unlinked our inode between open and flock.
+        if not os.path.samestat(info, lock.lstat()):
+            raise RuntimeError('The installation lock changed. Please retry.')
+        try:
+            yield
+        finally:
+            # Remove the name only after all writes, while still holding the lock.
+            # A killed process leaves an unlocked file that the next run can claim.
+            try:
+                if os.path.samestat(info, lock.lstat()):
+                    lock.unlink()
+            except FileNotFoundError:
+                pass
+    finally:
+        os.close(fd)
+
+
 def install_package(source, manifest_path, destination, *, verify=verify_package,
                     idle=require_idle, copy_bundle=copy_app, replace=os.replace):
     source = Path(source).absolute()
     manifest_path = Path(manifest_path).absolute()
     destination = Path(destination).expanduser().absolute()
     verify(source, manifest_path)
+    plain_directory(destination)
+    with installation_lock(destination):
+        return install_locked(source, manifest_path, destination, verify, idle, copy_bundle, replace)
+
+
+def install_locked(source, manifest_path, destination, verify, idle, copy_bundle, replace):
     target = destination / source.name
     if target.is_symlink() or (target.exists() and not target.is_dir()):
         raise RuntimeError('The existing application is not a regular bundle')
     if target.resolve() == source.resolve():
         raise RuntimeError('Select the app in the extracted ZIP or mounted DMG, not the installed app')
     idle(target)
-    plain_directory(destination)
     manifests = destination / '.choplab-manifests'
     backups = destination / '.choplab-backups'
     plain_directory(manifests)
@@ -129,11 +187,6 @@ def install_package(source, manifest_path, destination, *, verify=verify_package
     installed_manifest = manifests / (source.name + '.json')
     if installed_manifest.is_symlink() or (installed_manifest.exists() and not installed_manifest.is_file()):
         raise RuntimeError('The installed manifest is not a regular file')
-    lock = destination / '.choplab-install-lock'
-    try:
-        lock.mkdir()
-    except FileExistsError:
-        raise RuntimeError('Another installation is active. Keep its backups and finish it before retrying.') from None
     stage = None
     try:
         stage = Path(tempfile.mkdtemp(prefix='.choplab-stage-', dir=destination))
@@ -183,7 +236,6 @@ def install_package(source, manifest_path, destination, *, verify=verify_package
     finally:
         if stage is not None:
             shutil.rmtree(stage, ignore_errors=True)
-        lock.rmdir()
 
 
 def main():

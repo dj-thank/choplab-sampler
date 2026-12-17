@@ -41,7 +41,10 @@ class MacPreviewDistributionTest(unittest.TestCase):
                           'インストール.command', 'はじめに.txt'}, {p.name for p in self.output.iterdir()})
         self.assertEqual(self.manifest.read_bytes(), (self.output / 'manifest.json').read_bytes())
         self.assertIn('Version 0.18.0 (build 35)', (self.output / 'はじめに.txt').read_text(encoding='utf-8'))
-        self.assertIn('macOS 14.0+', (self.output / 'はじめに.txt').read_text(encoding='utf-8'))
+        guide = (self.output / 'はじめに.txt').read_text(encoding='utf-8')
+        self.assertIn('macOS 14.0+', guide)
+        self.assertIn('.choplab-install-lock', guide)
+        self.assertIn('空のフォルダーの場合だけ', guide)
         self.assertEqual((Path(__file__).parents[1] / 'install_mac_preview.py').read_bytes(),
                          (self.output / 'install_mac_preview.py').read_bytes())
         if os.name != 'nt':

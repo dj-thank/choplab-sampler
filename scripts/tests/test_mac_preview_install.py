@@ -5,11 +5,12 @@ import plistlib
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.install_mac_preview import install_package, require_idle, verify_for_host, verify_package
+from scripts.install_mac_preview import installation_lock, install_package, require_idle, verify_for_host, verify_package
 
 
 class MacPreviewInstallTest(unittest.TestCase):
@@ -101,6 +102,67 @@ class MacPreviewInstallTest(unittest.TestCase):
         self.assert_current()
         self.assertFalse(receipt['previousApplicationPreserved'])
         self.assertFalse((self.destination / '.choplab-install-lock').exists())
+
+    @unittest.skipUnless(os.name == 'posix', 'Installer locking on macOS')
+    def test_a_killed_installer_releases_the_lock_and_its_replacement_blocks_concurrent_update(self):
+        self.old()
+        lock = self.destination / '.choplab-install-lock'
+        # An abrupt process exit skips the context manager's cleanup.
+        stopped = subprocess.run([sys.executable, '-c',
+            'from scripts.install_mac_preview import installation_lock; '
+            'import os, sys; from pathlib import Path; '
+            'guard = installation_lock(Path(sys.argv[1])); guard.__enter__(); os._exit(23)',
+            str(self.destination)], cwd=Path(__file__).resolve().parents[2], timeout=15)
+        self.assertEqual(23, stopped.returncode)
+        self.assertTrue(lock.is_file())
+        with installation_lock(self.destination):
+            with self.assertRaisesRegex(RuntimeError, 'Another installation is active'):
+                self.install()
+            self.assertTrue(lock.is_file())
+            self.assertEqual(b'old bytes', (self.target / 'audio.jar').read_bytes())
+            self.assertTrue(self.sidecar.read_text().startswith('old manifest'))
+        self.assertFalse(lock.exists())
+        self.install()
+        self.assert_current()
+
+    def test_legacy_directory_lock_is_never_removed_under_a_running_older_copy(self):
+        self.old()
+        lock = self.destination / '.choplab-install-lock'
+        lock.mkdir()
+        with self.assertRaisesRegex(RuntimeError, 'はじめに.txt'):
+            self.install()
+        self.assertTrue(lock.is_dir())
+        self.assertEqual(b'old bytes', (self.target / 'audio.jar').read_bytes())
+        lock.rmdir()
+        self.install()
+        self.assert_current()
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX symlinks and hard links')
+    def test_installer_never_deletes_a_foreign_file_link_or_substituted_lock(self):
+        self.old()
+        lock = self.destination / '.choplab-install-lock'
+        sentinel = self.profile / 'private-project'
+        lock.symlink_to(sentinel)
+        with self.assertRaisesRegex(RuntimeError, 'symbolic link'):
+            self.install()
+        self.assertTrue(lock.is_symlink())
+        lock.unlink()
+        os.link(sentinel, lock)
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected installation lock'):
+            self.install()
+        self.assertTrue(lock.samefile(sentinel))
+        lock.unlink()
+        lock.write_bytes(b'foreign')
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected installation lock'):
+            self.install()
+        self.assertEqual(b'foreign', lock.read_bytes())
+        lock.unlink()
+        with installation_lock(self.destination):
+            lock.unlink()
+            lock.write_bytes(b'replacement')
+        self.assertEqual(b'replacement', lock.read_bytes())
+        self.assertEqual(b'old bytes', (self.target / 'audio.jar').read_bytes())
+        self.assertEqual(b'keep production', sentinel.read_bytes())
 
     def test_update_preserves_old_pair_and_never_changes_user_music(self):
         self.old()
