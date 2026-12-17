@@ -2,7 +2,8 @@
     <string name="bp_bank_edit">BANK name, color &amp; role</string>
     <string name="bp_pad_edit">PAD pan &amp; envelope</string>
     <string name="bp_bank_title">BANK %1$s</string>
-    <string name="bp_bank_description">BANK %1$s, %2$s, role: %3$s</string>
+    <string name="bp_bank_description">Bank %1$s, role %2$s</string>
+    <string name="bp_bank_samples">samples</string>
     <string name="bp_pad_title">PAD %1$s</string>
     <string name="bp_name">Name</string>
     <string name="bp_color">Color</string>

@@ -48,7 +48,7 @@
     <string name="ce_chop_start">チョップ開始</string>
     <string name="ce_chop_busy">「チョップを止める」を押してから切り位置を調整してください。</string>
     <string name="ce_chop_stop">チョップを止める</string>
-    <string name="ce_chop_live_hint">音に合わせてPADを叩くと、その瞬間から切ります。</string>
+    <string name="ce_chop_live_hint">空のPADをたたくと、そこから切り出せます。音のあるPADは置き換わります。</string>
     <string name="ce_chop_pad_action">今の位置で切る</string>
     <string name="ce_play_from_start">頭から再生</string>
     <string name="ce_add_audio">音源を追加</string>
@@ -63,6 +63,7 @@
     <string name="ce_bank_oneshot">ワンショット</string>
     <string name="ce_bank_voice">ボイス</string>
     <string name="ce_empty">空</string>
+    <string name="ce_pad_sample">サンプル音</string>
     <string name="ce_pad_help">PADで試聴 · ドラッグで曲へ</string>
     <string name="ce_pad_details_show">%1$s の操作</string>
     <string name="ce_pad_details_hide">%1$s の操作を閉じる</string>
@@ -125,7 +126,7 @@
     <string name="ce_scratch_back">左へこする</string>
     <string name="ce_scratch_forward">右へこする</string>
     <string name="ce_scratch_cut">カット（音の出入り）</string>
-    <string name="ce_pad_semantics">BANK %1$s、PAD %2$d、%3$s、%4$s</string>
+    <string name="ce_pad_semantics">%1$s、PAD %2$d、%3$s、%4$s</string>
     <string name="ce_mode_one">ワンショット</string>
     <string name="ce_mode_gate">ゲート</string>
     <string name="ce_mode_loop">ループ</string>
@@ -176,6 +177,7 @@
     <string name="ce_save_heading">仕上げと保存</string>
     <string name="ce_save_summary">%1$d個の配置 · %2$dトラック · %3$s</string>
     <string name="ce_save_hint">下の曲全体バーで試聴し、制作ファイルか音声ファイルを保存します。</string>
+    <string name="ce_save_empty_hint">原曲やPADは今すぐ保存できます。WAVにするには「3 ビート」で音のあるPADを選び、「A01 の操作」などを開いて「曲に置く」を押します。</string>
     <string name="ce_save_edit">続きから編集する</string>
     <string name="ce_save_edit_hint">原曲・PAD・曲の配置をまとめて保存します。</string>
     <string name="ce_save_project">制作を保存</string>
@@ -185,7 +187,7 @@
     <string name="ce_cancel_export">書き出しを中止</string>
     <string name="ce_export_wav">WAVを書き出す</string>
     <string name="ce_wav_format">.wav · 音楽プレーヤーで再生</string>
-    <string name="ce_export_monitor_hint">下の再生音量バーは試聴用です。書き出す音のバランスは、PAD・トラック・配置の音量で調整できます。</string>
+    <string name="ce_export_monitor_hint">下の再生音量は試聴用です。「配置の音量」や「ミキサー・FX」で曲を調整します。PADの音量は次の配置から反映されます。</string>
     <string name="ce_reopen">保存した制作を開く</string>
     <string name="ce_unavailable">まだ接続されていません</string>
     <string name="ce_busy">処理の完了を待ってください</string>

@@ -810,8 +810,13 @@ import kotlin.math.roundToLong
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Text(stringResource(Res.string.ce_save_heading), fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text(stringResource(Res.string.ce_save_summary, state.clips.size, state.tracks.size, ceTime(state.timelineDurationFrames)), fontSize = 14.sp)
-        Text(stringResource(Res.string.ce_save_hint), fontSize = 14.sp, color = CEColor.Border)
+        // The empty song has a one-second editing clock. It is not one second of exportable audio.
+        val frames = if (state.clips.isEmpty()) 0L else state.timelineDurationFrames
+        val duration = ceTime(frames, precise = frames in 1 until CONTINUOUS_TIMELINE_RATE.toLong())
+        Text(stringResource(Res.string.ce_save_summary, state.clips.size, state.tracks.size, duration),
+            Modifier.testTag("ce-save-summary"), fontSize = 14.sp)
+        Text(stringResource(if (state.clips.isEmpty()) Res.string.ce_save_empty_hint else Res.string.ce_save_hint),
+            Modifier.testTag("ce-save-hint"), fontSize = 14.sp, color = CEColor.Border)
         state.exportJobId?.let { job ->
             CEButton(stringResource(Res.string.ce_cancel_export), { onAction(ContinuousEditorAction.CancelExport(job)) },
                 Modifier.fillMaxWidth(), tag = "ce-cancel-export")

@@ -23,6 +23,88 @@ import javax.imageio.ImageIO
 import kotlin.test.*
 
 class AccessibilityFollowupTest {
+    @Test fun freshProjectHasLocalizedBanksAndEmptyPadsWithoutMaskingCustomNames() = runSceneTest {
+        // Use persisted defaults. The screenshot fixture uses blank names, while real projects use A, B, PAD 1, etc.
+        val project = Project()
+        val banks = project.banks.map { ContinuousBank(it.id, it.name, it.color, it.role) }
+        val pads = project.pads.map { ContinuousPad(it.id, it.name) }
+        val previous = Locale.getDefault()
+        try {
+            for (locale in listOf(Locale.JAPAN, Locale.US)) {
+                Locale.setDefault(locale)
+                val ja = locale == Locale.JAPAN
+                val melody = if (ja) "メロディ" else "Melody"
+                val drums = if (ja) "ドラム" else "Drums"
+                val empty = if (ja) "空" else "Empty"
+                var state by mutableStateOf(ContinuousEditorState(banks = banks, pads = pads))
+                val scene = ImageComposeScene(1200, 810, Density(1f), coroutineContext = coroutineContext) {
+                    CETheme { Column { CEBanks(state, {}); CEPads(state, {}, maximumSide = 144.dp) } }
+                }
+                fun label(tag: String) = scene.node(tag).config[SemanticsProperties.ContentDescription].single()
+                fun text() = scene.nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+                try {
+                    scene.settle()
+                    assertTrue("A $melody" in text() && "B $drums" in text())
+                    assertEquals(16, text().count { it == empty })
+                    assertFalse(text().any { it == "E E" || it == "H H" })
+                    assertContains(label("ce-bank-0"), melody)
+                    assertContains(label("ce-pad-0"), melody)
+                    assertContains(label("ce-pad-0"), empty)
+                    state = state.copy(selectedBank = 1, selectedPadId = 16)
+                    scene.settle()
+                    assertContains(label("ce-pad-16"), drums)
+                    assertContains(label("ce-pad-16"), empty)
+                    state = state.copy(
+                        banks = banks.map { if (it.id == 1) it.copy(name = "Bass", role = "Low") else it },
+                        pads = pads.map { when (it.id) {
+                            16 -> it.copy(kind = ContinuousPadKind.SAMPLE)
+                            17 -> it.copy(name = "Hold")
+                            else -> it
+                        } })
+                    scene.settle()
+                    assertTrue("B Bass" in text() && "PAD 17" in text() && "Hold" in text())
+                    assertContains(label("ce-pad-16"), "Bass")
+                    assertContains(label("ce-pad-16"), "Low")
+                    assertContains(label("ce-pad-16"), "PAD 17")
+                    assertFalse(label("ce-pad-16").contains(empty))
+                    assertContains(label("ce-pad-17"), "Hold")
+                    assertContains(label("ce-pad-17"), empty)
+                } finally { scene.close() }
+            }
+        } finally { Locale.setDefault(previous) }
+    }
+
+    @Test fun saveDistinguishesAnEmptyArrangementFromOneShortDrumHit() = runSceneTest {
+        val previous = Locale.getDefault()
+        try {
+            for (locale in listOf(Locale.JAPAN, Locale.US)) {
+                Locale.setDefault(locale)
+                val drum = ContinuousEditorFixture.state(ContinuousStage.SAVE).clips.first().copy(
+                    timelineStartFrame = 0, timelineDurationFrames = 14_400)
+                var state by mutableStateOf(ContinuousEditorState(stage = ContinuousStage.SAVE,
+                    timelineDurationFrames = 48_000, capabilities = setOf(ContinuousCapability.SAVE_PROJECT),
+                    unavailable = mapOf(ContinuousCapability.EXPORT_WAV to ContinuousUnavailable.NO_SONG)))
+                val scene = ImageComposeScene(1440, 1024, Density(1f), coroutineContext = coroutineContext) {
+                    ContinuousEditor(state, {})
+                }
+                fun text(tag: String) = scene.node(tag).config[SemanticsProperties.Text].single().text
+                try {
+                    scene.settle()
+                    assertTrue(text("ce-save-summary").endsWith("0:00"))
+                    assertContains(text("ce-save-hint"), if (locale == Locale.JAPAN) "曲に置く" else "Place in song")
+                    assertTrue(scene.node("ce-export").config.contains(SemanticsProperties.Disabled))
+                    assertFalse(scene.node("ce-save").config.contains(SemanticsProperties.Disabled))
+                    state = state.copy(clips = listOf(drum), timelineDurationFrames = drum.timelineDurationFrames,
+                        capabilities = state.capabilities + ContinuousCapability.EXPORT_WAV, unavailable = emptyMap())
+                    scene.settle()
+                    assertTrue(text("ce-save-summary").endsWith("0:00.30"))
+                    assertFalse(scene.node("ce-export").config.contains(SemanticsProperties.Disabled))
+                    assertTrue(scene.nodes().none { it.config.getOrNull(SemanticsProperties.TestTag) == "ce-export-no-song" })
+                } finally { scene.close() }
+            }
+        } finally { Locale.setDefault(previous) }
+    }
+
     @Test fun chopSettingsTargetTheChosenPadAndStayOutOfLiveCapture() = runSceneTest {
         val previous = Locale.getDefault()
         try {

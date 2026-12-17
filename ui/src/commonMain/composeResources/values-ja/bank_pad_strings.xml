@@ -2,7 +2,8 @@
     <string name="bp_bank_edit">BANK の名前・色・役割</string>
     <string name="bp_pad_edit">PAD の左右・ADSR</string>
     <string name="bp_bank_title">BANK %1$s</string>
-    <string name="bp_bank_description">BANK %1$s、%2$s、役割: %3$s</string>
+    <string name="bp_bank_description">BANK %1$s、役割は%2$s</string>
+    <string name="bp_bank_samples">サンプル</string>
     <string name="bp_pad_title">PAD %1$s</string>
     <string name="bp_name">名前</string>
     <string name="bp_color">色</string>

@@ -243,15 +243,19 @@ internal object CEColor {
         val width = ((maxWidth - 18.dp) / 4).coerceAtLeast(96.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             state.banks.forEach { bank ->
-                val fallback = when (bank.id) {
-                    0 -> stringResource(Res.string.ce_bank_melody); 1 -> stringResource(Res.string.ce_bank_drums)
-                    2 -> stringResource(Res.string.ce_bank_oneshot); 3 -> stringResource(Res.string.ce_bank_voice); else -> ""
-                }
-                CEBankMetadataButton(bank.id, bank.name.ifBlank { fallback }, bank.color, bank.role, bank.id == state.selectedBank,
+                CEBankMetadataButton(bank.id, bank.name, bank.color, bank.role, bank.id == state.selectedBank,
                     { onAction(ContinuousEditorAction.SelectBank(bank.id)) }, Modifier.width(width))
             }
         }
     }
+}
+
+/** A recorded sound may legitimately be named PAD 1. Only hide placeholders on unassigned slots. */
+@Composable internal fun ContinuousPad?.displayName(): String {
+    if (this == null || name.isBlank() || (kind == ContinuousPadKind.EMPTY && name == "PAD ${id + 1}")) {
+        return stringResource(Res.string.ce_empty)
+    }
+    return name
 }
 
 internal data class CEPaddedDrag(val padId: Int, val rootPosition: Offset)
@@ -272,6 +276,8 @@ internal data class CEPaddedDrag(val padId: Int, val rootPosition: Offset)
     val cutLabel = stringResource(Res.string.ce_chop_pad_action)
     val playLabel = stringResource(Res.string.ce_hits_pad_action)
     val repeatLabel = stringResource(Res.string.ce_note_repeat_click)
+    val bank = state.banks.firstOrNull { it.id == state.selectedBank } ?: ContinuousBank(state.selectedBank)
+    val bankDescription = bankMetadataDescription(bankLabel(bank.id, bank.name), bank.role)
     BoxWithConstraints(modifier.fillMaxWidth().testTag("ce-pad-grid")) {
         // Fill the instrument's width. Narrow windows scroll instead of making a PAD too small to play or read.
         val minimumSide = if (font > 1.5f) 80.dp else 64.dp
@@ -291,10 +297,15 @@ internal data class CEPaddedDrag(val padId: Int, val rootPosition: Offset)
                     LaunchedEffect(interaction) { interaction.interactions.collect { if (it is PressInteraction.Release || it is PressInteraction.Cancel) release() } }
                     DisposableEffect(id) { onDispose { release() } }
                     val mode = stringResource(when (pad.mode) { ContinuousPadMode.ONE_SHOT -> Res.string.ce_mode_one; ContinuousPadMode.GATE -> Res.string.ce_mode_gate; ContinuousPadMode.LOOP -> Res.string.ce_mode_loop })
-                    val name = pad.name.ifBlank { stringResource(Res.string.ce_empty) }
-                    val bank = state.banks.firstOrNull { it.id == state.selectedBank }
-                    val bankDescription = bank?.let { bankMetadataDescription(it.id, it.name, it.role) }.orEmpty()
-                    val description = stringResource(Res.string.ce_pad_semantics, ('A' + state.selectedBank).toString(), id % 16 + 1, name, mode) + " · " + bankDescription
+                    val name = pad.displayName()
+                    val kind = stringResource(when (pad.kind) {
+                        ContinuousPadKind.EMPTY -> Res.string.ce_empty
+                        ContinuousPadKind.SAMPLE -> Res.string.ce_pad_sample
+                        ContinuousPadKind.DRUM -> Res.string.ce_bank_drums
+                        ContinuousPadKind.VOICE -> Res.string.ce_bank_voice
+                    })
+                    val description = stringResource(Res.string.ce_pad_semantics, bankDescription, id % 16 + 1,
+                        if (name == kind) name else "$name · $kind", mode)
                     val selected = id == state.selectedPadId
                     val filled = pad.kind != ContinuousPadKind.EMPTY
                     val keyboardMode = capture != null || hit != null || state.noteRepeat != ContinuousNoteRepeat.OFF
