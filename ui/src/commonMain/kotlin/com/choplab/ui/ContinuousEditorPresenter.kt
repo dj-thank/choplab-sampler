@@ -227,6 +227,10 @@ private data class RecordingEstimateRequest(val voiceSeconds: Int, val systemSec
 
 private data class PendingProjectOpen(val location: Location, val revision: Long)
 
+private data class PadPlayTarget(val padId: Int, val assetHash: String) {
+    fun matches(pad: Pad) = padId == pad.id && assetHash == pad.assetHash
+}
+
 private data class EditorView(
     val sourceRangeRejections: Long = 0,
     val assetWaveforms: Map<String, WaveformLoadState> = emptyMap(),
@@ -281,8 +285,8 @@ private data class EditorView(
     val startingSource: Boolean = false,
     /** The scratch panel while it is open. */
     val scratch: ScratchView? = null,
-    /** The selected PAD's play settings panel is open. */
-    val padPlay: Boolean = false,
+    /** Keep the panel through trim/mode edits, but never carry it to another sound. */
+    val padPlay: PadPlayTarget? = null,
 )
 
 // CHOP needs every pad, including an empty one, to be selectable. Keep the saved performance rate for BEAT.
@@ -504,7 +508,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         // Subscribe before a host can dispatch its first Open. SharedFlow has no replay for late subscribers.
         jobs.launch(start = CoroutineStart.UNDISPATCHED) { studio.announcements.collect { notice ->
             if (view.value.openingProject && (notice == Notice.Completed(Operation.OPEN) || notice is Notice.Rescued)) {
-                view.update { it.copy(openingProject = false, clip = null, track = null) }
+                view.update { it.copy(openingProject = false, clip = null, track = null, padPlay = null) }
                 jobs.launch { serialized.withLock { loopModes.clear() } }
             } else if (notice == Notice.Failed(Operation.OPEN) || notice == Notice.Cancelled(Operation.OPEN)) {
                 view.update { it.copy(openingProject = false) }
@@ -824,7 +828,8 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                     if (view.value.overdub != null && action.stage != view.value.stage && !finishLoop()) return@withLock false
                     if (view.value.hits != null && action.stage != view.value.stage) { pauseSong(); finishHits() }
                     if (view.value.recordingSource && action.stage != view.value.stage) finishSource()
-                    view.update { it.copy(stage = action.stage, liveChop = it.liveChop.takeIf { action.stage == ContinuousStage.CHOP }) }; true
+                    view.update { it.copy(stage = action.stage, padPlay = if (action.stage == it.stage) it.padPlay else null,
+                        liveChop = it.liveChop.takeIf { action.stage == ContinuousStage.CHOP }) }; true
                 }
                 ContinuousEditorAction.SeparateSource -> project.source?.let { source ->
                     releaseHeld(); if (!stopOriginal()) return@withLock false
@@ -1105,11 +1110,15 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 is ContinuousEditorAction.SetPadPitch -> edit(Intent.SetPad(project.pads[action.padId].copy(pitchSemitones = action.semitones.toDouble())))
                 is ContinuousEditorAction.SetPadGain -> edit(Intent.SetPad(project.pads[action.padId].copy(gain = action.gain)))
                 is ContinuousEditorAction.SetPadTone -> edit(Intent.SetPad(project.pads[action.padId].copy(tone = action.tone)))
-                ContinuousEditorAction.OpenPadPlay -> (!view.value.liveTiming.open &&
-                    project.pads[studio.selection.value.padId].assetHash != null).also { ok ->
-                    if (ok) view.update { it.copy(padPlay = true) }
+                ContinuousEditorAction.OpenPadPlay -> {
+                    val pad = project.pads[studio.selection.value.padId]
+                    val hash = pad.assetHash
+                    if (hash == null || view.value.liveTiming.open) false else {
+                        view.update { it.copy(padPlay = PadPlayTarget(pad.id, hash)) }
+                        true
+                    }
                 }
-                ContinuousEditorAction.ClosePadPlay -> { view.update { it.copy(padPlay = false) }; true }
+                ContinuousEditorAction.ClosePadPlay -> { view.update { it.copy(padPlay = null) }; true }
                 // Within its sound and never past the other boundary. Nudges of one boundary in a row are one Undo
                 // step, as the earlier app's trim dials were; at a limit a nudge changes nothing and is not a failure.
                 is ContinuousEditorAction.NudgePadBoundary -> {
@@ -1148,7 +1157,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                         studio.selection.value.padId != action.padId || pad?.assetHash == null ||
                         bankPadBlock(view.value, studio.work.value) != null) false
                     else send(Action.Edit(Intent.ClearPad(pad.id), confirmation.revision)).also { cleared ->
-                        if (cleared) view.update { it.copy(padPlay = false, playingPads = it.playingPads - pad.id) }
+                        if (cleared) view.update { it.copy(padPlay = null, playingPads = it.playingPads - pad.id) }
                     }
                 }
                 is ContinuousEditorAction.PlacePad -> placePad(project, action.padId, action)
@@ -1328,6 +1337,8 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 val reason = refusal
                 view.update { it.copy(status = reason ?: if (it.status == ContinuousStatus.CANCELLED) ContinuousStatus.CANCELLED else ContinuousStatus.FAILED) }
             }
+            // Reconcile before the next queued action, even when the panel never reached the screen.
+            reconcilePadPlay()
             refresh.update { it + 1 }
             accepted
         } catch (cancel: CancellationException) { throw cancel }
@@ -3234,8 +3245,15 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         return ContinuousChopGesture(identity, revision, output)
     }
 
+    private fun reconcilePadPlay(): Boolean {
+        val target = view.value.padPlay ?: return false
+        if (target.matches(studio.document.value.project.pads[studio.selection.value.padId])) return true
+        view.update { it.copy(padPlay = null) }
+        return false
+    }
+
     private suspend fun prepareLiveChopEntry(): Boolean {
-        if (view.value.padPlay) return false
+        if (reconcilePadPlay()) return false
         // Recheck after waiting for the edit lock; a prepared proposal may now own its commit.
         if (vocal.value?.state?.value?.phase == VocalGuidePhase.APPLYING || !closeSourceAnalysis() ||
             bankPadBlock(view.value, studio.work.value) != null || !closeFourStems() || !closeVocalTakes() ||
@@ -3494,6 +3512,6 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             scratch = v.scratch?.let { sheet -> ContinuousScratch(sheet.target, padAvailable = input.attached && selected.assetHash != null,
                 originalAvailable = input.attached && source != null && ports.originalAvailable, sheet.sensitivity, sheet.cut, sheet.holding, v.handGain) },
             // Open while each change is prepared (busy), as the scratch panel and kit chooser are; a PAD left empty closes it.
-            padPlayOpen = v.padPlay && selected.assetHash != null)
+            padPlayOpen = v.padPlay?.matches(selected) == true)
     }
 }

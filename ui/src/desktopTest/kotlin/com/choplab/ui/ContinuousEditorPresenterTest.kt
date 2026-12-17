@@ -965,6 +965,41 @@ class ContinuousEditorPresenterTest {
         }
     }
 
+    @Test fun chopPadSettingsReleaseLiveEntryWhenUndoEmptiesThePadOrSelectionChanges() = runBlocking<Unit> {
+        val h = Harness()
+        try {
+            val editor = h.presenter
+            assertTrue(editor.dispatch(ContinuousEditorAction.Navigate(ContinuousStage.CHOP)))
+            assertTrue(editor.dispatch(ContinuousEditorAction.SelectPad(5)))
+            assertTrue(editor.dispatch(ContinuousEditorAction.AssignSourceRange(5)))
+            val revision = h.studio.document.value.revision
+            h.until { it.documentRevision == revision && it.selectedPadId == 5 && it.permits(ContinuousCapability.PAD_PLAY) }
+
+            // Both events were queued before the modal could consume the Undo shortcut.
+            editor.onAction(ContinuousEditorAction.OpenPadPlay)
+            editor.onAction(ContinuousEditorAction.Undo)
+            val empty = h.until { it.documentRevision == revision + 1 && it.selectedPadId == 5 && it.permits(ContinuousCapability.LIVE_CHOP) }
+            assertFalse(empty.padPlayOpen)
+            assertTrue(editor.dispatch(ContinuousEditorAction.BeginLiveChop))
+            assertTrue(editor.dispatch(ContinuousEditorAction.EndLiveChop))
+            assertTrue(editor.dispatch(ContinuousEditorAction.OpenLiveChopTiming))
+            assertTrue(editor.dispatch(ContinuousEditorAction.CloseLiveChopTiming))
+            assertTrue(editor.dispatch(ContinuousEditorAction.Redo))
+            assertFalse(h.until { it.documentRevision == revision + 2 }.padPlayOpen, "Redo restores sound only")
+
+            assertTrue(editor.dispatch(ContinuousEditorAction.OpenPadPlay))
+            h.until { it.padPlayOpen }
+            assertTrue(editor.dispatch(ContinuousEditorAction.SelectPad(1)))
+            assertFalse(h.until { it.selectedPadId == 1 }.padPlayOpen, "Settings must not follow another occupied PAD")
+            assertTrue(editor.dispatch(ContinuousEditorAction.SelectPad(5)))
+            assertFalse(h.until { it.selectedPadId == 5 }.padPlayOpen)
+            assertTrue(editor.dispatch(ContinuousEditorAction.OpenPadPlay))
+            assertTrue(editor.dispatch(ContinuousEditorAction.SelectBank(1)))
+            assertTrue(editor.dispatch(ContinuousEditorAction.BeginLiveChop))
+            assertTrue(editor.dispatch(ContinuousEditorAction.EndLiveChop))
+        } finally { h.close() }
+    }
+
     @Test fun chopPadSelectionAndTrimmingKeepBeatRepeatOutOfTheAudition() = runBlocking<Unit> {
         val h = Harness(render = true)
         try {
