@@ -225,6 +225,14 @@ internal class DesktopEditorPorts(
     override suspend fun chooseAudio() = choose(false, OriginalAudioImportPort.EXTENSIONS, if (japanese) "音源を開く" else "Open audio")?.let(backend.files::register)
     override suspend fun chooseOpen() = choose(false, listOf("choplab"), if (japanese) "制作を開く" else "Open project")?.let(backend.files::register)
     override suspend fun chooseSave() = choose(true, listOf("choplab"), if (japanese) "制作を保存" else "Save project", suggestedName("choplab"))?.let(backend.files::register)
+    override suspend fun sameProjectFile(opening: Location, saving: Location): Boolean = withContext(Dispatchers.IO) {
+        val input = backend.files.resolve(opening)
+        val output = backend.files.resolve(saving)
+        // The input must still exist. Only a confirmed new file can skip the filesystem identity check.
+        input == output || input.toRealPath().let { existing ->
+            !Files.notExists(output, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(existing, output)
+        }
+    }
     override val outputRevealAvailable get() = outputRevealer.available()
     override fun outputDisplayName(location: Location) = backend.files.resolve(location).fileName.toString()
     override suspend fun revealOutput(location: Location) = outputRevealer.reveal(backend.files.resolve(location))

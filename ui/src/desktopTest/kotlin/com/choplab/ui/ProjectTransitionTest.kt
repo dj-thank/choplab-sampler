@@ -25,7 +25,13 @@ class ProjectTransitionTest {
                 assertEquals(0, h.opens)
                 assertTrue(h.presenter.dispatch(ContinuousEditorAction.CancelOpenProject))
                 assertEquals(before, h.studio.document.value)
-                assertTrue(request()); h.saveFails = true
+                assertTrue(request())
+                h.saveChoice = Location("chosen")
+                assertFalse(h.presenter.dispatch(ContinuousEditorAction.ConfirmOpenProject(true, before.revision)))
+                h.until { it.status == ContinuousStatus.SAVE_CONFLICT && it.openProjectRevision == before.revision }
+                assertEquals(before, h.studio.document.value)
+                assertEquals(0, h.saves); assertEquals(0, h.opens)
+                h.saveChoice = Location("safe"); h.saveFails = true
                 assertFalse(h.presenter.dispatch(ContinuousEditorAction.ConfirmOpenProject(true, before.revision)))
                 assertEquals(before, h.studio.document.value); assertEquals(0, h.opens)
                 assertContentEquals(original, h.original)

@@ -42,7 +42,7 @@ enum class ContinuousCapability {
 enum class ContinuousUnavailable { NOT_CONNECTED, BUSY, NO_SOURCE, EMPTY_PAD, NO_CLIP, NO_OUTPUT, NO_SONG, RECORDING, LIVE_CHOP }
 enum class ContinuousStatus {
     LOADING, SAVING, SAVED, EXPORTING, EXPORTED, CANCELLED, FAILED, NO_OUTPUT, COPIED,
-    IMPORT_FAILED, OPEN_FAILED, SAVE_FAILED, EXPORT_FAILED, OUTPUT_UNAVAILABLE, BUSY, SOURCE_STOP_FAILED, SPLIT_POSITION,
+    IMPORT_FAILED, OPEN_FAILED, SAVE_FAILED, SAVE_CONFLICT, EXPORT_FAILED, OUTPUT_UNAVAILABLE, BUSY, SOURCE_STOP_FAILED, SPLIT_POSITION,
     /**
      * A voice take went to a BANK D PAD and onto the song; with BANK D full, onto the song only; to the PAD only when
      * the song refused it; it stopped at its length limit, or because the microphone went away.

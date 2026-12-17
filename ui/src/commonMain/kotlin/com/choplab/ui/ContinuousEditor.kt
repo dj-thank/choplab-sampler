@@ -14,6 +14,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -149,30 +153,10 @@ import kotlin.math.roundToLong
                 else -> com.choplab.ui.mixer.MixerProblem.BUSY
             }, { onAction(ContinuousEditorAction.StopAll) }, mixerReadout)
         state.newProjectRevision?.let { revision ->
-            AlertDialog(onDismissRequest = { onAction(ContinuousEditorAction.CancelNewProject) },
-                title = { Text(stringResource(Res.string.ce_new_project)) },
-                text = { Text(stringResource(Res.string.ce_new_project_hint)) },
-                confirmButton = { CEButton(stringResource(Res.string.ce_save_then_new), {
-                    onAction(ContinuousEditorAction.ConfirmNewProject(true, revision))
-                }, enabled = state.documentRevision == revision && state.permits(ContinuousCapability.NEW_PROJECT), tag = "ce-new-save") },
-                dismissButton = { Column { CEButton(stringResource(Res.string.ce_new_without_save), {
-                    onAction(ContinuousEditorAction.ConfirmNewProject(false, revision))
-                }, enabled = state.documentRevision == revision && state.permits(ContinuousCapability.NEW_PROJECT), tag = "ce-new-discard")
-                    CEButton(stringResource(Res.string.ce_cancel), { onAction(ContinuousEditorAction.CancelNewProject) }, tag = "ce-new-cancel") } })
+            CEProjectSwitch(state, revision, opening = false, onAction)
         }
         state.openProjectRevision?.let { revision ->
-            AlertDialog(onDismissRequest = { onAction(ContinuousEditorAction.CancelOpenProject) },
-                title = { Text(stringResource(Res.string.ce_open_project)) },
-                text = { Text(stringResource(Res.string.ce_open_project_save_hint)) },
-                confirmButton = { CEButton(stringResource(Res.string.ce_save_then_open), {
-                    onAction(ContinuousEditorAction.ConfirmOpenProject(true, revision))
-                }, enabled = state.documentRevision == revision && state.permits(ContinuousCapability.NEW_PROJECT), tag = "ce-open-save") },
-                dismissButton = { Column {
-                    CEButton(stringResource(Res.string.ce_open_without_save), {
-                        onAction(ContinuousEditorAction.ConfirmOpenProject(false, revision))
-                    }, enabled = state.documentRevision == revision && state.permits(ContinuousCapability.NEW_PROJECT), tag = "ce-open-discard")
-                    CEButton(stringResource(Res.string.ce_cancel), { onAction(ContinuousEditorAction.CancelOpenProject) }, tag = "ce-open-cancel")
-                } })
+            CEProjectSwitch(state, revision, opening = true, onAction)
         }
         CELyricsPanel(state, onAction, readout, refreshKey)
         inception?.let { com.choplab.ui.inception.InceptionPanel(it) }
@@ -776,6 +760,46 @@ import kotlin.math.roundToLong
     }
 }
 
+/** Keep the safe action focused and separate the two similar save/discard choices, even at 200% text. */
+@Composable private fun CEProjectSwitch(
+    state: ContinuousEditorState, revision: Long, opening: Boolean, onAction: (ContinuousEditorAction) -> Unit,
+) {
+    val prefix = if (opening) "ce-open" else "ce-new"
+    val cancel = if (opening) ContinuousEditorAction.CancelOpenProject else ContinuousEditorAction.CancelNewProject
+    val enabled = state.documentRevision == revision && state.permits(ContinuousCapability.NEW_PROJECT)
+    val focus = remember { FocusRequester() }
+    fun choose(save: Boolean) {
+        onAction(if (opening) ContinuousEditorAction.ConfirmOpenProject(save, revision)
+            else ContinuousEditorAction.ConfirmNewProject(save, revision))
+    }
+    Dialog(onDismissRequest = { onAction(cancel) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.widthIn(max = 520.dp).fillMaxWidth(.94f).fillMaxHeight(.94f).wrapContentHeight(),
+            shape = RoundedCornerShape(16.dp), color = CEColor.Cream, contentColor = CEColor.Ink) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(stringResource(if (opening) Res.string.ce_open_project else Res.string.ce_new_project),
+                        Modifier.semantics { heading() }, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    val hint = when {
+                        opening && state.status == ContinuousStatus.SAVE_CONFLICT -> Res.string.ce_save_conflict
+                        state.status == ContinuousStatus.SAVE_FAILED -> Res.string.ce_save_failed
+                        opening -> Res.string.ce_open_project_save_hint
+                        else -> Res.string.ce_new_project_hint
+                    }
+                    Text(stringResource(hint), Modifier.testTag("$prefix-hint").semantics { liveRegion = LiveRegionMode.Polite })
+                    CEButton(stringResource(if (opening) Res.string.ce_save_then_open else Res.string.ce_save_then_new),
+                        { choose(true) }, Modifier.fillMaxWidth(), enabled = enabled, primary = true, tag = "$prefix-save")
+                    CEButton(stringResource(if (opening) Res.string.ce_open_without_save else Res.string.ce_new_without_save),
+                        { choose(false) }, Modifier.fillMaxWidth(), enabled = enabled, tag = "$prefix-discard")
+                }
+                CEButton(stringResource(Res.string.ce_cancel), { onAction(cancel) },
+                    Modifier.fillMaxWidth().focusRequester(focus), tag = "$prefix-cancel")
+            }
+        }
+        LaunchedEffect(revision) { focus.requestFocus() }
+    }
+}
+
 @Composable private fun CESave(state: ContinuousEditorState, onAction: (ContinuousEditorAction) -> Unit, compact: Boolean,
     diagnostics: (() -> ContinuousDiagnostics?)?) {
     @Composable fun SaveCard(audio: Boolean, modifier: Modifier) {
@@ -907,7 +931,10 @@ import kotlin.math.roundToLong
             if (state.songPlaying) ContinuousEditorAction.PauseSong else ContinuousEditorAction.PlaySong,
             state, ContinuousCapability.SONG_PLAYBACK, onAction, primary = true, tag = "ce-song-play")
         if (stretch) CEActionButton(stringResource(Res.string.ce_stop), ContinuousEditorAction.StopSong, state, ContinuousCapability.SONG_PLAYBACK, onAction, dark = true, tag = "ce-song-stop")
-        Text("${ceTime(live.songFrame)} / ${ceTime(state.timelineDurationFrames)}", color = CEColor.Cream, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+        val shortSong = state.timelineDurationFrames < CONTINUOUS_TIMELINE_RATE
+        val position = ceTime(live.songFrame, precise = shortSong)
+        val duration = ceTime(state.timelineDurationFrames, precise = shortSong)
+        Text("$position / $duration", color = CEColor.Cream, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
         val seekLabel = stringResource(Res.string.ce_a11y_song_position)
         val seekState = "${ceTime(live.songFrame, precise = true)} / ${ceTime(state.timelineDurationFrames, precise = true)}"
         Slider((live.songFrame.toFloat() / state.timelineDurationFrames).coerceIn(0f, 1f), { onAction(ContinuousEditorAction.SeekSong((it * state.timelineDurationFrames).roundToLong())) },
@@ -990,6 +1017,7 @@ private val CE_SWINGS = listOf(500, 540, 580, 620, 660, 710)
         ContinuousStatus.IMPORT_FAILED -> Res.string.ce_import_failed
         ContinuousStatus.OPEN_FAILED -> Res.string.ce_open_failed
         ContinuousStatus.SAVE_FAILED -> Res.string.ce_save_failed
+        ContinuousStatus.SAVE_CONFLICT -> Res.string.ce_save_conflict
         ContinuousStatus.EXPORT_FAILED -> Res.string.ce_export_failed
         ContinuousStatus.BUSY -> Res.string.ce_busy
         ContinuousStatus.SOURCE_STOP_FAILED -> Res.string.ce_source_stop_failed

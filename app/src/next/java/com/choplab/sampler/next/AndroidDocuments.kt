@@ -32,6 +32,28 @@ class AndroidDocuments(private val resolver: ContentResolver) : HostDocuments {
     fun created(uri: Uri): Location = register(Entry(uri, created = true)).also { unopened.add(it.handle) }
     fun uri(location: Location): Uri = entry(location).uri
 
+    /** A picker may return the pending input through a different handle or tree grant. */
+    internal fun sameProjectFile(opening: Location, saving: Location): Boolean {
+        val source = uri(opening)
+        val target = entry(saving)
+        if (!sameDocument(source, target.uri)) return false
+        // Retire only the output handle. Even a zero-byte input must survive shutdown cleanup.
+        if (target.created && unopened.remove(saving.handle)) entries.remove(saving.handle, target)
+        return true
+    }
+
+    private fun sameDocument(a: Uri, b: Uri): Boolean {
+        if (a == b) return true
+        if (a.scheme != ContentResolver.SCHEME_CONTENT || b.scheme != a.scheme ||
+            a.authority.isNullOrEmpty() || a.authority != b.authority) return false
+        return try {
+            DocumentsContract.getDocumentId(a) == DocumentsContract.getDocumentId(b)
+        } catch (_: IllegalArgumentException) {
+            // A non-SAF content URI has no document ID. Its full URI was compared above.
+            false
+        }
+    }
+
     override fun openInput(location: Location): InputStream {
         val entry = entry(location)
         val input = requireNotNull(resolver.openInputStream(entry.uri)) { "Document is unavailable" }

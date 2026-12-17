@@ -71,6 +71,8 @@ interface ContinuousEditorPorts {
     suspend fun chooseAudio(): Location?
     suspend fun chooseOpen(): Location?
     suspend fun chooseSave(): Location?
+    /** A picker may return two different handles for one file. Check before writing a save-and-open copy. */
+    suspend fun sameProjectFile(opening: Location, saving: Location): Boolean = opening == saving
     suspend fun chooseExport(frames: Long): ExportRequest?
     val outputRevealAvailable: Boolean get() = false
     fun outputDisplayName(location: Location): String? = null
@@ -3130,7 +3132,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
     }
     private suspend fun confirmOpen(action: ContinuousEditorAction.ConfirmOpenProject): Boolean {
         val pending = view.value.pendingProjectOpen ?: return false
-        if (pending.revision != action.revision || !prepareProjectSwitch(action.saveCurrent, action.revision)) return false
+        if (pending.revision != action.revision || !prepareProjectSwitch(action.saveCurrent, action.revision, pending.location)) return false
         return openFile(pending.location, pending.revision).also { accepted ->
             if (accepted) view.update { it.copy(pendingProjectOpen = null) }
         }
@@ -3165,12 +3167,21 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         view.update { it.copy(newProjectRevision = null, pendingProjectOpen = null, clip = null, track = null, stage = ContinuousStage.CAPTURE) }
         return true
     }
-    private suspend fun prepareProjectSwitch(saveCurrent: Boolean, expectedRevision: Long): Boolean {
+    private suspend fun prepareProjectSwitch(saveCurrent: Boolean, expectedRevision: Long, opening: Location? = null): Boolean {
         val before = studio.document.value
         if (patterns.value != null || before.revision != expectedRevision || workBusy() || bankPadBlock(view.value, studio.work.value) != null) return false
         if (saveCurrent) {
-            val location = withPlatformPicker { ports.chooseSave() } ?: return cancelled()
-            if (studio.document.value.revision != before.revision || workBusy()) return false
+            // Compare while the picker is owned. A host can then retire an aliased output even on shutdown.
+            val (location, conflict) = try {
+                withPlatformPicker {
+                    val chosen = ports.chooseSave() ?: return@withPlatformPicker null
+                    chosen to (opening != null && ports.sameProjectFile(opening, chosen))
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { refusal = ContinuousStatus.SAVE_FAILED; return false }
+                ?: return cancelled()
+            if (conflict) { refusal = ContinuousStatus.SAVE_CONFLICT; return false }
+            if (closingRequested || studio.document.value.revision != before.revision || workBusy()) return false
             val saved = coroutineScope {
                 val terminal = async(start = CoroutineStart.UNDISPATCHED) { studio.announcements.first { notice ->
                     notice == Notice.Completed(Operation.SAVE) || notice == Notice.Failed(Operation.SAVE) ||

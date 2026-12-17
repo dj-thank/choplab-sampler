@@ -6,6 +6,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.*
+import java.util.Locale
 import kotlin.test.*
 
 class ProjectTransitionUiTest {
@@ -29,6 +30,41 @@ class ProjectTransitionUiTest {
             state = state.copy(closing = false); scene.settle()
             assertNull(scene.tag("ce-closing-project"))
         } finally { scene.close() }
+    }
+    @Test fun conflictKeepsTheSafeChoiceVisibleAndNamesTheFixInBothLanguages() = runSceneTest {
+        val previous = Locale.getDefault()
+        try {
+            for (locale in listOf(Locale.JAPAN, Locale.US)) for ((w, h, scale) in listOf(
+                Triple(1440, 1024, 1f), Triple(390, 844, 2f), Triple(844, 390, 2f),
+            )) {
+                Locale.setDefault(locale)
+                val state = ContinuousEditorFixture.state().copy(openProjectRevision = 9, documentRevision = 9,
+                    status = ContinuousStatus.SAVE_CONFLICT)
+                val actions = mutableListOf<ContinuousEditorAction>()
+                val scene = ImageComposeScene(w, h, Density(1f, scale), coroutineContext = coroutineContext) {
+                    ContinuousEditor(state, actions::add)
+                }
+                try {
+                    scene.settle()
+                    val hint = assertNotNull(scene.tag("ce-open-hint"))
+                    assertEquals(LiveRegionMode.Polite, hint.config[SemanticsProperties.LiveRegion])
+                    assertContains(hint.config[SemanticsProperties.Text].single().text,
+                        if (locale == Locale.JAPAN) "別の名前" else "another name")
+                    val cancel = assertNotNull(scene.tag("ce-open-cancel"))
+                    assertTrue(cancel.config[SemanticsProperties.Focused])
+                    val bounds = cancel.boundsInWindow
+                    assertTrue(bounds.top >= 0 && bounds.bottom <= h && bounds.height >= 48f, "$locale $w $bounds")
+                    if (h >= 840) {
+                        val save = assertNotNull(scene.tag("ce-open-save")).boundsInWindow
+                        val discard = assertNotNull(scene.tag("ce-open-discard")).boundsInWindow
+                        assertTrue(save.height >= 48 && discard.height >= 48, "$locale $w $save $discard")
+                        assertTrue(save.bottom < discard.top && discard.bottom < bounds.top)
+                    }
+                    scene.click("ce-open-cancel")
+                    assertEquals(listOf<ContinuousEditorAction>(ContinuousEditorAction.CancelOpenProject), actions)
+                } finally { scene.close() }
+            }
+        } finally { Locale.setDefault(previous) }
     }
     private fun ImageComposeScene.tag(tag: String): SemanticsNode? {
         fun find(node: SemanticsNode): SemanticsNode? = if (node.config.getOrNull(SemanticsProperties.TestTag) == tag) node else node.children.firstNotNullOfOrNull(::find)

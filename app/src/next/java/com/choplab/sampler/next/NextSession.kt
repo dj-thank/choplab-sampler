@@ -320,6 +320,7 @@ class NextSession private constructor(
         }
         override suspend fun chooseOpen(): Location? = pickers.pick(PickerKind.PROJECT)?.let(documents::opened)
         override suspend fun chooseSave(): Location? = pickers.pick(PickerKind.SAVE_PROJECT, suggestedName("choplab"))?.let(documents::created)
+        override suspend fun sameProjectFile(opening: Location, saving: Location) = documents.sameProjectFile(opening, saving)
         override val stemsAvailable get() = backend.stemsAvailable
         override fun readMixer(target: com.choplab.engine.MixerSnapshot) = backend.engine.status.value.phase == DriverPhase.ATTACHED && backend.engine.copyMixerReadout(target)
         override suspend fun chooseStems(frames: Long): com.choplab.core.StemExportRequest? {

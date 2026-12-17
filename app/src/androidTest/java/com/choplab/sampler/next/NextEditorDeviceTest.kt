@@ -2,6 +2,7 @@ package com.choplab.sampler.next
 
 import android.net.Uri
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -185,7 +187,25 @@ class NextEditorDeviceTest {
         documents.abandonUnpublished(output)
         val source = documents.opened(Uri.fromFile(file))
         assertTrue(runCatching { documents.writeDocument(source) { it.write(2) } }.isFailure)
+        val alias = documents.created(Uri.fromFile(file))
+        assertTrue(documents.sameProjectFile(source, alias))
+        assertTrue(runCatching { documents.writeDocument(alias) { it.write(3) } }.isFailure)
         assertTrue(wav.contentEquals(documents.openInput(source).use { it.readBytes() }))
+
+        // A tree URI and a direct URI can point to the same document. No provider access is needed.
+        val handles = AndroidDocuments(rule.activity.contentResolver)
+        val authority = "com.choplab.test.documents"
+        val id = "music:曲/Untitled.choplab"
+        val uri = DocumentsContract.buildDocumentUri(authority, id)
+        val opening = handles.opened(uri)
+        val tree = DocumentsContract.buildTreeDocumentUri(authority, "music:曲")
+        val saving = handles.created(DocumentsContract.buildDocumentUriUsingTree(tree, id))
+        assertTrue(handles.sameProjectFile(opening, saving))
+        assertTrue("An alias must be retired before cleanup", runCatching { handles.uri(saving) }.isFailure)
+        handles.releaseUnclaimedOutputs()
+        assertEquals(uri, handles.uri(opening))
+        assertFalse(handles.sameProjectFile(opening, handles.created(DocumentsContract.buildDocumentUri(authority, "other"))))
+        assertFalse(handles.sameProjectFile(opening, handles.created(DocumentsContract.buildDocumentUri("other.provider", id))))
     }
 
     private fun startedSession(): NextSession {
