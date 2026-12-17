@@ -51,15 +51,20 @@ class EditorSessionStartupTest {
     }
 
     @Test fun failedOpenDoesNotInstallOrDisposeANonexistentSession() = runBlocking<Unit> {
-        val failure = IllegalStateException("Autosave unavailable")
-        val error = runCatching {
+        var installed = 0
+        var discarded = 0
+        val reported = runCatching {
             openEditorSession<Any>(
-                open = { throw failure },
-                adopt = { error("No session to install") },
-                discard = { error("Nothing to close") },
+                open = { throw IllegalStateException("Autosave unavailable") },
+                adopt = { installed++; true },
+                discard = { discarded++ },
             )
         }.exceptionOrNull()
-        assertSame(failure, error)
+        // Coroutine stack trace recovery can copy an exception across Dispatchers.IO.
+        assertEquals(IllegalStateException::class.java, reported?.javaClass)
+        assertEquals("Autosave unavailable", reported?.message)
+        assertEquals(0, installed)
+        assertEquals(0, discarded)
     }
 
     @Test fun backBeforeClearAndFailedFocusSetupBothReleaseTheSession() = runBlocking<Unit> {
@@ -69,10 +74,11 @@ class EditorSessionStartupTest {
         assertNull(result)
         assertEquals(listOf(resource), released)
         val failure = IllegalStateException("Audio focus unavailable")
-        val error = runCatching {
+        val reported = runCatching {
             openEditorSession(open = { resource }, adopt = { throw failure }, discard = { released += it })
         }.exceptionOrNull()
-        assertSame(failure, error)
+        assertEquals(failure.javaClass, reported?.javaClass)
+        assertEquals(failure.message, reported?.message)
         assertEquals(listOf(resource, resource), released)
     }
 
