@@ -7,6 +7,7 @@ on:
       - '.github/workflows/ci.yml'
       - '.github/ISSUE_TEMPLATE/config.yml'
       - 'README.md'
+      - 'gradle.properties'
       - 'scripts/prepare_source_notices.py'
       - 'scripts/export_clean_repository.py'
       - 'scripts/create_choplab.sh'
@@ -56,6 +57,11 @@ jobs:
           test "$(git rev-list --count --all)" = 1
           test "$(git branch --format='%(refname:short)')" = main
           git fsck --full --strict
+          for file in gradlew scripts/*.sh scripts/acceptance/*.sh; do bash -n "$file"; done
+          if git grep -I -l -F 'dj-thank/choplab-sampler' -- '*.kt' '*.kts' '*.py' '*.yml' '*.sh' '*.ps1' '*.swift'; then
+            echo "Review remaining operational references to the original repository." >&2
+            exit 1
+          fi
           python3 scripts/check_repo.py --history
           python3 scripts/check_public_surface.py --source-archive ../ChopLab-source.zip
           bash scripts/run-gitleaks.sh
@@ -88,7 +94,10 @@ jobs:
           ./gradlew --no-daemon --stacktrace --max-workers=2 \
             :engine:desktopTest --tests com.choplab.engine.EngineContractTest --tests com.choplab.engine.DspContractTest \
             :jvm:test --tests com.choplab.jvm.PersistenceTest --tests com.choplab.jvm.EditorBackendTest \
+              --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.AssetStagingRecoveryTest \
             :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousEditorTest \
+              --tests com.choplab.ui.AccessibilityFollowupTest --tests com.choplab.ui.ContinuousKeyboardAccessibilityTest \
+            :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
             :desktop:installDist
           test -z "$(git status --porcelain)"
       - name: Upload the verified Git bundle and source snapshot

@@ -58,6 +58,28 @@ def migrate(name: str, original: bytes, target: str) -> bytes:
     return text.replace(SOURCE, check_target(target)).encode("utf-8")
 
 
+def next_build(original: bytes) -> tuple[bytes, int]:
+    """Reserve the source build as the new floor even when the old tags are absent."""
+    text = original.decode("utf-8")
+
+    def value(key: str, pattern: str) -> str:
+        matches = re.findall(rf"(?m)^{key}=({pattern})\r?$", text)
+        if len(matches) != 1 or len(re.findall(rf"(?m)^[ \t]*{key}[ \t]*=", text)) != 1:
+            raise ValueError(f"Expected one canonical {key} in gradle.properties")
+        return matches[0]
+
+    version = value("choplabVersion", r"\d+\.\d+\.\d+")
+    build = int(value("choplabBuildNumber", r"[1-9][0-9]*"))
+    previous = value("choplabPreviousVersion", r"\d+\.\d+\.\d+")
+    floor = int(value("choplabPreviousBuildNumber", r"[1-9][0-9]*"))
+    if tuple(map(int, version.split("."))) < tuple(map(int, previous.split("."))) or not floor < build < 2_100_000_000:
+        raise ValueError("Invalid version or Android build number for the new repository")
+    for key, replacement in (("choplabBuildNumber", build + 1), ("choplabPreviousVersion", version),
+                             ("choplabPreviousBuildNumber", build)):
+        text = re.sub(rf"(?m)^{key}=[^\r\n]+", f"{key}={replacement}", text)
+    return text.encode("utf-8"), build + 1
+
+
 def entries(root: Path, revision: str) -> dict[str, tuple[str, str]]:
     result = {}
     for item in git(root, "ls-tree", "-rz", revision).split(b"\0"):
@@ -75,7 +97,7 @@ def build(root: Path, temporary: Path, output: Path, target: str) -> dict:
     check_target(target)
     revision = git(root, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
     source = entries(root, revision)
-    required = OMIT | REWRITE.keys() | {"LICENSE", "NOTICE.md", "gradlew", "gradle/wrapper/gradle-wrapper.jar"}
+    required = OMIT | REWRITE.keys() | {"gradle.properties", "LICENSE", "NOTICE.md", "gradlew", "gradle/wrapper/gradle-wrapper.jar"}
     missing = required - source.keys()
     if missing:
         raise ValueError(f"Missing committed files: {sorted(missing)}")
@@ -96,9 +118,13 @@ def build(root: Path, temporary: Path, output: Path, target: str) -> dict:
     # The GitHub checkout can be shallow. Only its tree is required.
     stage("read-tree", revision + "^{tree}")
     stage("update-index", "--force-remove", "--", *sorted(OMIT))
-    for name in REWRITE:
+    for name in (*REWRITE, "gradle.properties"):
         mode, original = source[name]
-        updated = migrate(name, git(root, "cat-file", "blob", original), target)
+        original_bytes = git(root, "cat-file", "blob", original)
+        if name == "gradle.properties":
+            updated, build_number = next_build(original_bytes)
+        else:
+            updated = migrate(name, original_bytes, target)
         oid = stage("hash-object", "-w", "--stdin", data=updated)
         stage("update-index", "--cacheinfo", mode, oid, name)
         expected[name] = (mode, oid)
@@ -130,6 +156,7 @@ def build(root: Path, temporary: Path, output: Path, target: str) -> dict:
             raise ValueError("Source archive is incomplete or damaged")
     return {"sourceRepository": SOURCE, "sourceCommit": revision, "targetRepository": target,
             "branch": "main", "commit": commit, "tree": tree, "commits": 1, "files": len(expected),
+            "buildNumber": build_number, "previousBuildNumber": build_number - 1,
             "executableFiles": sum(mode == "100755" for mode, _ in expected.values()),
             "omitted": sorted(OMIT), "retargeted": sorted(REWRITE)}
 
@@ -164,9 +191,12 @@ def export(root: Path, output: Path, target: str = TARGET) -> dict:
             f"作成先は非公開の {target} です。既存リポジトリや作業ファイルは上書きしません。\n"
             "手元に復元した直後も --github で移行できます。編集は移行完了後に始めてください。\n"
             "送信中に中断したら、通信状況と gh auth status を確認し、同じ場所で同じコマンドを再実行します。\n"
-            "ワークフローの送信権限が不足した場合は gh auth refresh -h github.com -s workflow で追加します。\n"
+            "gh に保存したログインでワークフローの送信権限が足りない場合は gh auth refresh -h github.com -s workflow で追加します。\n"
+            "環境変数で認証中の場合は、使用中の認証情報の権限を確認してください。\n"
             "この手順で作成済みの ID が確認できる非公開リポジトリだけで再開します。既存の別リポジトリは変更しません。\n"
             "GitHub Actions の結果は作成先の Actions タブで確認します。\n"
+            f"新しいビルド番号は {record['buildNumber']} です。Preview の署名は初期状態で無効です。\n"
+            "署名鍵の設定と更新条件は docs/RELEASE.md で確認してください。\n"
             "直接使う場合は git clone ChopLab.bundle ChopLab で復元できます。\n"
             "開発手順は復元した README.md にあります。ChopLab-source.zip は閲覧用です。\n"
             "配布用の署名鍵、端末上の制作データ、旧履歴は含みません。\n", encoding="utf-8")

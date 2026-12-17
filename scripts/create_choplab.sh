@@ -32,6 +32,7 @@ def git(*args):
 
 def remote(*args):
     return git("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+               "-c", "credential.https://github.com.username=dj-thank",
                "-c", "remote.origin.mirror=false", "-c", "http.followRedirects=false", *args)
 
 
@@ -88,7 +89,8 @@ def verify_destination(repo, known_id=None):
     require(type(repo.get("id")) is int and repo["id"] > 0
             and (known_id is None or repo["id"] == known_id)
             and repo.get("full_name") == TARGET and repo.get("owner", {}).get("login") == "dj-thank"
-            and repo.get("private") is True and repo.get("visibility") == "private"
+            and repo.get("private") is True
+            and repo.get("visibility", "private" if known_id is None else None) == "private"
             and repo.get("fork") is False and repo.get("archived") is False,
             "作成先の所有者、ID または非公開設定が一致しないため送信しません。")
     return repo["id"]
@@ -118,14 +120,18 @@ def publish_main(commit):
         identifier = receipt["id"]
     else:
         # Never adopt an existing repository when creation fails, even if it looks empty.
-        created = api("user/repos", "--method", "POST", "-f", "name=" + TARGET.split("/")[1],
-                      "-f", "description=ChopLab · おとひろい / Earth Song",
-                      "-F", "private=true", "-F", "auto_init=false", "-F", "delete_branch_on_merge=true")
-        identifier = verify_destination(created)
-        with RECEIPT.open("x", encoding="utf-8") as stream:
-            json.dump({"target": TARGET, "commit": commit, "id": identifier}, stream)
-            stream.flush()
-            os.fsync(stream.fileno())
+        try:
+            created = api("user/repos", "--method", "POST", "-f", "name=" + TARGET.split("/")[1],
+                          "-f", "description=ChopLab · おとひろい / Earth Song",
+                          "-F", "private=true", "-F", "auto_init=false", "-F", "delete_branch_on_merge=true")
+            identifier = verify_destination(created)
+            with RECEIPT.open("x", encoding="utf-8") as stream:
+                json.dump({"target": TARGET, "commit": commit, "id": identifier}, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            raise SystemExit(f"新規作成または移行記録の保存を確認できません。GitHub で {TARGET} を確認してください。"
+                             "作成元を確認できないリポジトリには送信しません。") from error
     path = f"repos/{TARGET}"
     verify_destination(api(path), identifier)
     if not git("remote"):
@@ -157,6 +163,9 @@ def main():
     publish = bool(sys.argv[1:])
     if publish:
         os.environ["GH_HOST"] = "github.com"
+        os.environ["NO_COLOR"] = "1"
+        os.environ.pop("GH_FORCE_TTY", None)
+        os.environ.pop("CLICOLOR_FORCE", None)
         require(api("user").get("login") == "dj-thank", "GitHub CLI で dj-thank にログインしてください。")
     restore(record, publish)
     if publish:

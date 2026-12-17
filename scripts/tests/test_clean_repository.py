@@ -20,6 +20,20 @@ class CleanRepositoryTest(unittest.TestCase):
                 clean.check_target(name)
         self.assertEqual("dj-thank/new-name", clean.check_target("dj-thank/new-name"))
 
+    def test_export_advances_the_build_floor_and_preserves_unrelated_properties(self):
+        source = (b"choplabVersion=1.2.0\r\nchoplabBuildNumber=48\r\n"
+                  b"choplabPreviousVersion=1.1.0\r\nchoplabPreviousBuildNumber=47\r\n"
+                  b"org.gradle.workers.max=1\r\n")
+        updated, build = clean.next_build(source)
+        self.assertEqual(49, build)
+        self.assertIn(b"choplabPreviousVersion=1.2.0\r\nchoplabPreviousBuildNumber=48\r\n", updated)
+        self.assertIn(b"choplabBuildNumber=49\r\n", updated)
+        self.assertTrue(updated.endswith(b"org.gradle.workers.max=1\r\n"))
+        for invalid in (source + b"choplabBuildNumber=51\n", source.replace(b"=48", b"=47"),
+                        source.replace(b"=48", b"=2100000000"), source.replace(b"1.2.0", b"1.0.0")):
+            with self.assertRaises(ValueError):
+                clean.next_build(invalid)
+
     def test_missing_reference_fails_before_creating_an_ambiguous_export(self):
         with self.assertRaises(ValueError):
             clean.migrate("README.md", b"no destination here", clean.TARGET)
@@ -37,7 +51,7 @@ class CleanRepositoryTest(unittest.TestCase):
             repo.mkdir()
             commands.mkdir()
             clean.git(repo, "init", "--quiet", "--initial-branch=main")
-            for name in clean.OMIT | clean.REWRITE.keys() | {"LICENSE", "NOTICE.md", "gradlew", "gradle/wrapper/gradle-wrapper.jar"}:
+            for name in clean.OMIT | clean.REWRITE.keys() | {"gradle.properties", "LICENSE", "NOTICE.md", "gradlew", "gradle/wrapper/gradle-wrapper.jar"}:
                 path = repo / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes((clean.ROOT / name).read_bytes())
@@ -93,6 +107,8 @@ else:
     result = {"owner": {"login": "dj-thank"}, "id": int(os.environ.get("REPO_ID", "42")),
               "full_name": "dj-thank/example", "private": True, "archived": False, "fork": False,
               "visibility": os.environ.get("VISIBILITY", "private"), "default_branch": "main"}
+    if endpoint == "user/repos":
+        result.pop("visibility")  # Optional in GitHub's creation response, checked again by GET.
 print(json.dumps(result))
 """)
             env = {"PATH": str(commands) + os.pathsep + os.environ["PATH"], "HOME": str(parent),
@@ -116,7 +132,7 @@ print(json.dumps(result))
             (out / "SHA256SUMS").write_bytes(sums)
             setup(ok=True)
             setup()
-            setup("--github", ALREADY_EXISTS="1")
+            self.assertIn("作成元を確認できない", setup("--github", ALREADY_EXISTS="1"))
             self.assertFalse((out / "created").exists())
             (work / "local").write_text("local")
             setup("--github")
@@ -167,7 +183,7 @@ print(json.dumps(result))
             git("commit", "-qm", "Earlier history")
             git("tag", "historical")
             (root / "old").unlink()
-            for name in clean.OMIT | clean.REWRITE.keys() | {"LICENSE", "NOTICE.md", "gradlew", "gradle/wrapper/gradle-wrapper.jar"}:
+            for name in clean.OMIT | clean.REWRITE.keys() | {"gradle.properties", "LICENSE", "NOTICE.md", "gradlew", "gradle/wrapper/gradle-wrapper.jar"}:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes((clean.ROOT / name).read_bytes())
@@ -196,6 +212,10 @@ print(json.dumps(result))
             self.assertEqual(b"", clean.git(clone, "tag"))
             self.assertEqual([record["commit"].encode()], clean.git(clone, "rev-list", "--parents", "--all").splitlines())
             self.assertEqual("100755", clean.entries(clone, "HEAD")["gradlew"][0])
+            expected_properties, build = clean.next_build(clean.git(root, "show", "HEAD:gradle.properties"))
+            self.assertEqual(expected_properties, clean.git(clone, "show", "HEAD:gradle.properties"))
+            self.assertEqual(build, record["buildNumber"])
+            self.assertEqual(build - 1, record["previousBuildNumber"])
             for name in clean.OMIT:
                 self.assertFalse((clone / name).exists())
             for name in clean.REWRITE:
