@@ -250,6 +250,17 @@ def monitor_process(pid: int, phase: str, start: float):
             watcher.close()
 
 
+def verify_stability(pid: int, phase: str) -> None:
+    """A successful first frame can precede a fatal asynchronous Compose startup check."""
+    start = time.monotonic()
+    with monitor_process(pid, phase, start):
+        for _ in range(20):
+            require_running(pid, phase)
+            time.sleep(0.5)
+        observe_process(pid, phase)
+    print(json.dumps({"phase": phase, "stableSeconds": round(time.monotonic() - start, 2)}), flush=True)
+
+
 def capture_editor(device: str, pid: int, screenshot: Path) -> None:
     """One screenshot attempt. Detect a process disappearing while simctl is still busy."""
     start = time.monotonic()
@@ -520,7 +531,7 @@ def main() -> None:
     (evidence / "app-capabilities.json").write_text(json.dumps({"firstLaunch": report["firstLaunch"]}, indent=2) + "\n", encoding="utf-8")
     verify_capability(report["firstLaunch"])
     verify_studio(report["firstLaunch"], "first")
-    observe_process(first_pid, "before-relaunch")
+    verify_stability(first_pid, "first-editor")
     report["relaunch"], second_pid = launch(args.device, container, profile, "relaunch", first_pid)
     report["distinctProcessesVerified"] = first_pid != second_pid
     (evidence / "app-capabilities.json").write_text(json.dumps({key: report[key] for key in ("firstLaunch", "relaunch")}, indent=2) + "\n", encoding="utf-8")
@@ -528,6 +539,7 @@ def main() -> None:
     verify_studio(report["relaunch"], "relaunch")
     if report["firstLaunch"]["studioAcceptance"]["originalHash"] != report["relaunch"]["studioAcceptance"]["originalHash"]:
         raise RuntimeError("Original bytes changed across actual app restart")
+    verify_stability(second_pid, "restored-editor")
     # Capture the restored editor, after both real playback and persistence reports have passed.
     screenshot = evidence / "ipad-editor.png"
     capture_editor(args.device, second_pid, screenshot)

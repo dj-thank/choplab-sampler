@@ -31,6 +31,16 @@ class VersionGuards(unittest.TestCase):
         project = (package.ROOT / "apple/ChopLab.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
         self.assertEqual(2, project.count('INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/ChopLab-Info.plist";'))
 
+    def test_both_app_products_require_the_boolean_compose_frame_duration_setting(self):
+        field = "CADisableMinimumFrameDurationOnPhone"
+        info = app_version.version_fields()
+        with self.assertRaisesRegex(RuntimeError, field):
+            app_version.verify_version(info)
+        for invalid in (False, 1, "true", "YES", None):
+            with self.subTest(value=invalid), self.assertRaisesRegex(RuntimeError, field):
+                app_version.verify_version({**info, field: invalid})
+        app_version.verify_version({**info, field: True})
+
     def test_generation_cannot_replace_the_source_template(self):
         with self.assertRaisesRegex(ValueError, "separate"):
             app_version.write_plist(package.ROOT / "apple/app/Info.plist")
@@ -201,6 +211,22 @@ class StudioGuards(unittest.TestCase):
                 package.capture_editor("sim", 123, Path("unused"))
             popen.assert_called_once()
             shot.kill.assert_called_once()
+
+    def test_an_asynchronous_exit_after_layout_fails_without_relaunching(self):
+        with patch.object(package, "monitor_process"), patch.object(package.time, "sleep") as pause, \
+                patch.object(package, "observe_process") as final, patch.object(package, "run") as relaunch, \
+                patch.object(package, "require_running", side_effect=[None, None, RuntimeError("lost app")]):
+            with self.assertRaisesRegex(RuntimeError, "lost app"):
+                package.verify_stability(123, "restored-editor")
+            self.assertEqual(2, pause.call_count)
+            final.assert_not_called()
+            relaunch.assert_not_called()
+        with patch.object(package, "monitor_process"), patch.object(package.time, "sleep") as pause, \
+                patch.object(package, "observe_process") as final, patch.object(package, "require_running") as probe:
+            package.verify_stability(456, "first-editor")
+            self.assertEqual(20, probe.call_count)
+            self.assertEqual(10, sum(call.args[0] for call in pause.call_args_list))
+            final.assert_called_once_with(456, "first-editor")
 
     def test_receipt_requires_a_laid_out_editor(self):
         with tempfile.TemporaryDirectory() as root, patch.object(package.uuid, "uuid4", return_value="nonce"), \

@@ -9,6 +9,7 @@ The current build number and compatibility floor are in [gradle.properties](grad
 - Defer Back on Android during file output. Remove unused, empty picker documents when the provider confirms their size. Keep completed files if a later progress callback is cancelled.
 - Share stereo resampling weights and the pitch filters’ startup window. Compare both paths with independent reference reads on the same machine.
 - Keep silent mixer frames idle and use a binary search for the next clip boundary during offline export.
+- Include the display refresh setting required by Compose on iPad. Check the generated plist and both app packages before launch.
 - Run the unsigned iPad Simulator app on a separate Mac with a verified copy of the build. Give Android editor device tests an isolated workspace.
 - Validate Mac bundle identity and deployment target before installation. Review the December Homebrew libraries and pin the Mac and Windows media helper.
 - Keep a recording profile exclusive until the editor has closed its output. Reject control-only Mac audio ports and late microphone starts after cancellation.

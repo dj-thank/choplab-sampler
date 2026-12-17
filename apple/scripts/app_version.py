@@ -25,6 +25,7 @@ def write_plist(output: Path) -> None:
             info.get("CFBundleVersion") != "$(CURRENT_PROJECT_VERSION)"):
         raise ValueError("Unexpected iPad version template")
     info.update(version_fields())
+    verify_version(info)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(plistlib.dumps(info, sort_keys=False))
 
@@ -33,6 +34,10 @@ def verify_version(info: dict) -> dict:
     expected = version_fields()
     if any(info.get(key) != value for key, value in expected.items()):
         raise RuntimeError("iPad package version differs from gradle.properties")
+    # Compose 1.11.1 performs this check asynchronously even on iPad. A missing key
+    # can abort the app after the first editor frame, long after a successful launch.
+    if info.get("CADisableMinimumFrameDurationOnPhone") is not True:
+        raise RuntimeError("Compose requires CADisableMinimumFrameDurationOnPhone to be the Boolean true")
     return {"version": expected["CFBundleShortVersionString"], "buildNumber": int(expected["CFBundleVersion"])}
 
 
