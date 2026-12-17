@@ -4,6 +4,8 @@
 
 The current build number and compatibility floor are in [gradle.properties](gradle.properties).
 
+- Preserve the final recording status after a retry. Report failed and cancelled project loads once, including failures during audio preparation.
+- Restore the saved PAD sounds on launch without autoplay. Allow a retry after an interrupted load. Leave playing voices alone when only the source selection or markers change.
 - Keep the CHOP range in sync after a quick Undo. Preserve the untouched native frame on long recordings and keep consecutive edits made before the first update arrives.
 - Let Mac users retry an interrupted installation while preventing concurrent updates. Include recovery steps for older installers.
 - Keep in-flight saves and exports alive across playback stops. Cancel only the selected export. Keep a complete PAD performance available for retry if an individual sound fails to render.

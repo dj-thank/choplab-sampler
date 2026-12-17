@@ -4,7 +4,7 @@
 
 ## 共通engineの契約
 
-EngineCoreをAndroid、Windows、offline exportで共用します。内部は48kHz stereo float32、時間は音声frame、範囲は `[start, end)`。左右とfloat headroomを保ち、非有限値を拒否します。元bytesを残して不要な再圧縮/量子化を避け、16/24bit整数化の最後でだけTPDFディザを適用します。
+EngineCoreをMac、Windows、Android、iPadOSとオフライン書き出しで共用します。内部は48kHz stereo float32、時間は音声frame、範囲は `[start, end)`。左右とfloat headroomを保ち、非有限値を拒否します。元bytesを残して不要な再圧縮/量子化を避け、16/24bit整数化の最後でだけTPDFディザを適用します。
 
 初期案は32voice＋16fade枠。scratch/preview/metronomeも予算に含め、満杯時のsteal/release規則を試験します。Stop/Panicはqueue満杯でも消失させず、鳴り続けやstale voiceを防ぎます。1.5ms lookaheadと-1dBFS sample ceilingはlimiter候補であり、遅延・tailを全経路で扱います。
 

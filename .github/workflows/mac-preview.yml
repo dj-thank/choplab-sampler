@@ -128,6 +128,11 @@ jobs:
             :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.rejectedSourceRangeGestures*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.recoveredPadAudio*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aStopWhileTheTake*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aSongThatRefusesTheTake*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.anEditCancelledWhileItIsPrepared*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.anImmediateOpenKeepsItsNotice*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.quit*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aRefusedPadPass*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPassEndedByTheSong*' \
@@ -136,12 +141,14 @@ jobs:
               --tests 'com.choplab.ui.ContinuousEditorTest.adjustingOneThumb*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.changingBothRangeThumbs*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.rapid*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.recoveredPad*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.sliderDrags*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.onlyAnActiveExport*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.recordingReadoutAndPending*' \
             :core:desktopTest --tests com.choplab.core.StudioTest \
             :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
               --tests 'com.choplab.desktop.next.NextLyricsTest.closingCancels*' \
+              --tests 'com.choplab.desktop.next.NextBackendTest.autosaveRestores*' \
             --tests com.choplab.desktop.next.JavaSoundMicInputTest \
             --tests com.choplab.desktop.next.NextMacAudioTest \
             --tests com.choplab.desktop.next.NextStartupTest \
