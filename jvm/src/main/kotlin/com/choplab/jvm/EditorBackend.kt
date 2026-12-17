@@ -43,9 +43,9 @@ class EditorBackend private constructor(
         scope.launch(Dispatchers.IO) {
             studio.document.map { it.revision to it.project }.distinctUntilChanged().collectLatest { (revision, project) ->
                 delay(300)
-                try { autosave.save(project, revision); persistenceFailed.value = false }
+                try { persist(project, revision) }
                 catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { persistenceFailed.value = true }
+                catch (_: Exception) { /* The failure is exposed to the editor. Retry on the next edit or flush. */ }
             }
         }
         // The original is heard at the document's song key however the document changed: edit, Undo, open or import.
@@ -58,8 +58,19 @@ class EditorBackend private constructor(
 
     suspend fun flushAutosave() = withContext(Dispatchers.IO) {
         val document = studio.document.value
-        try { autosave.save(document.project, document.revision); persistenceFailed.value = false }
-        catch (error: Exception) { persistenceFailed.value = true; throw error }
+        persist(document.project, document.revision)
+    }
+
+    private fun persist(project: Project, revision: Long) {
+        try {
+            autosave.ensureSaved(project, revision)
+            if (studio.document.value.let { it.revision == revision && it.project == project }) persistenceFailed.value = false
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            if (studio.document.value.let { it.revision == revision && it.project == project }) persistenceFailed.value = true
+            throw error
+        }
     }
 
     suspend fun loadPeaks(asset: Asset, maximumBuckets: Int = 512): List<Float> = withContext(Dispatchers.Default) {

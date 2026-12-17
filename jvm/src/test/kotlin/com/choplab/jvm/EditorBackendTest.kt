@@ -348,6 +348,30 @@ class EditorBackendTest {
         } finally { second.shutdown() }
     }
 
+    @Test fun aSupersededAutosaveCannotSilentlyCloseTheEditor() = runBlocking<Unit> {
+        val profile = directory()
+        val backend = EditorBackend.create(profile, ::silentEngine, CountingFiles()::services)
+        try {
+            backend.flushAutosave()
+            backend.flushAutosave()
+            assertFalse(backend.persistenceFailure.value)
+            val open = backend.studio.document.value
+            val other = AutosaveStore(profile.resolve("autosave"), backend.assets)
+            val newer = open.project.copy(title = "Newer session")
+            assertTrue(other.save(newer, open.revision + 1))
+            var asked = false
+            assertFalse(closeAfterAutosave({ backend.flushAutosave() }, { asked = true; false }) {
+                fail("The earlier document is still in a slot, but another session saved a newer one")
+            })
+            assertTrue(asked)
+            assertTrue(backend.persistenceFailure.value)
+            assertEquals(newer, other.recover()?.project)
+        } finally {
+            backend.shutdown(flush = false)
+            profile.toFile().deleteRecursively()
+        }
+    }
+
     @Test fun failedCompositionClosesTheOutputItAlreadyStarted() {
         val started = mutableListOf<StreamingEnginePort>()
         val failure = assertFailsWith<IllegalStateException> {
