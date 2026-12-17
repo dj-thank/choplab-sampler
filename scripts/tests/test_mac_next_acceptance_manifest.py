@@ -1,4 +1,6 @@
+from contextlib import redirect_stdout
 import hashlib
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -40,11 +42,15 @@ class MacNextAcceptanceManifestTest(unittest.TestCase):
             default = root / 'manifest.json'
             app, expected = self.fixture(root, default)
             explicit = root / '.choplab-manifests/ChopLab NEXT.app.json'
-            with patch('scripts.run_mac_next_acceptance.run') as signing:
+            with patch('scripts.run_mac_next_acceptance.run') as signing, \
+                    patch('scripts.run_mac_next_acceptance.verify_mac_runtime',
+                          return_value={'sha256': 'a' * 64, 'entryCount': 71}) as runtime, redirect_stdout(StringIO()):
                 self.assertEqual(expected, verify_package(app))
                 explicit.parent.mkdir(exist_ok=True)
                 default.rename(explicit)
                 self.assertEqual(expected, verify_package(app, explicit))
+                self.assertEqual(2, runtime.call_count)
+                runtime.assert_called_with(app / "Contents/app")
                 self.assertEqual(2, signing.call_count)
                 signing.assert_called_with('codesign', '--verify', '--deep', '--strict', app)
 

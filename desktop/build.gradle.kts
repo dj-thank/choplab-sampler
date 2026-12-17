@@ -287,7 +287,7 @@ val prepareWindowsRuntime = tasks.register<Exec>("prepareWindowsRuntime") {
         val upstream = tasks.installDist.get().destinationDir.resolve("lib").listFiles()!!.single {
             it.name.startsWith("onnxruntime-") && it.extension == "jar"
         }
-        commandLine("python", "scripts/prepare_windows_runtime.py", "--input", upstream.absolutePath,
+        commandLine("python", "scripts/prepare_desktop_runtime.py", "--platform", "windows", "--input", upstream.absolutePath,
             "--output", windowsRuntimeDirectory.get().file(upstream.name).asFile.absolutePath,
             "--receipt", windowsRuntimeDirectory.get().file("onnxruntime-windows.json").asFile.absolutePath)
     }

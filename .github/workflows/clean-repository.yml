@@ -15,6 +15,9 @@ on:
       - 'scripts/verify_sbom.py'
       - 'scripts/tests/test_verify_sbom.py'
       - 'scripts/prepare_source_notices.py'
+      - 'config/desktop-onnxruntime.json'
+      - 'scripts/prepare_desktop_runtime.py'
+      - 'scripts/tests/test_desktop_runtime.py'
       - 'scripts/export_clean_repository.py'
       - 'scripts/create_choplab.sh'
       - 'scripts/tests/test_clean_repository.py'
@@ -153,6 +156,13 @@ jobs:
           python3 scripts/verify_sbom.py --sbom desktop/build/reports/cyclonedx-direct/bom.json \
             --group com.choplab --name desktop --version "$VERSION" --installed-libs desktop/build/install/desktop/lib
           scratch="$(mktemp -d "$RUNNER_TEMP/ChopLab studio.XXXXXXXX")"
+          # Reproduce both packaged runtimes from the exact, unchanged library verified above.
+          ort=(desktop/build/install/desktop/lib/onnxruntime-*.jar)
+          test "${#ort[@]}" = 1 && test -f "${ort[0]}" || exit 1
+          for target in mac windows; do
+            python3 scripts/prepare_desktop_runtime.py --platform "$target" --input "${ort[0]}" \
+              --output "$scratch/$target/${ort[0]##*/}" --receipt "$scratch/$target/onnxruntime-$target.json"
+          done
           java -Xmx512m -Djava.awt.headless=true -Duser.home="$scratch" -Djava.io.tmpdir="$scratch" \
             -cp 'desktop/build/install/desktop/lib/*' com.choplab.desktop.next.NextWholeCreationSelfTest \
             --self-test "$scratch" | tee "$scratch/creation.log"

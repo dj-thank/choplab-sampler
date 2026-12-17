@@ -16,6 +16,9 @@ import tempfile
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from scripts.prepare_desktop_runtime import verify_mac_runtime
 
 
 def run(*command, environment=None, timeout=90):
@@ -60,6 +63,8 @@ def verify_package(app, manifest_path=None):
         path = app / name
         if path.stat().st_size != expected['bytes'] or digest(path) != expected['sha256']:
             raise RuntimeError('Packaged file differs from its manifest: ' + name)
+    runtime = verify_mac_runtime(app / 'Contents/app')
+    print(f"Verified installed Mac ONNX Runtime {runtime['sha256']} ({runtime['entryCount']} unchanged entries)")
     run('codesign', '--verify', '--deep', '--strict', app)
     return manifest
 

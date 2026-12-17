@@ -24,9 +24,11 @@ from pathlib import Path, PurePosixPath
 if __package__:
     from .android_runtime_policy import load_pins, runtime_candidate, verify_runtime_content, valid_resource_table
     from . import windows_audio_runtime
+    from .prepare_desktop_runtime import verify_receipt as verify_desktop_receipt
 else:
     from android_runtime_policy import load_pins, runtime_candidate, verify_runtime_content, valid_resource_table
     import windows_audio_runtime
+    from prepare_desktop_runtime import verify_receipt as verify_desktop_receipt
 
 
 SENSITIVE_SUFFIXES = {
@@ -1197,12 +1199,11 @@ def is_packaged_runtime_binary_path(
     path: PurePosixPath,
     container_path: PurePosixPath | None,
 ) -> bool:
-    """A third-party binary the Windows app-image ships at a fixed place.
+    """A third-party binary shipped at a fixed place in a desktop image.
 
     The media tools and the separator model are plain binaries. The ONNX Runtime jar is
-    read as one binary too rather than being opened: it carries prebuilt native libraries
-    for every platform, and the ones this app never loads embed PEM template strings that
-    a content scan can only report as false positives.
+    scanned as a single binary. Windows and Mac NEXT use pinned projections, with
+    a receipt for every retained entry. Earlier Mac builds use the upstream JAR.
     """
     if container_path is not None:
         return False
@@ -1238,6 +1239,8 @@ def is_digest_verified_runtime_path(path: PurePosixPath) -> bool:
     parts = tuple(part.lower() for part in path.parts)
     mac = mac_packaged_runtime_parts(path)
     if mac is not None:
+        if len(mac) == 1 and path.parts[0].lower() == "choplab next.app":
+            return mac[0].startswith("onnxruntime-") and mac[0].endswith(".jar")
         return len(mac) == 2 and mac[0] in {"tools", "models"}
     if len(parts) == 3 and parts[0] in {"choplab", "choplab preview"} and parts[1] == "app":
         return parts[2].startswith("onnxruntime-") and parts[2].endswith(".jar")
@@ -1288,25 +1291,23 @@ def packaged_runtime_digest_findings(
     """Check a packaged third-party binary against the digest the app-image records."""
     mac = mac_packaged_runtime_parts(entry)
     scope = mac[0] if mac is not None else entry.parts[1].lower()
-    if mac is None and scope == "app":
-        # No broad binary bypass: this Windows-only derived JAR is tied to its upstream
-        # Maven bytes and a reproducible, unchanged-entry projection checked at package time.
+    if (mac is None and scope == "app") or (mac is not None and len(mac) == 1):
+        platform = "windows" if mac is None else "mac"
+        label = "Windows" if platform == "windows" else "Mac"
         try:
-            pins = json.loads((REPOSITORY_ROOT / "config/windows-onnxruntime.json").read_text(encoding="utf-8"))
-            expected = pins["windows"]
-        except (OSError, ValueError, KeyError):
-            return [f"{member_label}: Windows runtime pins are unavailable"]
-        if entry.name != expected["filename"] or declared_size != expected["bytes"] or len(content) != declared_size or hashlib.sha256(content).hexdigest() != expected["sha256"]:
-            return [f"{member_label}: content does not match the pinned Windows runtime derivation"] + scan_secret_bytes(member_label, content)
-        raw = read_small_archive_member(archive, str(entry.parent / "onnxruntime-windows.json"), PACKAGED_RUNTIME_MANIFEST_LIMIT)
+            pins = json.loads((REPOSITORY_ROOT / "config/desktop-onnxruntime.json").read_text(encoding="utf-8"))
+            expected = pins[platform]
+            valid = (entry.name == expected["filename"] and declared_size == expected["bytes"]
+                     and len(content) == declared_size and hashlib.sha256(content).hexdigest() == expected["sha256"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return [f"{member_label}: {label} runtime pins are unavailable"]
+        if not valid:
+            return [f"{member_label}: content does not match the pinned {label} runtime derivation"] + scan_secret_bytes(member_label, content)
+        raw = read_small_archive_member(archive, str(entry.parent / f"onnxruntime-{platform}.json"), PACKAGED_RUNTIME_MANIFEST_LIMIT)
         try:
-            receipt = json.loads(raw.decode("utf-8")) if raw is not None else None
-            entries = receipt["entries"]
-            digest = hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
-            if receipt["upstream"] != pins["upstream"] or receipt["derived"] != expected or len(entries) != expected["entryCount"] or digest != expected["entriesSha256"]:
-                raise ValueError("Different derivation receipt")
+            verify_desktop_receipt(raw, pins, platform)
         except (ValueError, KeyError, TypeError, AttributeError):
-            return [f"{member_label}: missing or mismatched Windows runtime derivation receipt"]
+            return [f"{member_label}: missing or mismatched {label} runtime derivation receipt"]
         return []
     manifest_name = str(entry.parent / "manifest.json") if mac is not None else PACKAGED_RUNTIME_MANIFESTS[scope].replace("ChopLab/", entry.parts[0] + "/", 1)
     if len(content) != declared_size:
