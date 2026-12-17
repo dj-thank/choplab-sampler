@@ -116,7 +116,9 @@ def build(root: Path, temporary: Path, output: Path, target: str) -> dict:
     git(scratch, "init", "--quiet", "--initial-branch=main", "--object-format=sha1")
     date = git(root, "show", "--no-show-signature", "-s", "--format=%cI", revision).decode().strip()
     objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects").decode().strip()
-    env = dict(os.environ, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects,
+    # Git accepts a C-quoted entry here. Keep ':' (or ';' on Windows) inside
+    # a folder name and pass UTF-8 literally instead of JSON's \u escapes.
+    env = dict(os.environ, GIT_ALTERNATE_OBJECT_DIRECTORIES=json.dumps(objects, ensure_ascii=False),
                GIT_AUTHOR_NAME="ChopLab contributors", GIT_COMMITTER_NAME="ChopLab contributors",
                GIT_AUTHOR_EMAIL="choplab@example.invalid", GIT_COMMITTER_EMAIL="choplab@example.invalid",
                GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)

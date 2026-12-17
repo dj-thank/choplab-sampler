@@ -186,7 +186,8 @@ print(json.dumps(result))
     def test_history_dirty_files_and_old_tags_stay_out_and_executable_modes_survive(self):
         with tempfile.TemporaryDirectory() as folder:
             parent = Path(folder)
-            root = parent / "old repo"
+            # Git treats the path separator as a list delimiter even when there is just one path.
+            root = parent / f"旧 repo{os.pathsep}ChopLab"
             root.mkdir()
             def git(*args):
                 return clean.git(root, *args)
