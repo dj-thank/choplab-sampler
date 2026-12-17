@@ -16,7 +16,7 @@ class StudioGuards(unittest.TestCase):
     def fixture(self, phase="first"):
         return {"livePlayback": "verified-real-output", "physicalSoundVerified": False,
                 "studioAcceptance": {"phase": phase, "originalBytesPreserved": True,
-                    "originalHash": "a" * 64,
+                    "originalHash": "a" * 64, "pcmPeakBytes": 1024, "pcmLimitBytes": 4096,
                     "songSourceHandIndependent": True, "consumedFramesDelta": 2048, "exportBits": 24,
                     "exportFrames": 96000, "autosaveFlushed": True, "archiveVerified": True,
                     "newUndoRedoAfterRestart": phase == "relaunch", "livePlayback": "verified-real-output",
@@ -36,6 +36,27 @@ class StudioGuards(unittest.TestCase):
             probe.assert_called_once_with(123, 0)
             run.assert_not_called()
 
+    def test_app_requires_a_ready_output_and_consistent_driver_state(self):
+        ready = {"audioCapability": {"stage": "READY", "availableAtOpen": True},
+                 "outputAttached": True, "driverPhase": "ATTACHED", "driverFault": "NONE"}
+        package.verify_capability(ready)
+        for update in ({"audioCapability": {"stage": "UNKNOWN"}, "outputAttached": False},
+                       {"audioCapability": {"stage": "READY", "availableAtOpen": False}},
+                       {"outputAttached": 1}, {"driverFault": "EVENT_LOSS"}, {"driverPhase": "EDITING_ONLY"}):
+            with self.subTest(update=update), self.assertRaises(RuntimeError):
+                package.verify_capability({**ready, **update})
+
+    def test_dead_process_does_not_wait_out_the_readiness_deadline(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(package, "run") as run, \
+                patch.object(package.os, "kill", side_effect=ProcessLookupError), patch.object(package.time, "sleep") as sleep:
+            run.return_value.stdout = package.BUNDLE + ": 123\n"
+            with self.assertRaisesRegex(RuntimeError, "exited during first"):
+                package.launch("simulator", Path(root), "fixture", "first")
+            sleep.assert_not_called()
+        with patch.object(package.os, "kill", side_effect=PermissionError):
+            with self.assertRaisesRegex(RuntimeError, "Could not check"):
+                package.require_running(123, "first")
+
     def test_both_process_phases_require_actual_studio_results(self):
         for phase in ("first", "relaunch"):
             package.verify_studio(self.fixture(phase), phase)
@@ -44,7 +65,9 @@ class StudioGuards(unittest.TestCase):
         for changes in ({"consumedFramesDelta": 0}, {"consumedFramesDelta": True},
                         {"newUndoRedoAfterRestart": False}, {"phase": "first"},
                         {"physicalSoundVerified": True}, {"exportBits": 16}, {"archiveVerified": False},
-                        {"originalHash": None}, {"originalHash": "bad"}):
+                        {"originalHash": None}, {"originalHash": "bad"}, {"exportBits": 24.0},
+                        {"archiveVerified": 1}, {"pcmPeakBytes": 0}, {"pcmPeakBytes": True},
+                        {"pcmLimitBytes": 1023}, {"pcmLimitBytes": 128 * 1024 * 1024 + 1}):
             fixture = copy.deepcopy(self.fixture("relaunch"))
             fixture["studioAcceptance"].update(changes)
             with self.assertRaises(RuntimeError):

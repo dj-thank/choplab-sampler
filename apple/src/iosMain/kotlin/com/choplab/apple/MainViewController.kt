@@ -82,8 +82,8 @@ fun MainViewController(): UIViewController {
                     withContext(Dispatchers.Default) { writeFileAtomically(IosPaths.documents() + "/.simulator-smoke.json", receipt) }
                 }
             }
-            var refresh by remember { mutableLongStateOf(0L) }
-            LaunchedEffect(host) { while (isActive) { delay(33); host.studio.dispatch(Action.RefreshTransport); refresh++ } }
+            // The shared presenter owns transport polling. Playback cursors animate from the live readout.
+            val refresh by presenter.refreshKey.collectAsState()
             DisposableEffect(host) {
                 requireNotNull(owned).beforeShutdown = {
                     try { inception.close() } finally { try { presenter.close() } finally { ports.sourcePreview.close() } }

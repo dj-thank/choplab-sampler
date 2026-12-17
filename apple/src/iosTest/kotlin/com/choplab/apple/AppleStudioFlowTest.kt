@@ -6,8 +6,6 @@ import com.choplab.core.model.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
-import kotlin.math.PI
-import kotlin.math.sin
 import kotlin.test.*
 
 /** Production actor/storage/export always run. Real output, or its explicit refusal, is recorded separately. */
@@ -16,14 +14,7 @@ class AppleStudioFlowTest {
         withTimeout(60_000) {
             val directory = IosPaths.temporary() + "/" + uniqueName("studio-flow-")
             ensureDirectory(directory)
-            val fixture = ArrayOutput()
-            IosWav.FloatWriter(fixture, 96_000).apply {
-                write(FloatArray(192_000) { i ->
-                    val wave = sin(2 * PI * 440 * (i / 2) / 48_000).toFloat()
-                    if (i % 2 == 0) wave * .3f else wave * -.15f
-                }); finish()
-            }
-            val originalBytes = fixture.toByteArray()
+            val originalBytes = StudioAudioProbe.original()
             val sourcePath = "$directory/source.wav"
             FileWriter(sourcePath).use { it.write(originalBytes); it.syncAndClose() }
             val savedPath = "$directory/created.choplab"
@@ -71,10 +62,7 @@ class AppleStudioFlowTest {
                 complete(host.studio, Action.Export(ExportRequest(host.files.register(HostFile(wavPath, "song.wav")),
                     96_000, bits = 24, tailMode = ExportTailMode.EXACT), PlaybackTarget.Arrangement()), Operation.EXPORT)
                 val wav = FileReader(wavPath).use { IosWav.read(it.asInput()) }
-                assertEquals(24, wav.info.bits)
-                assertEquals(96_000L, wav.info.frames)
-                assertTrue(wav.samples.any { it > .01f })
-                assertTrue(wav.samples.filterIndexed { i, _ -> i % 2 == 1 }.any { it < -.01f })
+                StudioAudioProbe.verifyExport(wav)
                 complete(host.studio, Action.Save(host.files.register(HostFile(savedPath, "created.choplab"))), Operation.SAVE)
                 saved = host.studio.document.value.project
                 host.flushAutosave()
@@ -120,6 +108,7 @@ class AppleStudioFlowTest {
         println("CHOPLAB_AUDIO_CAPABILITY " + buildJsonObject {
             put("context", "native-test-runner"); put("phase", phase); put("livePlayback", playback)
             put("driverPhase", host.engine.status.value.phase.name)
+            put("pcmPeakBytes", host.pcm.memory.peakBytes); put("pcmLimitBytes", host.pcm.memory.limit)
             put("fault", host.engine.status.value.fault.name)
             put("capability", assertNotNull(host.engine.lastOutputCapability()).json())
             host.engine.outputConsumedFrames()?.let { put("consumedFrames", it) }

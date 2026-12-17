@@ -3,6 +3,8 @@ name: ChopLab iPad native foundation
 # Apple host and selected native tests, plus the actual unsigned Simulator app.
 # Physical device signing, installation, sound/input and human acceptance remain separate.
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
       - '.github/workflows/ipad-native-foundation.yml'
@@ -89,7 +91,7 @@ jobs:
           if [ "$sdkmanager_status" -ne 0 ]; then
             exit "$sdkmanager_status"
           fi
-          sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+          sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
@@ -155,6 +157,7 @@ jobs:
             -PchoplabIosPreview=true \
             :apple:linkDebugFrameworkIosArm64 :apple:linkDebugFrameworkIosSimulatorArm64 \
             :engine:iosSimulatorArm64Test --device "$FOUNDATION_SIMULATOR" --tests 'com.choplab.engine.EngineContractTest' \
+              --tests 'com.choplab.engine.DspContractTest' \
             :core:iosSimulatorArm64Test --device "$FOUNDATION_SIMULATOR" --tests 'com.choplab.core.EditSessionTest' \
             :ui:iosSimulatorArm64Test --device "$FOUNDATION_SIMULATOR" \
               --tests 'com.choplab.ui.source.OnlineArtworkIosTest' --tests 'com.choplab.ui.ContinuousTapTempoTest' \
@@ -175,7 +178,7 @@ jobs:
           from pathlib import Path
 
           required = {
-              'engine': {'com.choplab.engine.EngineContractTest'},
+              'engine': {'com.choplab.engine.EngineContractTest', 'com.choplab.engine.DspContractTest'},
               'core': {'com.choplab.core.EditSessionTest'},
               'ui': {'com.choplab.ui.source.OnlineArtworkIosTest', 'com.choplab.ui.ContinuousTapTempoTest'},
               'apple': {'com.choplab.apple.AppleCodecTest', 'com.choplab.apple.AppleStorageTest', 'com.choplab.apple.AppleStudioFlowTest', 'com.choplab.apple.AppleResourceOwnershipTest', 'com.choplab.apple.AppAcceptanceModeTest', 'com.choplab.apple.AppleInceptionStoreTest'},

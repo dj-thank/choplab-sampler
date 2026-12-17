@@ -7,8 +7,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import platform.Foundation.NSProcessInfo
-import kotlin.math.PI
-import kotlin.math.sin
 
 internal fun appAcceptanceMode(): AppAcceptanceMode? {
     val env = NSProcessInfo.processInfo.environment
@@ -54,14 +52,7 @@ private suspend fun runAppAcceptance(host: IosBackend, mode: AppAcceptanceMode, 
         stage("import")
         // A fresh random run ID is mandatory. Existing data is preserved rather than replaced.
         check(studio.document.value.project.assets.isEmpty() && regularFileSize(sourcePath) == null && regularFileSize(savedPath) == null)
-        val fixture = ArrayOutput()
-        IosWav.FloatWriter(fixture, 96_000).apply {
-            write(FloatArray(192_000) { i ->
-                val wave = sin(2 * PI * 440 * (i / 2) / 48_000).toFloat()
-                if (i % 2 == 0) wave * .3f else wave * -.15f
-            }); finish()
-        }
-        FileWriter(sourcePath).use { it.write(fixture.toByteArray()); it.syncAndClose() }
+        FileWriter(sourcePath).use { it.write(StudioAudioProbe.original()); it.syncAndClose() }
         completeAppOperation(studio, Action.Import(host.files.register(HostFile(sourcePath, "fixture.wav"))), Operation.IMPORT)
         check(studio.dispatch(Action.Edit(Intent.Rename("App acceptance fixture"))).accepted)
         check(studio.dispatch(Action.Edit(Intent.EqualChop(4))).accepted)
@@ -111,9 +102,7 @@ private suspend fun runAppAcceptance(host: IosBackend, mode: AppAcceptanceMode, 
     completeAppOperation(studio, Action.Export(ExportRequest(host.files.register(HostFile(exported, "export.wav")),
         96_000, bits = 24, tailMode = ExportTailMode.EXACT), PlaybackTarget.Arrangement()), Operation.EXPORT)
     val wav = FileReader(exported).use { IosWav.read(it.asInput()) }
-    check(wav.info.bits == 24 && wav.info.frames == 96_000L)
-    check((wav.samples.indices step 2).any { wav.samples[it] > .01f })
-    check((1 until wav.samples.size step 2).any { wav.samples[it] < -.01f })
+    StudioAudioProbe.verifyExport(wav)
     stage("autosave")
     host.flushAutosave()
     check(!host.persistenceFailure.value)
@@ -121,6 +110,7 @@ private suspend fun runAppAcceptance(host: IosBackend, mode: AppAcceptanceMode, 
         put("phase", mode.phase); put("originalHash", asset.hash); put("originalBytesPreserved", true)
         put("songSourceHandIndependent", true); put("consumedFramesDelta", requireNotNull(host.engine.outputConsumedFrames()) - before)
         put("exportBits", wav.info.bits); put("exportFrames", wav.info.frames)
+        put("pcmPeakBytes", host.pcm.memory.peakBytes); put("pcmLimitBytes", host.pcm.memory.limit)
         put("autosaveFlushed", true); put("archiveVerified", true); put("newUndoRedoAfterRestart", mode.phase == "relaunch")
         put("livePlayback", "verified-real-output"); put("physicalSoundVerified", false)
     }

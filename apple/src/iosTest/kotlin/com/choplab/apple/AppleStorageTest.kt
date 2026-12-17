@@ -97,12 +97,35 @@ class AppleStorageTest {
         val latest = Project(title = "Fresh edit 3")
         restarted.save(latest, 5)
         assertFalse(restarted.save(latest, 5))
+        assertFails { restarted.save(Project(title = "Conflicting request"), 5) }
         assertFails { restarted.save(Project(title = "Stale request"), 4) }
         val retained = listFiles(root).single { it.startsWith("retained-unreadable-") }
         assertContentEquals(brokenSlot, readFile("$root/$retained", ProjectJson.MAX_BYTES.toLong()))
         FileWriter(assetPath, exclusive = false).use { it.write(bytes); it.syncAndClose() }
         assertEquals(5L, IosAutosave(root, store).recover()?.revision)
     }
+    @Test fun autosaveFailureStaysVisibleUntilTheEditIsDurable(): Unit = runBlocking {
+        val root = directory()
+        val host = IosBackend.create(root) { AudioOutputOpen.disabled() }
+        try {
+            withTimeout(10_000) { host.engine.status.first { it.phase == DriverPhase.EDITING_ONLY } }
+            host.flushAutosave()
+            val path = "$root/autosave"
+            val held = "$root/held-autosave"
+            renameReplacing(path, held)
+            try {
+                assertTrue(host.studio.dispatch(Action.Edit(Intent.Rename("Keep me"))).accepted)
+                withTimeout(10_000) { host.persistenceFailure.first { it } }
+                host.flushAutosave()
+                assertTrue(host.persistenceFailure.value)
+                assertEquals("Keep me", host.studio.document.value.project.title)
+            } finally { renameReplacing(held, path) }
+            host.flushAutosave()
+            assertFalse(host.persistenceFailure.value)
+            assertEquals("Keep me", IosAutosave(path, host.assets).recover()?.project?.title)
+        } finally { host.shutdown(flush = false) }
+    }
+
     @Test fun unknownSchemaAndUnknownZipEntryAreRejected() {
         val store = IosAssetStore(directory())
         val root = directory().also(::ensureDirectory)
@@ -192,8 +215,8 @@ class AppleStorageTest {
         exporter.export(project, PlaybackTarget.Arrangement(), ExportRequest(output, 240, tailMode = ExportTailMode.EXACT))
         val wav = FileReader("$root/song.wav").use { IosWav.read(it.asInput()) }
         assertEquals(24, wav.info.bits); assertEquals(240L, wav.info.frames)
-        assertTrue(wav.samples.filterIndexed { i, _ -> i % 2 == 0 }.any { it > .01f })
-        assertTrue(wav.samples.filterIndexed { i, _ -> i % 2 == 1 }.any { it < -.01f })
+        assertTrue((wav.samples.indices step 2).any { wav.samples[it] > .01f })
+        assertTrue((1 until wav.samples.size step 2).any { wav.samples[it] < -.01f })
         val destination = files.register(HostFile("$root/song.choplab", "song.choplab"))
         val projects = IosProjectPort(store, files)
         projects.save(project, 3, destination)

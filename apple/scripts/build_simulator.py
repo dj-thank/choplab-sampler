@@ -91,8 +91,10 @@ def launch_pid(output: str, previous: int | None = None) -> int:
 def require_running(pid: int, phase: str) -> None:
     try:
         os.kill(pid, 0)  # Probe existence only. simctl owns the process lifecycle.
-    except OSError as error:
+    except ProcessLookupError as error:
         raise RuntimeError(f"Simulator app exited during {phase}") from error
+    except OSError as error:
+        raise RuntimeError(f"Could not check simulator app during {phase}") from error
 
 
 def launch(device: str, container: Path, profile: str, phase: str,
@@ -117,6 +119,7 @@ def launch(device: str, container: Path, profile: str, phase: str,
                 (ROOT / "dist/ipad-native-foundation-evidence/app-studio-failure.json").write_text(
                     json.dumps(failed, indent=2) + "\n", encoding="utf-8")
                 raise RuntimeError("Production app studio acceptance failed during " + phase + ": " + failed.get("stage", "unknown"))
+        require_running(pid, phase)
         if receipt.is_file():
             value = json.loads(receipt.read_text(encoding="utf-8"))
             if value.get("token") == token:
@@ -125,18 +128,17 @@ def launch(device: str, container: Path, profile: str, phase: str,
                 capability = value.get("audioCapability")
                 if not isinstance(capability, dict) or not capability.get("stage"):
                     raise RuntimeError("The app did not record its actual audio capability")
-                require_running(pid, phase)
                 return {key: value[key] for key in ("padCount", "stage", "outputAttached", "schemaVersion",
                         "driverPhase", "driverFault", "audioCapability", "livePlayback", "physicalSoundVerified", "studioAcceptance")}, pid
         time.sleep(0.5)
     raise RuntimeError("The app did not compose a ready editor within its deadline")
 
 def verify_capability(value: dict) -> None:
-    stage = value["audioCapability"]["stage"]
-    if stage in ("UNEXPECTED_FAILURE", "DISABLED"):
-        raise RuntimeError("Unexpected or disabled production audio driver; see app-capabilities.json")
-    if value["outputAttached"] != (stage == "READY"):
-        raise RuntimeError("The app lost its output route before readiness; see app-capabilities.json")
+    capability = value.get("audioCapability")
+    if (not isinstance(capability, dict) or capability.get("stage") != "READY"
+            or capability.get("availableAtOpen") is not True or value.get("outputAttached") is not True
+            or value.get("driverPhase") != "ATTACHED" or value.get("driverFault") != "NONE"):
+        raise RuntimeError("The app does not have a verified live output route; see app-capabilities.json")
 
 
 def verify_studio(value: dict, phase: str) -> None:
@@ -145,8 +147,13 @@ def verify_studio(value: dict, phase: str) -> None:
                 "exportBits": 24, "exportFrames": 96000, "autosaveFlushed": True, "archiveVerified": True,
                 "newUndoRedoAfterRestart": phase == "relaunch", "livePlayback": "verified-real-output",
                 "physicalSoundVerified": False}
-    if any(acceptance.get(key) != expected_value for key, expected_value in expected.items()):
+    if not isinstance(acceptance, dict) or any(
+            type(acceptance.get(key)) is not type(expected_value) or acceptance.get(key) != expected_value
+            for key, expected_value in expected.items()):
         raise RuntimeError("Incomplete app studio acceptance")
+    peak, limit = acceptance.get("pcmPeakBytes"), acceptance.get("pcmLimitBytes")
+    if type(peak) is not int or type(limit) is not int or not 0 < peak <= limit <= 128 * 1024 * 1024:
+        raise RuntimeError("Missing or out-of-bounds PCM memory accounting")
     delta = acceptance.get("consumedFramesDelta")
     original_hash = acceptance.get("originalHash")
     if not isinstance(original_hash, str) or re.fullmatch(r"[0-9a-f]{64}", original_hash) is None:

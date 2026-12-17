@@ -51,10 +51,10 @@ internal class IosBackend private constructor(
     private suspend fun save(project: Project, revision: Long) = withContext(Dispatchers.Default) {
         try {
             check(autosave.save(project, revision) || autosave.contains(project, revision)) { "Document was not persisted" }
-            persistenceFailed.value = false
+            if (studio.document.value.let { it.revision == revision && it.project == project }) persistenceFailed.value = false
         }
         catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { persistenceFailed.value = true }
+        catch (_: Exception) { if (studio.document.value.let { it.revision == revision && it.project == project }) persistenceFailed.value = true }
     }
 
     suspend fun flushAutosave() { val document = studio.document.value; save(document.project, document.revision) }
