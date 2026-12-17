@@ -9,6 +9,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -105,8 +106,20 @@ internal class IosEnginePort(
         }
     }
 
-    override suspend fun prepare(project: Project, patternId: String, revision: Long): EngineProgram = compiler.compile(project, patternId, revision)
-    override suspend fun prepare(project: Project, target: PlaybackTarget, revision: Long): EngineProgram = compiler.compile(project, target, revision)
+    override suspend fun prepare(project: Project, patternId: String, revision: Long): EngineProgram =
+        prepare(project, PlaybackTarget.Pattern(patternId), revision)
+
+    override suspend fun prepare(project: Project, target: PlaybackTarget, revision: Long): EngineProgram {
+        // The owner opens its first route synchronously. Wait here, outside the command
+        // deadline and before reserving PCM. An unavailable route still permits editing.
+        if (statusValue.value.phase == DriverPhase.STARTING) {
+            check(withTimeoutOrNull(15_000) { status.first { it.phase != DriverPhase.STARTING } } != null) {
+                "Audio route initialization timed out"
+            }
+        }
+        check(!closed && statusValue.value.phase != DriverPhase.CLOSED)
+        return compiler.compile(project, target, revision)
+    }
 
     override suspend fun apply(command: EngineCommand): Boolean {
         var attempt = 0

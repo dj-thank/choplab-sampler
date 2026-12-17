@@ -211,6 +211,55 @@ class AppleStorageTest {
         assertEquals(0L, store.memory.usedBytes)
         assertContentEquals(bytes, store.read(asset))
     }
+    @Test fun restoredPadsWaitForTheInitialRouteWithoutSpendingTheCommandDeadline(): Unit = runBlocking {
+        val root = directory().also(::ensureDirectory)
+        val store = IosAssetStore("$root/assets")
+        val (asset, bytes) = fixture()
+        store.write(asset, bytes)
+        val project = Project(assets = frozenListOf(asset), pads = (0..127).map { id ->
+            if (id == 0) Pad(id, asset.hash, FrameRange(0, asset.frames)) else Pad(id)
+        }.frozen())
+        assertTrue(IosAutosave("$root/autosave", store).save(project, 42))
+        for (cancel in listOf(false, true)) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val host = IosBackend.create(root) {
+                entered.complete(Unit)
+                runBlocking { withTimeout(15_000) { release.await() } }
+                AudioOutputOpen.disabled()
+            }
+            try {
+                withTimeout(10_000) { entered.await() }
+                assertTrue(host.studio.document.value.padAudioPending)
+                assertNotNull(host.studio.work.value.preparationId)
+                if (cancel) {
+                    // Cancelling a waiting preparation does not send any device command.
+                    assertTrue(withTimeout(1_000) { host.studio.dispatch(Action.CancelWork) }.accepted)
+                    assertNull(host.studio.work.value.preparationId)
+                } else {
+                    // Longer than Studio's two-second SwapProgram deadline.
+                    kotlinx.coroutines.delay(2_250)
+                    assertNotNull(host.studio.work.value.preparationId)
+                }
+                release.complete(Unit)
+                withTimeout(10_000) {
+                    host.engine.status.first { it.phase == DriverPhase.EDITING_ONLY }
+                    host.studio.work.first { it.preparationId == null }
+                }
+                assertEquals(cancel, host.studio.document.value.padAudioPending)
+                assertEquals(!cancel, host.engine.snapshot().programRevision == 42L)
+                assertEquals(project, host.studio.document.value.project)
+                assertEquals(42L, host.studio.document.value.revision)
+                assertFalse(host.studio.document.value.canUndo)
+                assertFalse(host.engine.snapshot().playing)
+            } finally {
+                release.complete(Unit)
+                host.shutdown(flush = false)
+            }
+            assertEquals(0L, host.pcm.memory.usedBytes)
+        }
+    }
+
     @Test fun replacementStopDoesNotResetTheSilentEditor(): Unit = runBlocking {
         val store = IosAssetStore(directory())
         val pcm = IosPcmPort(store, store.memory)
