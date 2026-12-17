@@ -4,6 +4,8 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasProgressBarRangeInfo
@@ -90,7 +92,17 @@ class NextEditorDeviceTest {
         rule.onNode(range).performScrollTo()
         fun awaitThumb(current: Float, limits: ClosedFloatingPointRange<Float>): androidx.compose.ui.test.SemanticsMatcher {
             val thumb = hasAnyAncestor(range) and isEnabled() and hasProgressBarRangeInfo(ProgressBarRangeInfo(current, limits, 0))
-            rule.waitUntil(10_000) { rule.onAllNodes(thumb, useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+            try {
+                rule.waitUntil(10_000) { rule.onAllNodes(thumb, useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+            } catch (timeout: ComposeTimeoutException) {
+                val visible = rule.onAllNodes(hasAnyAncestor(range), useUnmergedTree = true).fetchSemanticsNodes()
+                    .mapNotNull { it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) }
+                val ui = session.presenter.state.value
+                val doc = studio.document.value
+                throw AssertionError("Expected $current in $limits, thumbs=$visible, " +
+                    "editor=${ui.documentRevision} (${ui.original?.rangeStartFrame}..${ui.original?.rangeEndFrame}), " +
+                    "document=${doc.revision} (${doc.project.source?.range})", timeout)
+            }
             return thumb
         }
         fun adjust(current: Float, limits: ClosedFloatingPointRange<Float>, next: Float) {

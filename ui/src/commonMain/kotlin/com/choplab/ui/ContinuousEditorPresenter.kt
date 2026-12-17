@@ -228,6 +228,7 @@ private data class RecordingEstimateRequest(val voiceSeconds: Int, val systemSec
 private data class PendingProjectOpen(val location: Location, val revision: Long)
 
 private data class EditorView(
+    val sourceRangeRejections: Long = 0,
     val assetWaveforms: Map<String, WaveformLoadState> = emptyMap(),
     val pendingOutput: Pair<Operation, Location>? = null,
     val completedOutput: Pair<String, Location>? = null,
@@ -584,9 +585,17 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
     fun diagnostics(): ContinuousDiagnostics? = ports.diagnostics()
     /** A host interruption cancels offline separation without waiting for a native worker or the action lock. */
     fun cancelFourStemPreparation() { separation.value?.cancel() }
+    private fun discardRejectedRange(action: ContinuousEditorAction) {
+        if (action is ContinuousEditorAction.SetSourceRange) {
+            view.update { it.copy(sourceRangeRejections = it.sourceRangeRejections + 1) }
+        }
+    }
+
     fun onAction(action: ContinuousEditorAction) {
-        if (closingRequested) return
-        if (sourcePreviewBlocked(action)) return
+        if (closingRequested || sourcePreviewBlocked(action)) {
+            discardRejectedRange(action)
+            return
+        }
         if (action == ContinuousEditorAction.StopAll) online.value?.cancelPendingApply()
         if (action == ContinuousEditorAction.CloseVocalPractice) practice.value?.close()
         if (action == ContinuousEditorAction.StopAll) practice.value?.stop()
@@ -597,7 +606,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         if (endsScratch(action)) cancelScratchOpening()
         // Stop must not wait behind an import, decode or preparation that is ahead of it in the queue.
         if (interrupts(action)) jobs.launch { interrupt(action) }
-        queue.trySend(action)
+        if (queue.trySend(action).isFailure) discardRejectedRange(action)
     }
 
     private fun interrupts(action: ContinuousEditorAction) = action == ContinuousEditorAction.StopOriginal ||
@@ -638,6 +647,12 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
     }
 
     suspend fun dispatch(action: ContinuousEditorAction): Boolean {
+        val accepted = performAction(action)
+        if (!accepted) discardRejectedRange(action)
+        return accepted
+    }
+
+    private suspend fun performAction(action: ContinuousEditorAction): Boolean {
         if (closingRequested) return false
         if (action == ContinuousEditorAction.OpenProject || action is ContinuousEditorAction.OpenProjectFile ||
             action is ContinuousEditorAction.ConfirmOpenProject || action == ContinuousEditorAction.NewProject ||
@@ -3387,6 +3402,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             ContinuousCapability.LIVE_CHOP, ContinuousCapability.SCRATCH, ContinuousCapability.RELOAD_AUDIO))
         val kitSounds = p.pads.map { pad -> pad.assetHash?.let { DrumKits.identify(p.asset(it)) } }
         return ContinuousEditorState(stage = v.stage, projectTitle = p.title, documentRevision = input.document.revision, newProjectRevision = v.newProjectRevision, openProjectRevision = v.pendingProjectOpen?.revision, closing = v.closing, original = source,
+            sourceRangeRejections = v.sourceRangeRejections,
             pendingRecording = v.pendingRecording != null || hasPendingInput(), pendingRecordingApplied = pendingRecording()?.applied == true,
             pendingPadPass = v.pendingRecording?.pass != null,
             pendingRecordingCanRecoverSource = v.pendingRecording?.punch?.let { it.project != p || it.revision != input.document.revision } == true,

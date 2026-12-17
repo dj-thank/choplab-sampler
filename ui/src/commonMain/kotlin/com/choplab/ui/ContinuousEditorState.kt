@@ -253,6 +253,8 @@ enum class ContinuousScratchSensitivity { FINE, NORMAL, WIDE }
     val scratch: ContinuousScratch? = null,
     /** The selected PAD's settings panel is open. */
     val padPlayOpen: Boolean = false,
+    /** Rejected range edits do not advance the document revision, even on repeated failures. */
+    val sourceRangeRejections: Long = 0,
 ) {
     init {
         require(selectedBank in 0..7 && selectedPadId in 0..127)

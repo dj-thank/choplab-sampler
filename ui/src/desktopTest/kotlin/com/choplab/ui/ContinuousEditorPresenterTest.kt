@@ -325,6 +325,26 @@ class ContinuousEditorPresenterTest {
     }
 
 
+    @Test fun rejectedSourceRangeGesturesAreReportedEvenWhenTheSameStatusRepeats() = runBlocking<Unit> {
+        val h = Harness()
+        try {
+            val before = h.studio.document.value
+            val move = ContinuousEditorAction.SetSourceRange(1_200, 48_000)
+            h.engine.refuses = { it.source?.range?.start == 1_200L }
+            for (attempt in 1L..2L) {
+                h.presenter.onAction(move)
+                h.until { it.sourceRangeRejections == attempt && it.status == ContinuousStatus.FAILED }
+                assertEquals(before, h.studio.document.value)
+            }
+            h.engine.refuses = { false }
+            h.presenter.onAction(move)
+            val accepted = h.until { it.documentRevision == before.revision + 1 }
+            assertEquals(2L, accepted.sourceRangeRejections)
+            assertEquals(1_200L, accepted.original?.rangeStartFrame)
+            assertEquals(48_000L, accepted.original?.rangeEndFrame)
+        } finally { h.close() }
+    }
+
     @Test fun historyStopsSourceOnlyWhenAssetChangesAndRefusesFailedStop() = runBlocking<Unit> {
         val h = Harness()
         try {

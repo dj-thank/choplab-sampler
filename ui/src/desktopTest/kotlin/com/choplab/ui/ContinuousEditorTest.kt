@@ -77,6 +77,82 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
+    private fun ImageComposeScene.rangeThumbs(): List<SemanticsNode> {
+        val thumbs = mutableListOf<SemanticsNode>()
+        fun collect(node: SemanticsNode) {
+            if (node.config.getOrNull(SemanticsActions.SetProgress)?.action != null) thumbs.add(node)
+            node.children.forEach(::collect)
+        }
+        collect(requireNotNull(tag("ce-source-range")))
+        assertEquals(2, thumbs.size)
+        return thumbs
+    }
+
+    @Test fun rapidUndoResetsTheRangePreviewAndAllowsTheSameGestureAgain() = runBlocking<Unit> {
+        val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
+        val state = mutableStateOf(base.copy(
+            original = base.original!!.copy(frames = 4_800, rangeStartFrame = 1_200, rangeEndFrame = 4_800),
+            documentRevision = 7, capabilities = ContinuousCapability.entries.toSet(),
+        ))
+        val actions = mutableListOf<ContinuousEditorAction>()
+        val scene = ImageComposeScene(1440, 1024, coroutineContext = coroutineContext) {
+            ContinuousEditor(state.value, actions::add, ContinuousEditorFixture::readout)
+        }
+        try {
+            suspend fun endThumb(expected: Float): SemanticsNode {
+                scene.settle()
+                val thumb = scene.rangeThumbs().single { it.config[SemanticsProperties.ProgressBarRangeInfo].range.start == .25f }
+                assertEquals(expected, thumb.config[SemanticsProperties.ProgressBarRangeInfo].current)
+                return thumb
+            }
+            val edit = ContinuousEditorAction.SetSourceRange(1_200, 3_600)
+            assertTrue(requireNotNull(endThumb(1f).config[SemanticsActions.SetProgress].action)(.75f))
+            endThumb(.75f)
+            // The edit and its Undo finished before Compose rendered revision 8.
+            state.value = state.value.copy(documentRevision = 9)
+            val restored = endThumb(1f)
+            assertEquals(listOf<ContinuousEditorAction>(edit), actions)
+            assertTrue(requireNotNull(restored.config[SemanticsActions.SetProgress].action)(.75f))
+            assertEquals(listOf<ContinuousEditorAction>(edit, edit), actions)
+            for (attempt in 1L..2L) {
+                endThumb(.75f)
+                state.value = state.value.copy(sourceRangeRejections = attempt, status = ContinuousStatus.NO_OUTPUT)
+                val retry = endThumb(1f)
+                assertTrue(requireNotNull(retry.config[SemanticsActions.SetProgress].action)(.75f))
+            }
+            assertEquals(List<ContinuousEditorAction>(4) { edit }, actions)
+        } finally { scene.close() }
+    }
+
+    @Test fun rapidSecondDragSurvivesTheFirstEditsReceiptBeforeRelease() = runBlocking<Unit> {
+        val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
+        val source = base.original!!.copy(frames = 4_800, rangeStartFrame = 0, rangeEndFrame = 4_800)
+        val state = mutableStateOf(base.copy(original = source, documentRevision = 5,
+            capabilities = ContinuousCapability.entries.toSet()))
+        val actions = mutableListOf<ContinuousEditorAction>()
+        val scene = ImageComposeScene(1440, 1024, coroutineContext = coroutineContext) {
+            ContinuousEditor(state.value, actions::add, ContinuousEditorFixture::readout)
+        }
+        try {
+            scene.settle()
+            val left = scene.rangeThumbs().single { it.config[SemanticsProperties.ProgressBarRangeInfo].current == 0f }
+            assertTrue(requireNotNull(left.config[SemanticsActions.SetProgress].action)(.25f))
+            scene.settle()
+            val bounds = requireNotNull(scene.tag("ce-source-range")).boundsInRoot
+            val right = Offset(bounds.right - 12f, bounds.center.y)
+            scene.drag(right, Offset(-100f, 0f)) {
+                assertEquals(1, actions.size)
+                state.value = state.value.copy(original = source.copy(rangeStartFrame = 1_200), documentRevision = 6)
+                scene.settle()
+            }
+            assertEquals(2, actions.size)
+            assertEquals(ContinuousEditorAction.SetSourceRange(1_200, 4_800), actions.first())
+            val moved = assertIs<ContinuousEditorAction.SetSourceRange>(actions.last())
+            assertEquals(1_200L, moved.startFrame)
+            assertTrue(moved.endFrame in 1_201L until 4_800L)
+        } finally { scene.close() }
+    }
+
     @Test fun adjustingOneThumbPreservesTheOtherExactFrameAndKeepsAtLeastOneFrame() = runBlocking<Unit> {
         val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
         val start = 20_000_001L
@@ -95,13 +171,7 @@ class ContinuousEditorTest {
             }
             try {
                 scene.settle()
-                val thumbs = mutableListOf<SemanticsNode>()
-                fun collect(node: SemanticsNode) {
-                    if (node.config.getOrNull(SemanticsActions.SetProgress)?.action != null) thumbs.add(node)
-                    node.children.forEach(::collect)
-                }
-                collect(requireNotNull(scene.tag("ce-source-range")))
-                assertEquals(2, thumbs.size)
+                val thumbs = scene.rangeThumbs()
                 val thumb = thumbs.single { (it.config[SemanticsProperties.ProgressBarRangeInfo].range.start == 0f) == left }
                 assertTrue(requireNotNull(thumb.config[SemanticsActions.SetProgress].action)(value))
                 assertEquals(listOf<ContinuousEditorAction>(expected), actions)
@@ -120,13 +190,8 @@ class ContinuousEditorTest {
         try {
             suspend fun change(from: Float, to: Float) {
                 scene.settle()
-                val handles = mutableListOf<SemanticsNode>()
-                fun collect(node: SemanticsNode) {
-                    if (node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.current == from) handles.add(node)
-                    node.children.forEach(::collect)
-                }
-                collect(requireNotNull(scene.tag("ce-source-range")))
-                assertTrue(requireNotNull(handles.single().config[SemanticsActions.SetProgress].action)(to))
+                val handle = scene.rangeThumbs().single { it.config[SemanticsProperties.ProgressBarRangeInfo].current == from }
+                assertTrue(requireNotNull(handle.config[SemanticsActions.SetProgress].action)(to))
             }
             change(0f, .5f)
             change(1f, .875f)
@@ -1981,12 +2046,13 @@ class ContinuousEditorTest {
         sendPointerEvent(PointerEventType.Release, center, type = PointerType.Mouse, buttons = PointerButtons(), button = PointerButton.Primary)
         settle()
     }
-    private suspend fun ImageComposeScene.drag(start: Offset, distance: Offset) {
+    private suspend fun ImageComposeScene.drag(start: Offset, distance: Offset, beforeRelease: suspend () -> Unit = {}) {
         sendPointerEvent(PointerEventType.Press, start, type = PointerType.Mouse, buttons = PointerButtons(isPrimaryPressed = true), button = PointerButton.Primary)
         repeat(5) { index ->
             sendPointerEvent(PointerEventType.Move, start + distance * ((index + 1) / 5f), type = PointerType.Mouse, buttons = PointerButtons(isPrimaryPressed = true))
             render(System.nanoTime()).close(); delay(15)
         }
+        beforeRelease()
         sendPointerEvent(PointerEventType.Release, start + distance, type = PointerType.Mouse, buttons = PointerButtons(), button = PointerButton.Primary)
         settle()
     }
