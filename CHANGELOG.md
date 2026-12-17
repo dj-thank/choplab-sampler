@@ -4,8 +4,10 @@
 
 The current build number and compatibility floor are in [gradle.properties](gradle.properties).
 
-- Preserve the untouched native frame when adjusting one CHOP range handle on a long recording.
-- Keep in-flight saves and exports alive across playback stops. Cancel only the selected export. On Mac, allow interrupted PAD placement to be retried before quitting.
+- Preserve the untouched native frame on long recordings and keep consecutive CHOP edits made before the first update arrives.
+- Keep in-flight saves and exports alive across playback stops. Cancel only the selected export. Keep a complete PAD performance available for retry if an individual sound fails to render.
+- Defer Back on Android during file output. Remove unused, empty picker documents when the provider confirms their size. Keep completed files if a later progress callback is cancelled.
+- Share stereo resampling weights and the pitch filters’ startup window. Compare both paths with independent reference reads on the same machine.
 - Keep silent mixer frames idle and use a binary search for the next clip boundary during offline export.
 - Run the unsigned iPad Simulator app on a separate Mac with a verified copy of the build. Give Android editor device tests an isolated workspace.
 - Validate Mac bundle identity and deployment target before installation. Review the December Homebrew libraries and pin the Mac and Windows media helper.
