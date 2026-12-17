@@ -32,6 +32,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import java.io.File
 import java.nio.ByteBuffer
@@ -47,7 +48,13 @@ import java.util.concurrent.TimeUnit
  */
 @RunWith(AndroidJUnit4::class)
 class NextEditorDeviceTest {
-    @get:Rule
+    @get:Rule(order = 0)
+    val isolatedWorkspace: ExternalResource = object : ExternalResource() {
+        override fun before() { NextSession.isolateDeviceTest = true }
+        override fun after() { NextSession.isolateDeviceTest = false }
+    }
+
+    @get:Rule(order = 1)
     val rule = createAndroidComposeRule<NextActivity>()
 
     @Test
@@ -56,7 +63,7 @@ class NextEditorDeviceTest {
         val studio = session.backend.studio
         val before = studio.document.value
 
-        val file = File(rule.activity.cacheDir, "next-device-test.wav").apply { writeBytes(stereoWav(4_800)) }
+        val file = File(session.backend.assets.directory.parent.parent.toFile(), "next-device-test.wav").apply { writeBytes(stereoWav(4_800)) }
         val location = session.documents.opened(Uri.fromFile(file))
         val project = EditorTrace(session).use { trace ->
             val started = runBlocking { studio.dispatch(Action.Import(location)) }
@@ -71,7 +78,7 @@ class NextEditorDeviceTest {
         assertEquals(4_800L, project.asset(source.assetHash).frames)
 
         runBlocking { session.backend.flushAutosave() }
-        val autosave = File(rule.activity.filesDir, "next-v10/autosave")
+        val autosave = session.backend.assets.directory.parent.resolve("autosave").toFile()
         assertTrue("No autosave in $autosave", autosave.listFiles().orEmpty().any { it.name.startsWith("autosave.") })
 
         // Exercise both adjustable thumbs through AndroidX's runtime, including Undo.
@@ -80,10 +87,13 @@ class NextEditorDeviceTest {
         val range = hasTestTag("ce-source-range")
         rule.waitUntil(10_000) { rule.onAllNodes(range).fetchSemanticsNodes().isNotEmpty() }
         rule.onNode(range).performScrollTo()
-        fun adjust(current: Float, limits: ClosedFloatingPointRange<Float>, next: Float) {
-            val thumb = hasAnyAncestor(range) and hasProgressBarRangeInfo(ProgressBarRangeInfo(current, limits, 0))
+        fun awaitThumb(current: Float, limits: ClosedFloatingPointRange<Float>): androidx.compose.ui.test.SemanticsMatcher {
+            val thumb = hasAnyAncestor(range) and isEnabled() and hasProgressBarRangeInfo(ProgressBarRangeInfo(current, limits, 0))
             rule.waitUntil(10_000) { rule.onAllNodes(thumb, useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
-            rule.onNode(thumb, useUnmergedTree = true).performSemanticsAction(SemanticsActions.SetProgress) {
+            return thumb
+        }
+        fun adjust(current: Float, limits: ClosedFloatingPointRange<Float>, next: Float) {
+            rule.onNode(awaitThumb(current, limits), useUnmergedTree = true).performSemanticsAction(SemanticsActions.SetProgress) {
                 assertTrue("The range thumb refused a new value", it(next))
             }
         }
@@ -99,14 +109,18 @@ class NextEditorDeviceTest {
         waitForRange(1_200, 3_600)
         assertTrue(runBlocking { studio.dispatch(Action.Undo) }.accepted)
         waitForRange(1_200, 4_800)
+        awaitThumb(1f, .25f..1f)
         assertTrue(runBlocking { studio.dispatch(Action.Undo) }.accepted)
         waitForRange(0, 4_800)
+        awaitThumb(0f, 0f..1f)
+        awaitThumb(1f, 0f..1f)
         assertEquals(project, studio.document.value.project)
 
-        // Leave the developer's NEXT document as it was.
+        // Exercise Undo even though the test profile is disposable.
         val undone = runBlocking { studio.dispatch(Action.Undo) }
         assertTrue("Undo was refused: $undone", undone.accepted)
         rule.waitUntil(10_000) { studio.document.value.project == before.project }
+        runBlocking { session.backend.flushAutosave() }
         file.delete()
     }
 
@@ -124,7 +138,7 @@ class NextEditorDeviceTest {
             rule.onNodeWithTag("ce-add-drums").performScrollTo().performClick()
             trace.waitUntil("The kit chooser did not open", 10_000) { rule.onAllNodesWithTag("ce-kit-dusty-jazz").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithTag("ce-kit-dusty-jazz").performClick()
-            // A developer's own sounds on BANK B are replaced only after this explicit answer; Undo restores them below.
+            // Confirm replacement only in the isolated test profile.
             trace.waitUntil("The kit was neither asked about nor installed") {
                 rule.onAllNodesWithTag("ce-kit-question").fetchSemanticsNodes().isNotEmpty() || studio.document.value.revision != before.revision
             }
@@ -141,6 +155,7 @@ class NextEditorDeviceTest {
         val undone = runBlocking { studio.dispatch(Action.Undo) }
         assertTrue("Undo was refused: $undone", undone.accepted)
         rule.waitUntil(10_000) { studio.document.value.project == before.project }
+        runBlocking { session.backend.flushAutosave() }
     }
 
     private fun startedSession(): NextSession {
@@ -150,6 +165,9 @@ class NextEditorDeviceTest {
         assertTrue("NEXT did not start: $startup", startup is NextViewModel.Startup.Ready)
         rule.waitUntil(30_000) { rule.onAllNodesWithTag("next-editor").fetchSemanticsNodes().isNotEmpty() }
         val session = (startup as NextViewModel.Startup.Ready).session
+        val root = session.backend.assets.directory.parent.parent.toFile().canonicalFile
+        assertEquals(rule.activity.cacheDir.canonicalFile, root.parentFile)
+        assertTrue("Refusing to edit a regular profile", root.name.startsWith("next-device-test-"))
         rule.waitUntil(10_000) { !session.quickStart.state.value.loading }
         if (session.quickStart.state.value.open) {
             rule.onNodeWithTag("next-help-close").performClick()

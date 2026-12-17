@@ -38,11 +38,14 @@ import java.util.Locale
  */
 class NextSession private constructor(
     private val context: Context,
+    private val testRoot: File?,
     val backend: EditorBackend,
     val documents: AndroidDocuments,
     val pickers: DocumentPickers<Uri>,
     private val scope: CoroutineScope,
 ) {
+    private val dataRoot = testRoot ?: context.filesDir
+    private val cacheRoot = testRoot ?: context.cacheDir
     private val hostMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     /** Localized host messages (for example "too long") that the core's typed notices cannot carry. */
     val messages: SharedFlow<String> = hostMessages.asSharedFlow()
@@ -51,7 +54,7 @@ class NextSession private constructor(
     /** The microphone permission screen and voice takes; also declared before the presenter. */
     val microphone = MicrophonePermission({ context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED })
     private val hasMicrophone = context.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
-    private val voice = VoiceTakes(backend.assets, File(context.cacheDir, "next-voice").toPath()) { AndroidMicInput.open(context) }
+    private val voice = VoiceTakes(backend.assets, File(cacheRoot, "next-voice").toPath()) { AndroidMicInput.open(context) }
     private val speechPreview = SourceVocalPreview(backend, scope)
     private val pitchRenderer = backend.pitchRenderer()
     private val stretchRenderer = backend.stretchRenderer()
@@ -79,7 +82,7 @@ class NextSession private constructor(
     fun reopenOutput() { backend.engine.reattach() }
     /** The editor is hidden: hand the output device back so nothing keeps rendering silence. */
     fun releaseOutput() { backend.engine.releaseOutput() }
-    /** Stops the song and the original. Unlike the Stop button it leaves an edit, import, save or export running. */
+    /** Stops the song and the original while retaining active edits and file operations. */
     suspend fun stopSound() {
         inception.stop()
         presenter.cancelFourStemPreparation()
@@ -118,6 +121,8 @@ class NextSession private constructor(
                 finally { backend.shutdown(flush = !closedWithoutAutosave) }
             }
             scope.cancel()
+            // Each instrumented activity owns a fresh cache directory, never a production path.
+            if (testRoot != null) withContext(Dispatchers.IO + NonCancellable) { testRoot.deleteRecursively() }
         }
     }
 
@@ -155,7 +160,7 @@ class NextSession private constructor(
                 backend.renderVocalComp(project, draft, name)
         }
         override val fourStems = FourStemFactory {
-            backend.createFourStemWorker(OnnxFourStemFactory(FourStemModelStore(File(context.filesDir, "next-four-stem-model").toPath()))) {
+            backend.createFourStemWorker(OnnxFourStemFactory(FourStemModelStore(File(dataRoot, "next-four-stem-model").toPath()))) {
                 try {
                     val info = ActivityManager.MemoryInfo()
                     context.getSystemService(ActivityManager::class.java).getMemoryInfo(info)
@@ -167,7 +172,7 @@ class NextSession private constructor(
         override val vocalGuide: VocalGuidePort = object : VocalGuidePort {
             override val preview = speechPreview
             override fun createSynthesis(): com.choplab.core.ai.VocalSynthesisPort = VocalTtsService(
-                AndroidTtsProvider(context), TtsCache(File(context.cacheDir, "next-tts-cache").toPath()), backend.assets)
+                AndroidTtsProvider(context), TtsCache(File(cacheRoot, "next-tts-cache").toPath()), backend.assets)
         }
         override val onlineSource = AndroidOnlineSourceHost(context, documents)
         override val vocalPractice = object : VocalPracticePort {
@@ -301,16 +306,21 @@ class NextSession private constructor(
     }
 
     companion object {
+        /** Set by the outer instrumentation rule before launching the activity. No external path is accepted. */
+        @Volatile internal var isolateDeviceTest = false
+
         /** Blocking: recovers the autosave and starts the output. Call off the main thread. */
         fun open(context: Context): NextSession {
             val app = context.applicationContext
+            val testRoot = if (com.choplab.sampler.BuildConfig.DEBUG && isolateDeviceTest)
+                java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(), "next-device-test-").toFile() else null
             val documents = AndroidDocuments(app.contentResolver)
-            val decoder = AndroidOriginalAudioDecoder(File(app.cacheDir, "next-decoded").toPath())
-            val files = StreamFileServices(documents, File(app.cacheDir, "next-io").toPath(), originalDecoder = decoder)
-            val backend = EditorBackend.create(File(app.filesDir, "next-v10").toPath(),
+            val decoder = AndroidOriginalAudioDecoder(File(testRoot ?: app.cacheDir, "next-decoded").toPath())
+            val files = StreamFileServices(documents, File(testRoot ?: app.cacheDir, "next-io").toPath(), originalDecoder = decoder)
+            val backend = EditorBackend.create(File(testRoot ?: app.filesDir, "next-v10").toPath(),
                 engine = { compiler -> StreamingEnginePort(compiler, { AndroidAudioSink.open() }) },
                 files = files::create, decoder = decoder)
-            return NextSession(app, backend, documents, DocumentPickers(), CoroutineScope(SupervisorJob() + Dispatchers.Default))
+            return NextSession(app, testRoot, backend, documents, DocumentPickers(), CoroutineScope(SupervisorJob() + Dispatchers.Default))
         }
     }
 }
