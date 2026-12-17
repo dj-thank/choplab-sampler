@@ -394,6 +394,28 @@ class ContinuousEditorPresenterTest {
         } finally { closed.complete(null); h.saveGate?.complete(Unit); h.close() }
     }
 
+    @Test fun stoppingDuringSaveBeforeNewProjectSilencesTheSongWithoutCancellingTheSave() = runBlocking<Unit> {
+        val h = Harness()
+        try {
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlacePad(0, null, 0)))
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlaySong))
+            assertTrue(h.engine.transport.playing)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.NewProject))
+            val revision = h.studio.document.value.revision
+            h.saveGate = CompletableDeferred()
+            h.presenter.onAction(ContinuousEditorAction.ConfirmNewProject(true, revision))
+            h.until { it.status == ContinuousStatus.SAVING }
+            val job = assertNotNull(h.studio.work.value.jobId)
+            h.presenter.onAction(ContinuousEditorAction.StopAll)
+            withTimeout(5_000) { while (h.engine.transport.playing) delay(5) }
+            assertEquals(job, h.studio.work.value.jobId)
+            assertEquals(Operation.SAVE, h.studio.work.value.operation)
+            h.saveGate!!.complete(Unit)
+            h.until { it.newProjectRevision == null && it.original == null }
+            assertEquals(1, h.saveCount)
+        } finally { h.saveGate?.complete(Unit); h.close() }
+    }
+
     @Test fun stoppingPlaybackProtectsTheExportUntilAnExplicitMatchingCancel() = runBlocking<Unit> {
         val h = Harness()
         try {
@@ -2642,7 +2664,12 @@ class ContinuousEditorPresenterTest {
     }
 
     @Test fun aRefusedPadPassSurvivesQuitCancellationAndRetriesOnceWithOneUndo() = runBlocking<Unit> {
-        val h = Harness()
+        val revealed = mutableListOf<Location>()
+        val h = Harness(decoratePorts = { base -> object : ContinuousEditorPorts by base {
+            override val outputRevealAvailable = true
+            override fun outputDisplayName(location: Location) = "current.choplab"
+            override suspend fun revealOutput(location: Location): Boolean { revealed += location; return true }
+        } })
         try {
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlacePad(1, null, 0)))
             h.until { it.permits(ContinuousCapability.RECORD_HITS) }
@@ -2661,6 +2688,11 @@ class ContinuousEditorPresenterTest {
             }
             assertFalse(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
             assertEquals(before, h.studio.document.value)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.SaveProject))
+            h.until { it.completedOutputName == "current.choplab" && it.pendingPadPass }
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RevealCompletedOutput))
+            assertEquals(listOf(Location("save")), revealed)
+            assertTrue(h.presenter.state.value.pendingPadPass)
             h.engine.refuses = { false }
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
             val result = h.until { !it.pendingRecording && it.clips.size == 2 }
@@ -2673,6 +2705,14 @@ class ContinuousEditorPresenterTest {
     }
 
     @Test fun quitPreservesTheWholePassWhenOnlyOnePadCannotRender() = runBlocking<Unit> {
+        checkPartiallyRenderedPass(quit = true)
+    }
+
+    @Test fun stopPreservesTheWholePassWhenOnlyOnePadCannotRender() = runBlocking<Unit> {
+        checkPartiallyRenderedPass(quit = false)
+    }
+
+    private suspend fun checkPartiallyRenderedPass(quit: Boolean) {
         val h = Harness(render = true) { p -> p.copy(pads = p.pads.map { if (it.id == 0) it.copy(pitchSemitones = 12.0) else it }.frozen()) }
         try {
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlacePad(1, null, 0)))
@@ -2683,10 +2723,15 @@ class ContinuousEditorPresenterTest {
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.CaptureHit(0, 1_920)))
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.CaptureHit(1, 25_920)))
             h.ports.renderFails = true
-            assertEquals(ContinuousEditorPresenter.QuitReadiness.RECORDING_UNSAVED, h.presenter.prepareForQuit())
-            h.presenter.cancelClose()
+            if (quit) {
+                assertEquals(ContinuousEditorPresenter.QuitReadiness.RECORDING_UNSAVED, h.presenter.prepareForQuit())
+                h.presenter.cancelClose()
+            } else assertFalse(h.presenter.dispatch(ContinuousEditorAction.StopHits))
             h.until { it.pendingPadPass }
             assertEquals(before, h.studio.document.value)
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
+            assertEquals(before, h.studio.document.value, "Retry must not silently keep only the renderable PAD")
+            h.until { it.pendingPadPass }
             h.ports.renderFails = false
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
             h.until { !it.pendingRecording && it.clips.size == 3 }

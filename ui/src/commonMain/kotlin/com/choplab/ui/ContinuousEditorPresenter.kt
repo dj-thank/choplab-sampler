@@ -605,9 +605,9 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         action == ContinuousEditorAction.StopVoice || action == ContinuousEditorAction.DiscardVoice || action == ContinuousEditorAction.DiscardHits || action == ContinuousEditorAction.StopHits || action == ContinuousEditorAction.CancelLoopOverdub ||
         action == ContinuousEditorAction.StopAll || action == ContinuousEditorAction.StopSong || action == ContinuousEditorAction.PauseSong
     private suspend fun interrupt(action: ContinuousEditorAction) {
-        // A platform picker owns the serialized action while its window remains open. Stop the two audible
-        // transports now; the queued StopAll will reconcile the rest when the picker returns. Keep the picker.
-        if (action == ContinuousEditorAction.StopAll && platformPickerOpen) {
+        // A picker and the save before switching projects can both hold the edit lock.
+        // Silence the transports now. Let the queued action reconcile the rest later.
+        if (action == ContinuousEditorAction.StopAll && (platformPickerOpen || studio.work.value.operation == Operation.SAVE)) {
             val songStopped = studio.dispatch(Action.Stop).accepted
             val sourceStopped = !ports.originalAvailable || ports.stopOriginal()
             view.update { it.copy(playingPads = if (songStopped) emptySet() else it.playingPads,
@@ -714,7 +714,8 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         // until it can be placed or the user explicitly discards the pass.
         if (view.value.pendingRecording?.pass != null) when (action) {
             ContinuousEditorAction.RetryRecordingSave, ContinuousEditorAction.DiscardPendingRecording,
-            ContinuousEditorAction.SaveProject, ContinuousEditorAction.StopAll, ContinuousEditorAction.StopOriginal,
+            ContinuousEditorAction.SaveProject, ContinuousEditorAction.RevealCompletedOutput,
+            ContinuousEditorAction.StopAll, ContinuousEditorAction.StopOriginal,
             ContinuousEditorAction.StopSong, ContinuousEditorAction.PauseSong, ContinuousEditorAction.StopHits,
             is ContinuousEditorAction.ReleasePad, is ContinuousEditorAction.EndHit, is ContinuousEditorAction.DropHit,
             is ContinuousEditorAction.Navigate, is ContinuousEditorAction.ResizePanes, is ContinuousEditorAction.CopyDiagnostics -> Unit
@@ -2569,7 +2570,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         // The song's end or a pause can end a pass outside any action: whatever goes wrong is reported, never thrown.
         return try {
             val project = studio.document.value.project
-            // A transformed PAD that cannot be rendered leaves out its own hits, not the whole pass.
+            // Keep the complete pass on any render failure. Song capacity is handled separately below.
             val rendered = renderTransformed(project, recording.played.filterNot { it.performed }.map { it.padId })
             val performances = mutableMapOf<ContinuousHit, Asset>()
             var resident = (ProgramCompiler.residentBudgetBytes(project) / 8) + rendered.values.sumOf { it.frames }
@@ -2592,32 +2593,29 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 performances[hit] = asset
                 if (project.assets.none { it.hash == asset.hash } && performances.values.count { it.hash == asset.hash } == 1) resident += asset.frames
             }
-            val refused = refusal
-            val playable = recording.played.filter {
-                if (it.performed) it in performances else !ContinuousClipEdits.transformed(project.pads[it.padId]) || it.padId in rendered
-            }.sortedBy { it.timelineFrame }
+            if (recording.played.any {
+                if (it.performed) it !in performances else ContinuousClipEdits.transformed(project.pads[it.padId]) && it.padId !in rendered
+            }) return report(refusal ?: ContinuousStatus.PLACE_FAILED, false)
+            val playable = recording.played.sortedBy { it.timelineFrame }
             fun plan(count: Int) = try {
                 ContinuousClipEdits.intent(project, ContinuousEditorAction.PlaceHits(playable.take(count)), ::freshId, rendered, pass.grid, performances)
             } catch (_: ContinuousClipEdits.SongFull) { null }
             // What the song cannot take is left out from the end: the longest start of the pass that fits goes on.
             var fits = 0
-            var intent: Intent.SetArrangement? = null
-            if (playable.isNotEmpty()) {
-                intent = plan(playable.size)
-                if (intent != null) fits = playable.size else {
-                    var tooMany = playable.size
-                    while (tooMany - fits > 1) {
-                        val middle = (fits + tooMany) / 2
-                        plan(middle)?.let { intent = it; fits = middle } ?: run { tooMany = middle }
-                    }
+            var intent = plan(playable.size)
+            if (intent != null) fits = playable.size else {
+                var tooMany = playable.size
+                while (tooMany - fits > 1) {
+                    val middle = (fits + tooMany) / 2
+                    plan(middle)?.let { intent = it; fits = middle } ?: run { tooMany = middle }
                 }
             }
             val placed = intent
             when {
-                placed == null -> report(if (playable.isEmpty()) refused ?: ContinuousStatus.PLACE_FAILED else ContinuousStatus.SONG_FULL, false)
+                placed == null -> report(ContinuousStatus.SONG_FULL, false)
                 // A quit dialog would hide a partial result. Keep the entire pass
                 // for a visible retry or discard instead of accepting a silent loss.
-                closingRequested && fits < recording.played.size -> report(refused ?: ContinuousStatus.SONG_FULL, false)
+                closingRequested && fits < recording.played.size -> report(ContinuousStatus.SONG_FULL, false)
                 // Played where the same sounds already start: nothing to add, and no Undo to promise.
                 placed.clips == project.clips -> report(ContinuousStatus.HITS_UNCHANGED, true)
                 // Added as a take is, so a stop pressed meanwhile cannot cancel it.

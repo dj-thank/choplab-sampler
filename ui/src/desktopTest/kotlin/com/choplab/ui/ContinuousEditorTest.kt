@@ -109,6 +109,38 @@ class ContinuousEditorTest {
         }
     }
 
+    @Test fun changingBothRangeThumbsBeforeThePresenterRepliesKeepsEachEdit() = runBlocking<Unit> {
+        val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
+        val state = base.copy(original = base.original!!.copy(frames = 4_800, rangeStartFrame = 0, rangeEndFrame = 4_800),
+            capabilities = ContinuousCapability.entries.toSet())
+        val actions = mutableListOf<ContinuousEditorAction>()
+        val scene = ImageComposeScene(1440, 1024, coroutineContext = coroutineContext) {
+            ContinuousEditor(state, actions::add, ContinuousEditorFixture::readout)
+        }
+        try {
+            suspend fun change(from: Float, to: Float) {
+                scene.settle()
+                val handles = mutableListOf<SemanticsNode>()
+                fun collect(node: SemanticsNode) {
+                    if (node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.current == from) handles.add(node)
+                    node.children.forEach(::collect)
+                }
+                collect(requireNotNull(scene.tag("ce-source-range")))
+                assertTrue(requireNotNull(handles.single().config[SemanticsActions.SetProgress].action)(to))
+            }
+            change(0f, .5f)
+            change(1f, .875f)
+            change(.5f, 0f)
+            change(.875f, 1f)
+            assertEquals(listOf<ContinuousEditorAction>(
+                ContinuousEditorAction.SetSourceRange(2400, 4800),
+                ContinuousEditorAction.SetSourceRange(2400, 4200),
+                ContinuousEditorAction.SetSourceRange(0, 4200),
+                ContinuousEditorAction.SetSourceRange(0, 4800),
+            ), actions)
+        } finally { scene.close() }
+    }
+
     @Test fun preciseSourceRangeRejectsInvalidInputAndAppliesExactNativeFramesOnce() = runBlocking<Unit> {
         val actions = mutableListOf<ContinuousEditorAction>()
         val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)

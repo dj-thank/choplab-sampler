@@ -678,7 +678,13 @@ import kotlin.math.roundToLong
         // A drag previews locally and commits one range edit (one Undo step) when released. The preview
         // stays until the committed range arrives, or is dropped if the edit fails.
         var pending by remember(original?.id, original?.rangeStartFrame, original?.rangeEndFrame) { mutableStateOf<ClosedFloatingPointRange<Float>?>(null) }
-        LaunchedEffect(state.status) { if (state.status == ContinuousStatus.FAILED) pending = null }
+        var submitted by remember(original?.id, initialStart, initialEnd) { mutableStateOf(initialStart to initialEnd) }
+        LaunchedEffect(state.status) {
+            if (state.status == ContinuousStatus.FAILED) {
+                pending = null
+                submitted = initialStart to initialEnd
+            }
+        }
         val (start, end) = pending?.let(::framesOf) ?: (initialStart to initialEnd)
         val rangeLabel = stringResource(Res.string.ce_a11y_source_range)
         val startLabel = stringResource(Res.string.ce_a11y_source_start)
@@ -694,16 +700,21 @@ import kotlin.math.roundToLong
         EditorRangeSlider(pending ?: initialRange, { value ->
             // Pointer drags may convert both thumbs through pixels. Only one thumb
             // moves per gesture, so ignore a rounding delta on the stationary thumb.
-            val startDelta = kotlin.math.abs(value.start - initialRange.start)
-            val endDelta = kotlin.math.abs(value.endInclusive - initialRange.endInclusive)
-            pending = if (startDelta > endDelta) value.start.coerceAtMost(initialRange.endInclusive)..initialRange.endInclusive
-                else initialRange.start..value.endInclusive.coerceAtLeast(initialRange.start)
+            val prior = pending ?: initialRange
+            val startDelta = kotlin.math.abs(value.start - prior.start)
+            val endDelta = kotlin.math.abs(value.endInclusive - prior.endInclusive)
+            pending = if (startDelta > endDelta) value.start.coerceAtMost(prior.endInclusive)..prior.endInclusive
+                else prior.start..value.endInclusive.coerceAtLeast(prior.start)
         },
             Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ce-source-range").semantics { contentDescription = rangeLabel; stateDescription = rangeState }, enabled = rangeEnabled,
             onValueChangeFinished = {
-                pending?.let(::framesOf)?.let { (a, b) ->
-                    if (a == initialStart && b == initialEnd) pending = null
-                    else onAction(ContinuousEditorAction.SetSourceRange(a, b))
+                pending?.let(::framesOf)?.let { selection ->
+                    // The presenter can still be preparing the previous edit. Keep
+                    // both changes if a second gesture arrives before its receipt.
+                    if (selection != submitted) {
+                        submitted = selection
+                        onAction(ContinuousEditorAction.SetSourceRange(selection.first, selection.second))
+                    } else if (selection == (initialStart to initialEnd)) pending = null
                 }
             },
             colors = rangeColors, startInteractionSource = startInteraction, endInteractionSource = endInteraction,
