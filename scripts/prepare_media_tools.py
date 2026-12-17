@@ -1,6 +1,6 @@
 """Prepare pinned public Windows import tools, with upstream checksums and notices."""
 from pathlib import Path
-import hashlib, http.client, json, shutil, time, urllib.error, urllib.request, zipfile, argparse
+import hashlib, http.client, json, shutil, tempfile, time, urllib.error, urllib.request, zipfile, argparse
 try:
     from scripts import windows_audio_runtime
 except ModuleNotFoundError:
@@ -32,20 +32,28 @@ def fetch(url, timeout=30, opener=urllib.request.urlopen, **retry):
     return retrying(read, **retry)
 
 
-def download(url, target, opener=urllib.request.urlopen, **retry):
-    """Streams to a sibling .part file, so an interrupted download never looks complete."""
-    if target.exists():
+def download(url, target, opener=urllib.request.urlopen, *, expected_sha256=None, **retry):
+    """Validate pinned downloads before atomically replacing a stale generated file."""
+    if target.is_symlink():
+        raise ValueError("Refusing a symlink in the generated tool directory")
+    if target.is_file() and (expected_sha256 is None or digest(target) == expected_sha256):
         return
-    partial = target.with_name(target.name + ".part")
 
     def attempt():
+        partial = None
         try:
-            with opener(url, timeout=60) as response, partial.open("wb") as output:
+            with opener(url, timeout=60) as response, tempfile.NamedTemporaryFile(
+                    dir=target.parent, prefix=target.name + ".", suffix=".part", delete=False) as output:
+                partial = Path(output.name)
                 shutil.copyfileobj(response, output)
+            if expected_sha256 is not None and digest(partial) != expected_sha256:
+                raise ValueError(f"{target.name} checksum mismatch")
             partial.replace(target)
         finally:
-            partial.unlink(missing_ok=True)
+            if partial is not None:
+                partial.unlink(missing_ok=True)
     retrying(attempt, **retry)
+
 
 def digest(path):
     h=hashlib.sha256()
@@ -54,7 +62,8 @@ def digest(path):
     return h.hexdigest()
 
 QUICKJS_PIN = json.loads((Path(__file__).resolve().parents[1] / "config/windows-quickjs.json").read_text(encoding="utf-8"))
-TOOL_VERSIONS = {"ytDlp": "2026.08.19", "ffmpeg": "8.1.2", "quickjs": QUICKJS_PIN["version"]}
+YTDLP_SHA256 = "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6"
+TOOL_VERSIONS = {"ytDlp": "2026.12.12", "ffmpeg": "8.1.2", "quickjs": QUICKJS_PIN["version"]}
 REQUIRED_FILES = {"yt-dlp.exe", "ffmpeg.exe", "ffprobe.exe", "qjs.exe", "yt-dlp-LICENSE.txt", "FFmpeg-LICENSE.txt", "QuickJS-LICENSE.txt"}
 
 
@@ -73,6 +82,7 @@ def cache_valid(out, audio_profile=None):
         audio_files = windows_audio_runtime.pinned_files(audio_profile) if audio_profile else {}
         audio_hash = windows_audio_runtime.inputs_hash(audio_profile) if audio_profile else None
         return (all(prior.get(key) == value for key, value in TOOL_VERSIONS.items())
+                and hashes.get("yt-dlp.exe") == YTDLP_SHA256
                 and prior.get("quickjsSource") == QUICKJS_PIN
                 and prior.get("ffmpegAudioInputsSha256") == audio_hash
                 and all((out / name).is_file() and not (out / name).is_symlink()
@@ -100,11 +110,9 @@ def main():
         prior = json.loads(manifest.read_text())
         if bool(prior.get("ffmpegAudioInputsSha256")) != bool(audio_profile):
             raise ValueError("Use a separate generated tool directory when switching FFmpeg variants")
-    release="https://github.com/yt-dlp/yt-dlp/releases/download/2026.08.19/"
-    sums=fetch(release+"SHA2-256SUMS").decode("utf-8")
-    expected=next(line.split()[0] for line in sums.splitlines() if line.split()[-1].lstrip("*")=="yt-dlp.exe")
-    download(release+"yt-dlp.exe",out/"yt-dlp.exe")
-    if digest(out/"yt-dlp.exe")!=expected:raise ValueError("yt-dlp checksum mismatch")
+    version = TOOL_VERSIONS["ytDlp"]
+    release = f"https://github.com/yt-dlp/yt-dlp/releases/download/{version}/"
+    download(release + "yt-dlp.exe", out / "yt-dlp.exe", expected_sha256=YTDLP_SHA256)
     # Never copy ambient PATH tools: notices and hashes describe these exact upstream versions.
     if audio_profile:
         for name in audio_files:
@@ -113,9 +121,9 @@ def main():
             shutil.copyfile(args.ffmpeg_audio_runtime / name, target)
     else:
         url="https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-8.1.2-essentials_build.zip"
-        archive=out/"ffmpeg-package.zip";download(url,archive)
-        expected_ff=fetch(url+".sha256").decode().split()[0]
-        if digest(archive)!=expected_ff:raise ValueError("FFmpeg checksum mismatch")
+        archive = out / "ffmpeg-package.zip"
+        expected_ff = fetch(url + ".sha256").decode().split()[0]
+        download(url, archive, expected_sha256=expected_ff)
         with zipfile.ZipFile(archive) as z:
             for leaf in ["ffmpeg.exe","ffprobe.exe","LICENSE"]:
                 candidates=[n for n in z.namelist() if n.endswith("/"+leaf)]
@@ -124,9 +132,9 @@ def main():
                 with z.open(candidates[0]) as source,target.open("wb") as dest:shutil.copyfileobj(source,dest)
         archive.unlink()
     for pin in (QUICKJS_PIN["windows"], QUICKJS_PIN["license"]):
-        download(pin["url"], out / pin["filename"])
+        download(pin["url"], out / pin["filename"], expected_sha256=pin["sha256"])
     if not quickjs_valid(out):raise ValueError("QuickJS upstream binary/license identity mismatch")
-    download("https://raw.githubusercontent.com/yt-dlp/yt-dlp/2026.08.19/LICENSE",out/"yt-dlp-LICENSE.txt")
+    download(f"https://raw.githubusercontent.com/yt-dlp/yt-dlp/{version}/LICENSE", out / "yt-dlp-LICENSE.txt")
     # This directory is generated by this tool; remove only the previous known
     # Node payload after the replacement and its notice have been verified.
     for name in ("node.exe", "Node-LICENSE.txt", "node-package.zip"):

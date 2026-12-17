@@ -20,6 +20,7 @@ class MediaToolsCacheTest(unittest.TestCase):
                     'license': {'filename': 'QuickJS-LICENSE.txt', 'bytes': len(b'QuickJS-LICENSE.txt'), 'sha256': digest(self.root/'QuickJS-LICENSE.txt')}}
         self.addCleanup(patch.stopall)
         patch('scripts.prepare_media_tools.QUICKJS_PIN', self.pin).start()
+        patch('scripts.prepare_media_tools.YTDLP_SHA256', digest(self.root / 'yt-dlp.exe')).start()
         self.manifest = dict(TOOL_VERSIONS, quickjsSource=self.pin, sha256={name: digest(self.root/name) for name in REQUIRED_FILES})
         self.write()
 
@@ -48,6 +49,14 @@ class MediaToolsCacheTest(unittest.TestCase):
         self.manifest['sha256']['qjs.exe'] = digest(self.root/'qjs.exe')
         self.write()
         self.assertFalse(cache_valid(self.root))
+
+    def test_local_manifest_cannot_replace_the_pinned_yt_dlp_digest(self):
+        target = self.root / 'yt-dlp.exe'
+        target.write_bytes(b'changed')
+        self.manifest['sha256'][target.name] = digest(target)
+        self.write()
+        self.assertFalse(cache_valid(self.root))
+
     def test_missing_license_fails(self):
         (self.root/'QuickJS-LICENSE.txt').unlink()
         self.assertFalse(cache_valid(self.root))
@@ -77,6 +86,22 @@ class MediaToolsDownloadRetryTest(unittest.TestCase):
     @staticmethod
     def http(code):
         return urllib.error.HTTPError('https://example.invalid/tool.zip', code, 'status', {}, None)
+
+    def test_mismatched_download_never_destroys_previous_bytes_and_repair_is_cached(self):
+        target = self.root / 'tool.exe'
+        target.write_bytes(b'current')
+        expected = digest(target)
+        target.write_bytes(b'old')
+        opener = self.opener(b'broken', b'current')
+        with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+            download('https://example.invalid/tool.exe', target, opener=opener, expected_sha256=expected)
+        self.assertEqual(b'old', target.read_bytes())
+        self.assertEqual([target], list(self.root.iterdir()))
+        for _ in range(2):
+            download('https://example.invalid/tool.exe', target, opener=opener, expected_sha256=expected)
+        self.assertEqual(b'current', target.read_bytes())
+        self.assertEqual(2, len(opener.calls))
+        self.assertEqual([target], list(self.root.iterdir()))
 
     def test_transient_answers_are_retried_with_growing_waits(self):
         opener = self.opener(self.http(503), urllib.error.URLError('reset'), b'tool bytes')

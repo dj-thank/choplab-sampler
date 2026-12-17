@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run pinned yt-dlp's real QuickJS/EJS bridge without a network or media provider.
 
-Use an isolated environment with yt-dlp[default]==2026.8.19. On Windows pass
+Use an isolated environment with yt-dlp[default]==2026.12.12. On Windows pass
 the qjs.exe from the final app image, and retain the JSON receipt with that ZIP.
 The synthetic functions below are our own fixtures, not a provider's player.
 """
@@ -40,7 +40,7 @@ def main() -> None:
     from yt_dlp.extractor.youtube.jsc.provider import JsChallengeRequest, JsChallengeType, NChallengeInput, SigChallengeInput
     from yt_dlp.version import __version__
 
-    if __version__ != "2026.08.19":
+    if __version__ != "2026.12.12":
         raise ValueError("Fixture must use the packaged yt-dlp version")
     qjs = args.qjs.resolve(strict=True)
     if platform.system() == "Windows":
