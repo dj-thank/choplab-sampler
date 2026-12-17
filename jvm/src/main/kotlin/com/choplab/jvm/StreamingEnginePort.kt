@@ -102,7 +102,12 @@ open class StreamingEnginePort(
     private val blockFrames: Int = 256,
     private val acknowledgementMillis: Long = 1_000,
 ) : EnginePort, AutoCloseable {
-    private data class EngineView(val engine: EngineCore, val offset: Long) { val identity = Any() }
+    private class EngineView(val engine: EngineCore, val offset: Long) {
+        val identity = Any()
+        // Captured before the owner can render. A replacement engine starts with
+        // the last accepted monitor levels, including mute, and no active voices.
+        val initial = EngineSnapshot().also { check(engine.readout.copyInto(it)) }
+    }
     /** Reader-local buffers never keep the replaced engine or its PCM alive. */
     private class TransportReadout {
         var identity: Any? = null
@@ -285,9 +290,9 @@ open class StreamingEnginePort(
         }
     }
 
-    override fun snapshot(): TransportState {
+    /** For UI/control reads only. Neither a failed copy nor a previous output may supply a field. */
+    private fun completedReadout(current: EngineView? = engineView): EngineSnapshot {
         val local = transportSnapshots.get()
-        val current = engineView
         if (local.identity !== current?.identity) {
             local.identity = current?.identity
             local.completed = EngineSnapshot()
@@ -295,16 +300,21 @@ open class StreamingEnginePort(
         // A bounded live read may collide with the next render publication. Its target can then be stale or
         // partially copied, including a missing count-in cue immediately after APPLIED. Use the completed
         // acknowledgement from this engine instead; never retry/spin on the audio owner or borrow a lost route's cue.
-        val snapshot = if (current?.engine?.readout?.copyInto(local.candidate) == true) {
+        return if (current?.engine?.readout?.copyInto(local.candidate) == true) {
             val previous = local.completed
             local.completed = local.candidate
             local.candidate = previous
             local.completed
         } else {
-            val acknowledged = acknowledgedReadout?.takeIf { it.generation === current }?.snapshot
+            val acknowledged = acknowledgedReadout?.takeIf { it.generation === current }?.snapshot ?: current?.initial
             // The clock may have progressed far beyond the last command: keep a newer coherent read.
             if (acknowledged != null && acknowledged.frame >= local.completed.frame) acknowledged else local.completed
         }
+    }
+
+    override fun snapshot(): TransportState {
+        val current = engineView
+        val snapshot = completedReadout(current)
         return TransportState(snapshot.frame + (current?.offset ?: 0), snapshot.sequencePlaying, snapshot.programRevision,
             snapshot.activeVoices, snapshot.eventOverflows, statusValue.value.phase == DriverPhase.ATTACHED,
             sequenceFrame = snapshot.sequenceFrame, sequencePaused = snapshot.sequencePaused, scratchFrame = snapshot.scratchFrame,
@@ -421,9 +431,7 @@ open class StreamingEnginePort(
 
     /** Audio-clock readout; callers use it only in a small display subtree. */
     fun playback(): DriverPlayback {
-        val snapshot = snapshots.get()
-        val current = engineView
-        current?.engine?.readout?.copyInto(snapshot)
+        val snapshot = completedReadout()
         val ticks = snapshot.tickNumerator.toDouble() / SequenceClock.UNITS_PER_TICK
         val length = confirmedProgram.pattern?.lengthTicks ?: 1
         val arrangement = confirmedProgram.arrangement
@@ -434,8 +442,7 @@ open class StreamingEnginePort(
     }
 
     fun originalPlayback(): OriginalPlayback {
-        val snapshot = snapshots.get()
-        engineView?.engine?.readout?.copyInto(snapshot)
+        val snapshot = completedReadout()
         return OriginalPlayback(snapshot.originalLoaded, snapshot.originalPlaying, snapshot.originalSourceFrame, snapshot.originalMonitorGain)
     }
     /** Coherent SOURCE completion evidence only; no fallback to a fresh, stale or partially copied snapshot. */
@@ -452,19 +459,16 @@ open class StreamingEnginePort(
             snapshot.originalSourceFrame, snapshot.originalMonitorGain))
     }
     fun pcmPlayback(): PcmPlayback {
-        val snapshot = snapshots.get()
-        engineView?.engine?.readout?.copyInto(snapshot)
+        val snapshot = completedReadout()
         return PcmPlayback(snapshot.pcmReadStatus, snapshot.pcmUnderrunFrames, snapshot.pcmDroppedRequests)
     }
     fun handPlayback(): HandPlayback {
-        val snapshot = snapshots.get()
-        engineView?.engine?.readout?.copyInto(snapshot)
+        val snapshot = completedReadout()
         return HandPlayback(snapshot.handSourceFrame, snapshot.handMonitorGain)
     }
     /** UI/control-side allocation only; masks are coherently published by render. */
     fun playingPads(): Set<Int> {
-        val snapshot = snapshots.get()
-        engineView?.engine?.readout?.copyInto(snapshot)
+        val snapshot = completedReadout()
         return (0 until 128).filterTo(mutableSetOf()) { id ->
             val bits = if (id < 64) snapshot.playingPadsLow else snapshot.playingPadsHigh
             bits and (1L shl (id and 63)) != 0L

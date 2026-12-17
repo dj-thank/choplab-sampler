@@ -91,7 +91,10 @@ class SourceVocalPreview(private val studio: Studio, private val engine: Streami
         if (state.value.ownsSource && state.value.owner != owner) return@withLock ttsFailure(TtsProblem.BUSY)
         cancelLoad()
         val document = studio.document.value
-        if (saved == null) saved = Saved(document.project.id, document.revision, document.project.source, audition.nativeFrame(), engine.originalPlayback().gain)
+        if (saved == null) {
+            val original = engine.originalPlayback()
+            saved = Saved(document.project.id, document.revision, document.project.source, audition.nativeFrame(original), original.gain)
+        }
         ownedRevision = expectedRevision
         val token = generation.get()
         mutable.value = VocalPreviewState(VocalPreviewPhase.LOADING, true, asset.hash, originalFrame = requireNotNull(saved).frame, owner = owner)

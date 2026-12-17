@@ -213,9 +213,12 @@ class SourceAuditionController(
         val hand = driver.handPlayback().sourceFrame
         return if (hand < 0) -1.0 else (hand * asset.sampleRate / 48_000).coerceIn(0.0, asset.frames.toDouble())
     }
-    fun nativeFrame(): Long {
+    fun nativeFrame(): Long = nativeFrame(null)
+
+    /** Convert an existing readout when the position and gain must describe one render block. */
+    internal fun nativeFrame(readout: OriginalPlayback?): Long {
         val asset = loaded.get() ?: return 0
-        return (driver.originalPlayback().sourceFrame * asset.sampleRate / 48_000).coerceIn(0, asset.frames)
+        return ((readout ?: driver.originalPlayback()).sourceFrame * asset.sampleRate / 48_000).coerceIn(0, asset.frames)
     }
     private suspend fun command(factory: (Long, Long) -> EngineCommand): Boolean =
         send(factory(driver.snapshot().frame, order.incrementAndGet()))
