@@ -317,7 +317,7 @@ jobs:
     name: Verify actual iPad playback, saved edits and a second launch on a fresh Mac
     needs: apple-foundation
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -340,7 +340,8 @@ jobs:
 
       - name: Verify and launch the exact built app twice
         id: simulator_app
-        timeout-minutes: 16
+        # Includes boot, install, two simctl launch/terminate pairs and app-level verification.
+        timeout-minutes: 28
         shell: bash
         env:
           EXPECTED_SHA256: ${{ needs.apple-foundation.outputs.archive_hash }}

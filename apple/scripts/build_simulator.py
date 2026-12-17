@@ -25,6 +25,9 @@ import zipfile
 from app_version import verify_version
 
 BUNDLE = "com.choplab.sampler.preview.ipad"
+# A fresh hosted simulator can spend over a minute on the OS launch or stop request.
+# The editor, audio, PID and screenshot checks have separate deadlines.
+SIMCTL_LIFECYCLE_SECONDS = 180
 ROOT = Path(__file__).resolve().parents[2]
 
 def run(*args: str, **kwargs):
@@ -305,12 +308,19 @@ def require_running(pid: int, phase: str) -> None:
 def terminate_and_wait(device: str, pid: int, phase: str) -> None:
     # Finish terminating the exact previous instance before opening the same audio session again.
     require_running(pid, phase)
-    run("xcrun", "simctl", "terminate", device, BUNDLE, timeout=60)
+    start = time.monotonic()
+    try:
+        run("xcrun", "simctl", "terminate", device, BUNDLE, timeout=SIMCTL_LIFECYCLE_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        print(json.dumps({"phase": phase, "operation": "terminate",
+                          "elapsedSeconds": round(time.monotonic() - start, 2)}), flush=True)
+        raise
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
+            print(json.dumps({"phase": phase, "terminateSeconds": round(time.monotonic() - start, 2)}), flush=True)
             return
         time.sleep(0.2)
     raise RuntimeError("Simulator did not release the previous app process")
@@ -367,7 +377,7 @@ def launch(device: str, container: Path, profile: str, phase: str,
     flags = ["--terminate-running-process"] if previous is None else []
     try:
         launched = run("xcrun", "simctl", "launch", *flags, device, BUNDLE,
-                       env=env, stdout=subprocess.PIPE, timeout=90)
+                       env=env, stdout=subprocess.PIPE, timeout=SIMCTL_LIFECYCLE_SECONDS)
         pid = launch_pid(launched.stdout, previous)
     except (RuntimeError, OSError, subprocess.SubprocessError):
         print(json.dumps({"phase": phase, "operation": "launch", "lastStage": studio_progress(container, token),

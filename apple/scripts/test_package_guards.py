@@ -115,13 +115,25 @@ class StudioGuards(unittest.TestCase):
         with patch.object(package.os, "kill", side_effect=[None, None, ProcessLookupError]) as probe, \
                 patch.object(package, "run") as run, patch.object(package.time, "sleep") as sleep:
             package.terminate_and_wait("simulator", 123, "pre-relaunch")
-            run.assert_called_once_with("xcrun", "simctl", "terminate", "simulator", package.BUNDLE, timeout=60)
+            run.assert_called_once_with("xcrun", "simctl", "terminate", "simulator", package.BUNDLE, timeout=180)
             self.assertEqual(3, probe.call_count)
             sleep.assert_called_once_with(0.2)
         with patch.object(package.os, "kill"), patch.object(package, "run"), \
-                patch.object(package.time, "monotonic", side_effect=[0, 31]):
+                patch.object(package.time, "monotonic", side_effect=[0, 0, 31]):
             with self.assertRaisesRegex(RuntimeError, "release the previous"):
                 package.terminate_and_wait("simulator", 123, "pre-relaunch")
+
+    def test_terminate_timeout_is_reported_once_and_cannot_turn_into_a_second_launch(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(package.os, "kill") as probe, \
+                patch.object(package, "run", side_effect=package.subprocess.TimeoutExpired("terminate", 180)) as run, \
+                patch("builtins.print") as output:
+            with self.assertRaises(package.subprocess.TimeoutExpired):
+                package.launch("sim", Path(root), "fixture", "relaunch", 123)
+            probe.assert_called_once_with(123, 0)
+            run.assert_called_once_with("xcrun", "simctl", "terminate", "sim", package.BUNDLE, timeout=180)
+            report = json.loads(output.call_args.args[0])
+            self.assertEqual({"operation", "phase", "elapsedSeconds"}, set(report))
+            self.assertEqual(("pre-relaunch", "terminate"), (report["phase"], report["operation"]))
 
     def test_stage_evidence_is_bound_to_the_current_launch_and_never_echoes_arbitrary_text(self):
         with tempfile.TemporaryDirectory() as root:
@@ -190,7 +202,7 @@ class StudioGuards(unittest.TestCase):
 
     def test_launch_timeout_reports_only_its_own_stage_and_fails(self):
         with tempfile.TemporaryDirectory() as root, patch.object(package.uuid, "uuid4", return_value="nonce"), \
-                patch.object(package, "run", side_effect=package.subprocess.TimeoutExpired("launch", 90)), \
+                patch.object(package, "run", side_effect=package.subprocess.TimeoutExpired("launch", 180)) as run, \
                 patch("builtins.print") as output:
             folder = Path(root) / "Documents"
             folder.mkdir()
@@ -198,6 +210,8 @@ class StudioGuards(unittest.TestCase):
             with self.assertRaises(package.subprocess.TimeoutExpired):
                 package.launch("sim", Path(root), "fixture", "relaunch")
             report = json.loads(output.call_args.args[0])
+            run.assert_called_once()
+            self.assertEqual(180, run.call_args.kwargs["timeout"])
             self.assertEqual(("relaunch", "launch", "reopen"), (report["phase"], report["operation"], report["lastStage"]))
 
     def test_pid_loss_while_capturing_a_screenshot_fails_without_a_second_attempt(self):
