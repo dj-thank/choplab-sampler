@@ -766,7 +766,8 @@ import kotlin.math.roundToLong
 ) {
     val prefix = if (opening) "ce-open" else "ce-new"
     val cancel = if (opening) ContinuousEditorAction.CancelOpenProject else ContinuousEditorAction.CancelNewProject
-    val enabled = state.documentRevision == revision && state.permits(ContinuousCapability.NEW_PROJECT)
+    val saving = state.status == ContinuousStatus.SAVING
+    val enabled = !saving && state.documentRevision == revision && state.permits(ContinuousCapability.NEW_PROJECT)
     val focus = remember { FocusRequester() }
     fun choose(save: Boolean) {
         onAction(if (opening) ContinuousEditorAction.ConfirmOpenProject(save, revision)
@@ -781,8 +782,9 @@ import kotlin.math.roundToLong
                     Text(stringResource(if (opening) Res.string.ce_open_project else Res.string.ce_new_project),
                         Modifier.semantics { heading() }, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     val hint = when {
+                        saving -> Res.string.ce_switch_saving
                         opening && state.status == ContinuousStatus.SAVE_CONFLICT -> Res.string.ce_save_conflict
-                        state.status == ContinuousStatus.SAVE_FAILED -> Res.string.ce_save_failed
+                        state.status == ContinuousStatus.SAVE_FAILED -> Res.string.ce_switch_save_failed
                         opening -> Res.string.ce_open_project_save_hint
                         else -> Res.string.ce_new_project_hint
                     }
@@ -792,7 +794,7 @@ import kotlin.math.roundToLong
                     CEButton(stringResource(if (opening) Res.string.ce_open_without_save else Res.string.ce_new_without_save),
                         { choose(false) }, Modifier.fillMaxWidth(), enabled = enabled, tag = "$prefix-discard")
                 }
-                CEButton(stringResource(Res.string.ce_cancel), { onAction(cancel) },
+                CEButton(stringResource(if (saving) Res.string.ce_switch_stay else Res.string.ce_cancel), { onAction(cancel) },
                     Modifier.fillMaxWidth().focusRequester(focus), tag = "$prefix-cancel")
             }
         }

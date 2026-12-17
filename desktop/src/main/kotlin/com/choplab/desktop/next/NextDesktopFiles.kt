@@ -34,7 +34,7 @@ internal fun nextDroppedFile(values: List<*>): NextDroppedFile? {
 }
 
 internal fun canUseNextFile(state: ContinuousEditorState, capability: ContinuousCapability): Boolean =
-    state.permits(capability) && !state.recordingSource && !state.recordingVoice && !state.recordingHits &&
+    !state.confirmingProjectSwitch && state.permits(capability) && !state.recordingSource && !state.recordingVoice && !state.recordingHits &&
         !state.startingSourceRecording && !state.startingVoiceRecording && !state.recordingSystemAudio && !state.liveChopping
 
 /** Only this editor window accepts files. Never opens URLs, enumerates folders or silently chooses a first file. */

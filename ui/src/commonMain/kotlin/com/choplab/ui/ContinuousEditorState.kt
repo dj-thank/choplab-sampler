@@ -273,6 +273,7 @@ enum class ContinuousScratchSensitivity { FINE, NORMAL, WIDE }
         require(milliBpm in 40_000..240_000 && swingPermille in 500..750)
     }
     fun permits(capability: ContinuousCapability) = capability in capabilities
+    val confirmingProjectSwitch: Boolean get() = newProjectRevision != null || openProjectRevision != null
     val selectedPad: ContinuousPad? get() = pads.firstOrNull { it.id == selectedPadId }
     val selectedClip: ContinuousClip? get() = clips.firstOrNull { it.id == selectedClipId }
 }

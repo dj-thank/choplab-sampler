@@ -86,7 +86,8 @@ class NextDesktopFilesTest {
         assertFalse(canUseNextFile(ready, ContinuousCapability.EXPORT_WAV))
         for (state in listOf(ready.copy(recordingSource = true), ready.copy(recordingVoice = true), ready.copy(recordingHits = true),
             ready.copy(startingSourceRecording = true), ready.copy(startingVoiceRecording = true), ready.copy(recordingSystemAudio = true),
-            ready.copy(liveChopping = true), ready.copy(capabilities = emptySet()))) {
+            ready.copy(liveChopping = true), ready.copy(newProjectRevision = 0), ready.copy(openProjectRevision = 0),
+            ready.copy(capabilities = emptySet()))) {
             assertFalse(canUseNextFile(state, ContinuousCapability.IMPORT_AUDIO))
             assertFalse(canUseNextFile(state, ContinuousCapability.OPEN_PROJECT))
         }

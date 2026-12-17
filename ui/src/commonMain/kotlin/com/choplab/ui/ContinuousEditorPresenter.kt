@@ -227,7 +227,8 @@ private data class PendingPunch(val project: Project, val revision: Long, val re
 private data class RecordingEstimateRequest(val voiceSeconds: Int, val systemSeconds: Int,
     val assets: List<Asset>, val stage: ContinuousStage, val blocked: Boolean)
 
-private data class PendingProjectOpen(val location: Location, val revision: Long)
+/** One confirmation at a time. A new request at the same revision must have a different identity. */
+private class ProjectSwitch(val revision: Long, val opening: Location? = null)
 
 private data class PadPlayTarget(val padId: Int, val assetHash: String) {
     fun matches(pad: Pad) = padId == pad.id && assetHash == pad.assetHash
@@ -261,8 +262,7 @@ private data class EditorView(
     val songGain: Float = 1f,
     val handGain: Float = 1f,
     val status: ContinuousStatus? = null,
-    val newProjectRevision: Long? = null,
-    val pendingProjectOpen: PendingProjectOpen? = null,
+    val projectSwitch: ProjectSwitch? = null,
     val closing: Boolean = false,
     val openingProject: Boolean = false,
     val playingPads: Set<Int> = emptySet(),
@@ -592,8 +592,39 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         }
     }
 
+    // Native shortcuts, drops and queued commands can arrive before Compose has disabled the menus.
+    private fun switchBlocks(action: ContinuousEditorAction): Boolean {
+        val pending = view.value.projectSwitch ?: return false
+        return when (action) {
+            ContinuousEditorAction.OpenProject, ContinuousEditorAction.NewProject, is ContinuousEditorAction.OpenProjectFile ->
+                pending.revision == studio.document.value.revision
+            ContinuousEditorAction.SaveProject, ContinuousEditorAction.ExportWav, ContinuousEditorAction.ExportStems,
+            ContinuousEditorAction.ImportAudio, is ContinuousEditorAction.ImportAudioFile, ContinuousEditorAction.ImportLibrary,
+            ContinuousEditorAction.ImportOnline, ContinuousEditorAction.OpenSpotifyMetadata,
+            ContinuousEditorAction.Undo, ContinuousEditorAction.Redo -> true
+            else -> false
+        }
+    }
+
+    // Cancel can arrive while the queue and edit mutex are waiting for a save. Let the write finish,
+    // but withdraw permission to switch before a new project or file can replace the current song.
+    private fun cancelProjectSwitch(action: ContinuousEditorAction): Boolean {
+        val opening = when (action) {
+            ContinuousEditorAction.CancelOpenProject -> true
+            ContinuousEditorAction.CancelNewProject -> false
+            else -> return false
+        }
+        val pending = view.value.projectSwitch ?: return false
+        if ((pending.opening != null) != opening) return false
+        val previous = view.getAndUpdate {
+            if (it.projectSwitch === pending) it.copy(projectSwitch = null, status = null) else it
+        }
+        return previous.projectSwitch === pending
+    }
+
     fun onAction(action: ContinuousEditorAction) {
-        if (closingRequested || sourcePreviewBlocked(action)) {
+        if (cancelProjectSwitch(action)) return
+        if (closingRequested || switchBlocks(action) || sourcePreviewBlocked(action)) {
             discardRejectedRange(action)
             return
         }
@@ -654,7 +685,8 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
     }
 
     private suspend fun performAction(action: ContinuousEditorAction): Boolean {
-        if (closingRequested) return false
+        if (cancelProjectSwitch(action)) return true
+        if (closingRequested || switchBlocks(action)) return false
         if (action == ContinuousEditorAction.OpenProject || action is ContinuousEditorAction.OpenProjectFile ||
             action is ContinuousEditorAction.ConfirmOpenProject || action == ContinuousEditorAction.NewProject ||
             action is ContinuousEditorAction.ConfirmNewProject) {
@@ -725,7 +757,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         // Cancel preparation before waiting for a UI edit; Stop cannot queue behind decoding.
         if (interrupts(action)) interrupt(action)
         return serialized.withLock {
-        if (closingRequested) return@withLock false
+        if (closingRequested || switchBlocks(action)) return@withLock false
         // A queued manual assignment must not replace the live cut that just selected the same PAD.
         if (view.value.liveChop != null) when (action) {
             is ContinuousEditorAction.AssignSourceRange, is ContinuousEditorAction.AssignSourceSlice,
@@ -845,9 +877,9 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                     else { withPlatformPicker { ports.openSpotifyMetadata() }; true }
                 }
                 ContinuousEditorAction.NewProject -> if (bankPadBlock(view.value, studio.work.value) != null) false else {
-                    view.update { it.copy(newProjectRevision = studio.document.value.revision, pendingProjectOpen = null) }; true
+                    view.update { it.copy(projectSwitch = ProjectSwitch(studio.document.value.revision)) }; true
                 }
-                ContinuousEditorAction.CancelNewProject -> { view.update { it.copy(newProjectRevision = null) }; true }
+                ContinuousEditorAction.CancelNewProject -> cancelProjectSwitch(action)
                 is ContinuousEditorAction.ConfirmNewProject -> newProject(action)
                 ContinuousEditorAction.ImportAudio -> if (workBusy()) { refusal = ContinuousStatus.BUSY; false }
                     else withPlatformPicker { ports.chooseAudio() }?.let { importFile(it) } ?: cancelled()
@@ -867,7 +899,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                     else withPlatformPicker { ports.chooseOpen() }?.let { requestOpen(it) } ?: cancelled()
                 is ContinuousEditorAction.OpenProjectFile -> if (studio.work.value.jobId != null || studio.work.value.preparationId != null) false
                     else requestOpen(action.location)
-                ContinuousEditorAction.CancelOpenProject -> { view.update { it.copy(pendingProjectOpen = null) }; true }
+                ContinuousEditorAction.CancelOpenProject -> cancelProjectSwitch(action)
                 is ContinuousEditorAction.ConfirmOpenProject -> confirmOpen(action)
                 ContinuousEditorAction.RevealCompletedOutput -> view.value.completedOutput?.let {
                     ports.revealOutput(it.second).also { shown -> if (!shown) refusal = ContinuousStatus.OUTPUT_UNAVAILABLE }
@@ -3125,22 +3157,28 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         if (patterns.value != null || workBusy() || bankPadBlock(view.value, studio.work.value) != null) { refusal = ContinuousStatus.BUSY; return false }
         val document = studio.document.value
         if (document.savedRevision != document.revision) {
-            view.update { it.copy(pendingProjectOpen = PendingProjectOpen(location, document.revision), newProjectRevision = null) }
+            view.update { it.copy(projectSwitch = ProjectSwitch(document.revision, location)) }
             return true
         }
         return openFile(location, document.revision)
     }
     private suspend fun confirmOpen(action: ContinuousEditorAction.ConfirmOpenProject): Boolean {
-        val pending = view.value.pendingProjectOpen ?: return false
-        if (pending.revision != action.revision || !prepareProjectSwitch(action.saveCurrent, action.revision, pending.location)) return false
-        return openFile(pending.location, pending.revision).also { accepted ->
-            if (accepted) view.update { it.copy(pendingProjectOpen = null) }
-        }
+        val pending = view.value.projectSwitch ?: return false
+        val location = pending.opening ?: return false
+        if (pending.revision != action.revision || !prepareProjectSwitch(action.saveCurrent, pending)) return false
+        return openFile(location, pending.revision, pending)
     }
-    private suspend fun openFile(location: Location, expectedRevision: Long): Boolean {
+
+    private fun claimSwitch(pending: ProjectSwitch): Boolean {
+        val before = view.getAndUpdate { if (it.projectSwitch === pending) it.copy(projectSwitch = null) else it }
+        return before.projectSwitch === pending || cancelled()
+    }
+
+    private suspend fun openFile(location: Location, expectedRevision: Long, pending: ProjectSwitch? = null): Boolean {
         if (workBusy() || studio.document.value.revision != expectedRevision) { refusal = ContinuousStatus.BUSY; return false }
         releaseHeld()
         if (!stopOriginal() || closingRequested) return false
+        if (pending != null && !claimSwitch(pending)) return false
         view.update { it.copy(openingProject = true) }
         return send(Action.Open(location, expectedRevision)).also { if (!it) view.update { v -> v.copy(openingProject = false) } }
     }
@@ -3159,15 +3197,19 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
     }
     private suspend fun newProject(action: ContinuousEditorAction.ConfirmNewProject): Boolean {
         val before = studio.document.value
-        if (view.value.newProjectRevision != action.revision || !prepareProjectSwitch(action.saveCurrent, action.revision)) return false
+        val pending = view.value.projectSwitch ?: return false
+        if (pending.opening != null || pending.revision != action.revision || !prepareProjectSwitch(action.saveCurrent, pending)) return false
         if (!stopOriginal() || closingRequested) return false
         releaseHeld()
+        if (closingRequested || !claimSwitch(pending)) return false
         if (!send(Action.New(Project(id = "project-${before.revision + 1}"), before.revision))) return false
         loopModes.clear()
-        view.update { it.copy(newProjectRevision = null, pendingProjectOpen = null, clip = null, track = null, stage = ContinuousStage.CAPTURE) }
+        view.update { it.copy(clip = null, track = null, stage = ContinuousStage.CAPTURE) }
         return true
     }
-    private suspend fun prepareProjectSwitch(saveCurrent: Boolean, expectedRevision: Long, opening: Location? = null): Boolean {
+    private suspend fun prepareProjectSwitch(saveCurrent: Boolean, pending: ProjectSwitch): Boolean {
+        val opening = pending.opening
+        val expectedRevision = pending.revision
         val before = studio.document.value
         if (patterns.value != null || before.revision != expectedRevision || workBusy() || bankPadBlock(view.value, studio.work.value) != null) return false
         if (saveCurrent) {
@@ -3180,6 +3222,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { refusal = ContinuousStatus.SAVE_FAILED; return false }
                 ?: return cancelled()
+            if (view.value.projectSwitch !== pending) return cancelled()
             if (conflict) { refusal = ContinuousStatus.SAVE_CONFLICT; return false }
             if (closingRequested || studio.document.value.revision != before.revision || workBusy()) return false
             val saved = coroutineScope {
@@ -3194,6 +3237,11 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             if (!saved || current.revision != before.revision || current.savedRevision != before.revision) {
                 refusal = ContinuousStatus.SAVE_FAILED; return false
             }
+        }
+        if (view.value.projectSwitch !== pending) {
+            // Only the switch was cancelled. Never report that a completed file was cancelled.
+            refusal = if (saveCurrent) ContinuousStatus.SAVED else ContinuousStatus.CANCELLED
+            return false
         }
         return !closingRequested && studio.document.value.revision == expectedRevision
     }
@@ -3460,7 +3508,10 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             if (selected.assetHash != null) capabilities.remove(ContinuousCapability.SCRATCH)
         }
         val kitSounds = p.pads.map { pad -> pad.assetHash?.let { DrumKits.identify(p.asset(it)) } }
-        return ContinuousEditorState(stage = v.stage, projectTitle = p.title, documentRevision = input.document.revision, newProjectRevision = v.newProjectRevision, openProjectRevision = v.pendingProjectOpen?.revision, closing = v.closing, original = source,
+        return ContinuousEditorState(stage = v.stage, projectTitle = p.title, documentRevision = input.document.revision,
+            newProjectRevision = v.projectSwitch?.takeIf { it.opening == null }?.revision,
+            openProjectRevision = v.projectSwitch?.takeIf { it.opening != null }?.revision,
+            closing = v.closing, original = source,
             sourceRangeRejections = v.sourceRangeRejections,
             padAudioNeedsReload = input.document.padAudioPending && !busy,
             pendingRecording = v.pendingRecording != null || hasPendingInput(), pendingRecordingApplied = pendingRecording()?.applied == true,

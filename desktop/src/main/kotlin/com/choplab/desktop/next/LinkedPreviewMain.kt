@@ -156,11 +156,11 @@ fun main() {
                 val vocalPunch by presenter.vocalPunch.collectAsState()
                 val currentState by rememberUpdatedState(state)
                 val guide by quickStart.state.collectAsState()
-                val dialogOpen = editorDialogOpen || guide.open
+                val dialogOpen = editorDialogOpen || guide.open || state.confirmingProjectSwitch
                 val blocked = closing || dialogOpen
                 val currentBlocked by rememberUpdatedState(blocked)
                 // Read the controller too. A native command can arrive before recomposition.
-                fun canEdit() = !currentBlocked && !quickStart.state.value.open &&
+                fun canEdit() = !currentBlocked && !quickStart.state.value.open && !presenter.state.value.confirmingProjectSwitch &&
                     window.ownedWindows.filterIsInstance<java.awt.Dialog>().none { it.isVisible }
                 val dropHelp = stringResource(Res.string.next_drop_help)
                 val dropTitle = stringResource(Res.string.ce_load_audio)

@@ -1,6 +1,9 @@
 <resources>
     <string name="ce_open_project_save_hint">Save the current project to a file before opening another project?</string>
     <string name="ce_save_conflict">You selected the project you are about to open. Save this project under another name or in a different folder.</string>
+    <string name="ce_switch_saving">Saving the current project. You can stay here while the save finishes.</string>
+    <string name="ce_switch_stay">Stay in this project</string>
+    <string name="ce_switch_save_failed">Could not save. Choose a new file in a writable folder.</string>
     <string name="ce_save_then_open">Save and open</string>
     <string name="ce_open_without_save">Open without saving</string>
     <string name="ce_closing_project">Closing project</string>
