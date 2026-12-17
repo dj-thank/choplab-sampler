@@ -76,8 +76,10 @@ internal class IosAudioOutput private constructor(private val blockFrames: Int, 
 
     /** Waits until a buffer is free or [timeoutNanos] passes. */
     fun awaitSpace(timeoutNanos: Long) {
-        if (free.load() > 0) return
-        dispatch_semaphore_wait(space, dispatch_time(DISPATCH_TIME_NOW, timeoutNanos))
+        // Consume an old completion even when the producer is slower than the device.
+        // Otherwise a later full queue can spin through thousands of stale wakeups.
+        if (free.load() > 0) dispatch_semaphore_wait(space, DISPATCH_TIME_NOW)
+        else dispatch_semaphore_wait(space, dispatch_time(DISPATCH_TIME_NOW, timeoutNanos))
     }
 
     override fun close() {

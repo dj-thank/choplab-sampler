@@ -59,12 +59,35 @@ class StudioGuards(unittest.TestCase):
             probe.assert_called_once_with(123, 0)
             run.assert_not_called()
 
+    def test_explicit_stop_waits_for_the_old_pid_and_never_retries_an_unexpected_death(self):
+        with patch.object(package.os, "kill", side_effect=[None, None, ProcessLookupError]) as probe, \
+                patch.object(package, "run") as run, patch.object(package.time, "sleep") as sleep:
+            package.terminate_and_wait("simulator", 123, "pre-relaunch")
+            run.assert_called_once_with("xcrun", "simctl", "terminate", "simulator", package.BUNDLE, timeout=60)
+            self.assertEqual(3, probe.call_count)
+            sleep.assert_called_once_with(0.2)
+        with patch.object(package.os, "kill"), patch.object(package, "run"), \
+                patch.object(package.time, "monotonic", side_effect=[0, 31]):
+            with self.assertRaisesRegex(RuntimeError, "release the previous"):
+                package.terminate_and_wait("simulator", 123, "pre-relaunch")
+
+    def test_stage_evidence_is_bound_to_the_current_launch_and_never_echoes_arbitrary_text(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root) / "Documents"
+            folder.mkdir()
+            progress = folder / ".simulator-progress.json"
+            self.assertEqual("unknown", package.studio_progress(Path(root), "new"))
+            for token, stage, expected in (("old", "output", "unknown"), ("new", "restore", "restore"),
+                                           ("new", "arbitrary details", "unknown")):
+                progress.write_text(json.dumps({"token": token, "stage": stage}), encoding="utf-8")
+                self.assertEqual(expected, package.studio_progress(Path(root), "new"))
+
     def test_display_probe_checks_its_png_and_discards_it(self):
         paths = []
 
         def screenshot(*args, **kwargs):
             self.assertEqual(("xcrun", "simctl", "io", "simulator", "screenshot"), args[:-1])
-            self.assertEqual(90, kwargs["timeout"])
+            self.assertEqual(120, kwargs["timeout"])
             paths.append(Path(args[-1]))
             paths[-1].write_bytes(b"\x89PNG\r\n\x1a\n" if len(paths) == 1 else b"not an image")
 

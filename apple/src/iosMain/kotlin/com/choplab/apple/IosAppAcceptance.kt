@@ -20,21 +20,31 @@ internal fun createAppBackend(): IosBackend {
     return runBlocking {
         run {
             val root = IosPaths.applicationSupport() + "/ChopLab/acceptance-" + mode.profile
-            ensureDirectory(root)
-            val host = IosBackend.create("$root/profile")
-            var stage = "output"
+            var stage = "backend"
+            var owned: IosBackend? = null
+            fun progress(value: String) {
+                stage = value
+                writeFileAtomically(IosPaths.documents() + "/.simulator-progress.json", buildJsonObject {
+                    put("token", mode.token); put("stage", stage)
+                }.toString().encodeToByteArray())
+            }
             try {
-                withTimeout(60_000) { runAppAcceptance(host, mode, root) { stage = it } }
+                progress("backend")
+                ensureDirectory(root)
+                val host = IosBackend.create("$root/profile").also { owned = it }
+                progress("output")
+                withTimeout(60_000) { runAppAcceptance(host, mode, root, ::progress) }
+                progress("compose")
                 host
             } catch (error: Throwable) {
                 withContext(NonCancellable) {
-                    try { withTimeout(15_000) { host.shutdown() } } finally {
+                    try {
                         writeFileAtomically(IosPaths.documents() + "/.simulator-smoke-error.json", buildJsonObject {
                             put("token", mode.token); put("phase", mode.phase)
                             put("stage", stage); put("errorType", error::class.simpleName ?: "Unknown")
                             put("failure", "studio-acceptance-failed")
                         }.toString().encodeToByteArray())
-                    }
+                    } finally { owned?.let { host -> withTimeout(15_000) { host.shutdown() } } }
                 }
                 throw error
             }

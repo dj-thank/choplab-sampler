@@ -142,7 +142,7 @@ def check_display(device: str) -> None:
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "display.png"
-        run("xcrun", "simctl", "io", device, "screenshot", str(path), timeout=90)
+        run("xcrun", "simctl", "io", device, "screenshot", str(path), timeout=120)
         with path.open("rb") as stream:
             if stream.read(8) != b"\x89PNG\r\n\x1a\n":
                 raise RuntimeError("Simulator display did not produce a PNG")
@@ -159,6 +159,34 @@ def require_running(pid: int, phase: str) -> None:
         raise RuntimeError(f"Could not check simulator app during {phase}") from error
 
 
+def terminate_and_wait(device: str, pid: int, phase: str) -> None:
+    # Finish terminating the exact previous instance before opening the same audio session again.
+    require_running(pid, phase)
+    run("xcrun", "simctl", "terminate", device, BUNDLE, timeout=60)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.2)
+    raise RuntimeError("Simulator did not release the previous app process")
+
+
+def studio_progress(container: Path, token: str) -> str:
+    path = container / "Documents" / ".simulator-progress.json"
+    try:
+        if not path.is_symlink() and path.stat().st_size <= 1024:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(record, dict) and record.get("token") == token and record.get("stage") in (
+                    "backend", "output", "import", "archive", "restore", "original-bytes",
+                    "playback", "export", "autosave", "compose"):
+                return record["stage"]
+    except (OSError, ValueError):
+        pass
+    return "unknown"
+
+
 def launch(device: str, container: Path, profile: str, phase: str,
            previous: int | None = None) -> tuple[dict, int]:
     token = str(uuid.uuid4())
@@ -166,11 +194,13 @@ def launch(device: str, container: Path, profile: str, phase: str,
                SIMCTL_CHILD_CHOPLAB_APP_ACCEPTANCE_PROFILE=profile,
                SIMCTL_CHILD_CHOPLAB_APP_ACCEPTANCE_PHASE=phase)
     if previous is not None:
-        require_running(previous, "pre-relaunch")
+        terminate_and_wait(device, previous, "pre-relaunch")
     start = time.monotonic()
-    launched = run("xcrun", "simctl", "launch", "--terminate-running-process", device, BUNDLE,
-                   env=env, stdout=subprocess.PIPE)
+    flags = ["--terminate-running-process"] if previous is None else []
+    launched = run("xcrun", "simctl", "launch", *flags, device, BUNDLE,
+                   env=env, stdout=subprocess.PIPE, timeout=90)
     pid = launch_pid(launched.stdout, previous)
+    print(json.dumps({"phase": phase, "launchSeconds": round(time.monotonic() - start, 2)}), flush=True)
     receipt = container / "Documents" / ".simulator-smoke.json"
     # The host has a 60 s production check and up to 15 s for failure cleanup and its receipt.
     deadline = time.monotonic() + 90
@@ -183,7 +213,12 @@ def launch(device: str, container: Path, profile: str, phase: str,
                 (ROOT / "dist/ipad-native-foundation-evidence/app-studio-failure.json").write_text(
                     json.dumps(failed, indent=2) + "\n", encoding="utf-8")
                 raise RuntimeError("Production app studio acceptance failed during " + phase + ": " + failed.get("stage", "unknown"))
-        require_running(pid, phase)
+        try:
+            require_running(pid, phase)
+        except RuntimeError:
+            print(json.dumps({"phase": phase, "lastStage": studio_progress(container, token),
+                              "elapsedSeconds": round(time.monotonic() - start, 2)}), flush=True)
+            raise
         if receipt.is_file():
             value = json.loads(receipt.read_text(encoding="utf-8"))
             if value.get("token") == token:
@@ -196,7 +231,7 @@ def launch(device: str, container: Path, profile: str, phase: str,
                 return {key: value[key] for key in ("padCount", "stage", "outputAttached", "schemaVersion",
                         "driverPhase", "driverFault", "audioCapability", "livePlayback", "physicalSoundVerified", "studioAcceptance")}, pid
         time.sleep(0.5)
-    raise RuntimeError("The app did not compose a ready editor within its deadline")
+    raise RuntimeError("The app did not compose a ready editor within its deadline at " + studio_progress(container, token))
 
 def verify_capability(value: dict) -> None:
     capability = value.get("audioCapability")
@@ -257,9 +292,7 @@ def main() -> None:
     (evidence / "app-capabilities.json").write_text(json.dumps({"firstLaunch": report["firstLaunch"]}, indent=2) + "\n", encoding="utf-8")
     verify_capability(report["firstLaunch"])
     verify_studio(report["firstLaunch"], "first")
-    observe_process(first_pid, "before-editor-screenshot")
-    run("xcrun", "simctl", "io", args.device, "screenshot", str(evidence / "ipad-editor.png"), timeout=90)
-    observe_process(first_pid, "after-editor-screenshot")
+    observe_process(first_pid, "before-relaunch")
     report["relaunch"], second_pid = launch(args.device, container, profile, "relaunch", first_pid)
     report["distinctProcessesVerified"] = first_pid != second_pid
     (evidence / "app-capabilities.json").write_text(json.dumps({key: report[key] for key in ("firstLaunch", "relaunch")}, indent=2) + "\n", encoding="utf-8")
@@ -267,8 +300,16 @@ def main() -> None:
     verify_studio(report["relaunch"], "relaunch")
     if report["firstLaunch"]["studioAcceptance"]["originalHash"] != report["relaunch"]["studioAcceptance"]["originalHash"]:
         raise RuntimeError("Original bytes changed across actual app restart")
-    observe_process(second_pid, "post-relaunch")
-    run("xcrun", "simctl", "terminate", args.device, BUNDLE)
+    # Capture the restored editor, after both real playback and persistence reports have passed.
+    observe_process(second_pid, "before-editor-screenshot")
+    screenshot = evidence / "ipad-editor.png"
+    run("xcrun", "simctl", "io", args.device, "screenshot", str(screenshot), timeout=120)
+    with screenshot.open("rb") as stream:
+        if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+            raise RuntimeError("Missing restored editor screenshot")
+    observe_process(second_pid, "after-editor-screenshot")
+    terminate_and_wait(args.device, second_pid, "post-relaunch")
+    report["editorScreenshot"] = {"phase": "relaunch", "sha256": digest(screenshot)}
     package = ROOT / "dist/ChopLab-iPad-Simulator.zip"
     with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for path in sorted(app.rglob("*")):
