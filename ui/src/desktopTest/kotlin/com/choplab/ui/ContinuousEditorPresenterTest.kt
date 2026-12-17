@@ -3505,6 +3505,8 @@ class ContinuousEditorPresenterTest {
             h.ports.playing = true
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.OpenScratch))
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.SetScratchTarget(ContinuousScratchTarget.ORIGINAL)))
+            // Observe this opening before a queued Close can be mistaken for the initial null projection.
+            h.until { it.scratch?.target == ContinuousScratchTarget.ORIGINAL }
             h.ports.scratchGate = CompletableDeferred()
             h.presenter.onAction(ContinuousEditorAction.ScratchHold)
             withTimeout(2_000) { while (h.ports.scratchEntered == 0) delay(5) }

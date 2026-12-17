@@ -63,6 +63,25 @@ class VocalPitchControllerTest {
         } finally { notifications.release.complete(Unit); f.close() }
     }
 
+    @Test fun aLateBusyNotificationFromTheLastTrimCannotBlockOrCancelANewAudition() = runBlocking {
+        var current = VocalAvailability.EDITABLE
+        val f = Fixture(Dispatchers.Unconfined, liveAvailability = { current })
+        try {
+            f.availability.value = VocalAvailability.BUSY
+            assertTrue(f.controller.dispatch(PitchAction.PreviewOriginal))
+            f.availability.value = VocalAvailability.EDITABLE
+            f.availability.value = VocalAvailability.BUSY
+            assertEquals(PitchAudition.ORIGINAL, f.controller.state.value.audition)
+            assertTrue(f.controller.state.value.editable)
+            current = VocalAvailability.RECORDING
+            f.availability.value = VocalAvailability.EDITABLE
+            assertEquals(PitchAudition.NONE, f.controller.state.value.audition)
+            assertEquals(PitchProblem.RECORDING, f.controller.state.value.problem)
+            assertFalse(f.controller.dispatch(PitchAction.PreviewCorrected))
+            assertEquals(0, f.session.undoCount)
+        } finally { f.close() }
+    }
+
     @Test fun lateStopNotificationCannotEraseANewerAuditionButAnActualStopDoes() = runBlocking {
         val f = Fixture(Dispatchers.Unconfined)
         try {
@@ -166,6 +185,7 @@ class VocalPitchControllerTest {
 
     private class Fixture(dispatcher: CoroutineDispatcher = Dispatchers.Default,
                           val observeDocument: (StateFlow<DocumentState>) -> StateFlow<DocumentState> = { it },
+                          private val liveAvailability: (() -> VocalAvailability)? = null,
                           private val rendering: suspend (VocalPitchDraft) -> PreparedVocalPitch = { prepared(it) }) {
         val session = EditSession(Project(assets = frozenListOf(source), tracks = frozenListOf(Track("voice", "Voice", TrackKind.VOCAL)),
             clips = frozenListOf(Clip("clip", "voice", source.hash, FrameRange(0, source.frames))),
@@ -195,7 +215,7 @@ class VocalPitchControllerTest {
                 val plan = session.plan(intent); plan.effects.indices.forEach { session.acknowledge(plan, it) }; session.commit(plan)
                 document.value = DocumentState(session.project, session.revision, session.canUndo, session.canRedo); return true
             }
-        }, scope)
+        }, scope, currentAvailability = liveAvailability ?: { availability.value })
         fun close() { controller.close(); scope.cancel() }
         companion object {
             val source = Asset("a".repeat(64), "wav", 48_044, 48_000, 2, 6000, "Original")

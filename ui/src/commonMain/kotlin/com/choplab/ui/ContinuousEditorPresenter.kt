@@ -428,8 +428,10 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         BankPadEditProblem.BUSY -> VocalAvailability.BUSY
         else -> VocalAvailability.EDITABLE
     }
+    // A trim can already have committed while its earlier BUSY notification is still queued.
+    private fun currentPitchAvailability() = pitchAvailability(view.value, studio.work.value)
     private val pitchAvailability = combine(view, studio.work) { editor, work -> pitchAvailability(editor, work) }
-        .stateIn(jobs, SharingStarted.Eagerly, pitchAvailability(view.value, studio.work.value))
+        .stateIn(jobs, SharingStarted.Eagerly, currentPitchAvailability())
     private val pitchPreviewing: StateFlow<Boolean> = ports.vocalPitch?.preview?.state?.map {
         it.phase == com.choplab.core.ai.VocalPreviewPhase.PLAYING && it.owner == VocalPreviewOwner.PITCH
     }?.stateIn(jobs, SharingStarted.Eagerly, false) ?: MutableStateFlow(false)
@@ -1732,7 +1734,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             override suspend fun stopPreview() = host.preview.stop(VocalPreviewOwner.PITCH) is TtsResult.Success
             override suspend fun apply(intent: Intent, expectedRevision: Long): Boolean =
                 pitch.value === controller && applyPreparedEdit(intent, expectedRevision)
-        }, jobs, view.value.clip)
+        }, jobs, view.value.clip, currentAvailability = ::currentPitchAvailability)
         pitch.value = controller
         return true
     }
@@ -1776,7 +1778,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             override suspend fun stopPreview() = host.preview.stop(VocalPreviewOwner.STRETCH) is TtsResult.Success
             override fun cancelPreview() = host.preview.requestStop(VocalPreviewOwner.STRETCH)
             override suspend fun apply(intent: Intent, revision: Long) = stretch.value === controller && applyPreparedEdit(intent, revision)
-        }, jobs, target)
+        }, jobs, target, currentAvailability = ::currentPitchAvailability)
         stretch.value = controller
         return true
     }

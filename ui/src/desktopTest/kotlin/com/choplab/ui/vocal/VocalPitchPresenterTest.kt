@@ -25,7 +25,8 @@ class VocalPitchPresenterTest {
             assertTrue(f.presenter.dispatch(ContinuousEditorAction.OpenVocalPitch))
             val controller = assertNotNull(f.presenter.vocalPitch.value)
             val before = f.studio.document.value
-            assertTrue(controller.dispatch(PitchAction.PreviewOriginal))
+            assertTrue(controller.dispatch(PitchAction.PreviewOriginal),
+                "Cropped original after trim: ${controller.state.value.problem}, ${controller.state.value.availability}, ${f.studio.work.value}")
             assertEquals(FrameRange(13, 5987), f.previewRange)
             assertEquals(VocalPreviewOwner.PITCH, f.preview.state.value.owner)
             assertEquals(f.source.hash, f.preview.state.value.assetHash)

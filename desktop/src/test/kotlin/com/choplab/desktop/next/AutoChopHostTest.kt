@@ -110,21 +110,31 @@ class AutoChopHostTest {
         val directory = Files.createTempDirectory("live-chop-readout-")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val endpoint = CountingTestSink()
-        val contend = java.util.concurrent.atomic.AtomicBoolean(false)
-        val collisions = java.util.concurrent.atomic.AtomicInteger()
+        // Only the caller opening the panel advances this synthetic device. The presenter's
+        // periodic refresh can sample it too, but cannot contribute to the measured collisions.
+        val caller = Thread.currentThread()
+        val hold = java.util.concurrent.atomic.AtomicBoolean()
+        val parked = java.util.concurrent.Semaphore(0)
+        val step = java.util.concurrent.Semaphore(0)
+        var collisions = 0
+        fun awaitBlock() = check(parked.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS)) {
+            "Output did not reach the next write"
+        }
         val backend = NextBackend.create(directory.resolve("profile"), sinkFactory = { object : AudioSink by endpoint {
             override fun bufferFrames() = 1024
+            override fun write(bytes: ByteArray, offset: Int, length: Int): Int = endpoint.write(bytes, offset, length).also {
+                if (hold.get()) {
+                    parked.release()
+                    check(step.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS)) { "Missing test step" }
+                }
+            }
             override fun pendingFrames(): Long {
-                if (contend.get()) {
-                    // Force the written-frame fence to change during every sampling attempt.
-                    // Two writes ensure the first has returned to the actual streaming driver.
-                    val first = endpoint.frames
-                    val deadline = System.nanoTime() + 5_000_000_000L
-                    while (endpoint.frames <= first + 256) {
-                        check(System.nanoTime() < deadline) { "The output stopped during the contention control" }
-                        java.util.concurrent.locks.LockSupport.parkNanos(100_000)
-                    }
-                    collisions.incrementAndGet()
+                if (hold.get() && Thread.currentThread() === caller) {
+                    // With the engine between renders each readout is coherent. Advance exactly
+                    // one whole write inside each attempt so only the written-frame fence moves.
+                    step.release()
+                    awaitBlock()
+                    collisions++
                 }
                 return 240L
             }
@@ -146,21 +156,29 @@ class AutoChopHostTest {
             val route = awaitOutput().route
             val manual = LiveChopCorrection(LiveChopTimingMode.MANUAL, 37)
             assertTrue(presenter.dispatch(ContinuousEditorAction.SetLiveChopCorrection(route, manual)))
-            until { presenter.state.value.liveChopTiming.correction == manual }
+            until { presenter.state.value.liveChopTiming.let { !it.open && it.correction == manual } }
             val before = backend.studio.document.value
-            contend.set(true)
+            hold.set(true)
+            awaitBlock()
+            assertEquals(LiveChopProbe.Contended(route), host.liveChopProbe())
+            assertEquals(3, collisions, "The probe exhausted its three written-frame checks")
             assertTrue(presenter.dispatch(ContinuousEditorAction.OpenLiveChopTiming))
+            assertEquals(6, collisions, "Opening the panel sampled the same moving output three more times")
             until { presenter.state.value.liveChopTiming.open }
-            contend.set(false)
+            val during = presenter.state.value.liveChopTiming
+            assertEquals(route, during.route)
+            assertEquals(manual, during.correction)
+            hold.set(false)
+            step.release()
             // Keep the successful sample. A second independent read can legitimately be busy.
             val recovered = awaitOutput()
             assertEquals(route, recovered.route, "The session, engine, clock, format and buffer did not change")
-            assertTrue(collisions.get() >= 3, "All three coherent sampling attempts must have collided")
             assertEquals(before, backend.studio.document.value)
             assertEquals(manual, presenter.state.value.liveChopTiming.correction,
-                "Same route after ${collisions.get()} controlled readout collisions: ${presenter.state.value.liveChopTiming}")
+                "Same route after $collisions controlled readout collisions: ${presenter.state.value.liveChopTiming}")
         } finally {
-            contend.set(false); presenter.close(); host.close(); backend.shutdown(); scope.cancel(); directory.toFile().deleteRecursively()
+            hold.set(false); step.release()
+            presenter.close(); host.close(); backend.shutdown(); scope.cancel(); directory.toFile().deleteRecursively()
         }
     }
 

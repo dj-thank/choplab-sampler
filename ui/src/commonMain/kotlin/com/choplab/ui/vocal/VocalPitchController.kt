@@ -79,7 +79,8 @@ sealed interface PitchAction {
 
 /** Silent settings and worker result until Apply. Revision and availability are fenced again by the presenter/actor. */
 class VocalPitchController(private val document: StateFlow<DocumentState>, private val availability: StateFlow<VocalAvailability>,
-                           private val ports: VocalPitchPorts, scope: CoroutineScope, initialClipId: String? = null) {
+                           private val ports: VocalPitchPorts, scope: CoroutineScope, initialClipId: String? = null,
+                           private val currentAvailability: () -> VocalAvailability = { availability.value }) {
     private val owner = SupervisorJob(scope.coroutineContext[Job])
     private val jobs = CoroutineScope(scope.coroutineContext + owner)
     private val mutex = Mutex()
@@ -95,8 +96,10 @@ class VocalPitchController(private val document: StateFlow<DocumentState>, priva
                 invalidate(); publish(state.value.copy(phase = PitchEditorPhase.EDITING, problem = PitchEditorProblem.STALE, prepared = false, audition = PitchAudition.NONE))
             }
         } } }
-        jobs.launch { availability.collect { value -> mutex.withLock {
+        jobs.launch { availability.collect { mutex.withLock {
             if (!closed.value) {
+                // A notification may predate the current draft. Recheck under the edit lock.
+                val value = currentAvailability()
                 publish(state.value.copy(availability = value))
                 if (value != VocalAvailability.EDITABLE && state.value.phase != PitchEditorPhase.APPLYING) {
                     invalidate(); publish(state.value.copy(phase = PitchEditorPhase.EDITING, problem = blocked(value), prepared = false, audition = PitchAudition.NONE))
@@ -199,10 +202,11 @@ class VocalPitchController(private val document: StateFlow<DocumentState>, priva
             if (closed.value || token != generation.value) return@withLock false
             work.compareAndSet(task, null)
             if (result == null) {
+                val available = currentAvailability()
                 ports.cancelPreview()
                 publish(state.value.copy(phase = PitchEditorPhase.EDITING, problem = when {
                     document.value.revision != revision -> PitchEditorProblem.STALE
-                    availability.value != VocalAvailability.EDITABLE -> blocked(availability.value)
+                    available != VocalAvailability.EDITABLE -> blocked(available)
                     else -> failure ?: PitchEditorProblem.FAILED
                 }, audition = PitchAudition.NONE)); false
             } else if (state.value.phase == PitchEditorPhase.APPLYING) {
@@ -222,14 +226,15 @@ class VocalPitchController(private val document: StateFlow<DocumentState>, priva
         if (!closed.value && generation.value == token) { invalidate(); publish(state.value.copy(phase = PitchEditorPhase.EDITING, prepared = false, audition = PitchAudition.NONE)) }
     } }
     private fun checkCurrent(token: Long, revision: Long) {
-        if (closed.value || generation.value != token || document.value.revision != revision || availability.value != VocalAvailability.EDITABLE)
+        if (closed.value || generation.value != token || document.value.revision != revision || currentAvailability() != VocalAvailability.EDITABLE)
             throw CancellationException("Pitch preparation became stale")
     }
     private fun guard(): Boolean {
+        val available = currentAvailability()
         val problem = when {
             closed.value -> return false
             document.value.revision != state.value.revision -> PitchEditorProblem.STALE
-            availability.value != VocalAvailability.EDITABLE -> blocked(availability.value)
+            available != VocalAvailability.EDITABLE -> blocked(available)
             state.value.phase != PitchEditorPhase.EDITING -> PitchEditorProblem.BUSY
             else -> null
         }
@@ -238,7 +243,7 @@ class VocalPitchController(private val document: StateFlow<DocumentState>, priva
     }
     private fun snapshot(clipId: String?): PitchEditorState {
         val value = document.value
-        val initial = PitchEditorState(value.project, value.revision, availability = availability.value)
+        val initial = PitchEditorState(value.project, value.revision, availability = currentAvailability())
         return selected(initial, initial.clips.firstOrNull { it.id == clipId }?.id ?: initial.clips.firstOrNull()?.id)
     }
     private fun selected(value: PitchEditorState, id: String?): PitchEditorState {
