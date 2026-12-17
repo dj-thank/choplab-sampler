@@ -1,8 +1,10 @@
 package com.choplab.desktop.next
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -22,6 +24,7 @@ import com.choplab.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.*
 import java.awt.Desktop
+import java.awt.Rectangle
 import java.awt.Window as AwtWindow
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
@@ -30,6 +33,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.swing.JOptionPane
 import javax.swing.SwingUtilities
+
+// Compose Desktop window bounds already use AWT logical units, including on Retina displays.
+@Composable internal fun rememberNextWindowState(workArea: Rectangle) = rememberWindowState(
+    position = WindowPosition(Alignment.Center),
+    width = workArea.width.coerceAtMost(1440).dp,
+    height = workArea.height.coerceAtMost(1024).dp,
+)
 
 /** Development Preview entry; the existing production/default launcher remains unchanged. */
 fun main() {
@@ -105,8 +115,9 @@ fun main() {
             }
             val displayValue by display.preferences.collectAsState()
             val windowTitle = remember(displayValue.language) { if (Locale.getDefault().language == "ja") "おとひろい NEXT" else "Earth Song NEXT" }
+            val initialWorkArea = remember { nextWorkArea() }
             Window(title = windowTitle,
-                state = rememberWindowState(width = 1440.dp, height = 1024.dp),
+                state = rememberNextWindowState(initialWorkArea),
                 onCloseRequest = requestClose) {
                 NextDisplayEnvironment {
                 SideEffect { parent.set(window) }

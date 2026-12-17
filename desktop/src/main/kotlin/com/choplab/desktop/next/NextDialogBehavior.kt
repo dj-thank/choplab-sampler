@@ -20,6 +20,16 @@ internal object NextDialogOwners {
         generateSequence(window) { it.owner }.firstNotNullOfOrNull { owners[it] }
 }
 
+internal fun nextWorkArea(
+    config: GraphicsConfiguration = GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration,
+): Rectangle = nextWorkArea(config.bounds, Toolkit.getDefaultToolkit().getScreenInsets(config))
+
+internal fun nextWorkArea(screen: Rectangle, insets: Insets) = Rectangle(
+    screen.x + insets.left, screen.y + insets.top,
+    (screen.width - insets.left - insets.right).coerceAtLeast(1),
+    (screen.height - insets.top - insets.bottom).coerceAtLeast(1),
+)
+
 internal data class NextDialogGeometry(val bounds: Rectangle, val minimum: Dimension)
 
 internal fun nextDialogGeometry(workArea: Rectangle, preferred: Dimension, minimum: Dimension, center: Point): NextDialogGeometry {
@@ -72,11 +82,7 @@ internal fun configureNextDialog(dialog: JDialog, preferred: Dimension, minimum:
     }
     val config = dialog.owner?.graphicsConfiguration ?: dialog.graphicsConfiguration
         ?: GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration
-    val insets = Toolkit.getDefaultToolkit().getScreenInsets(config)
-    val work = Rectangle(config.bounds).apply {
-        x += insets.left; y += insets.top
-        width -= insets.left + insets.right; height -= insets.top + insets.bottom
-    }
+    val work = nextWorkArea(config)
     val owner = dialog.owner
     val center = if (owner != null) Point(owner.x + owner.width / 2, owner.y + owner.height / 2)
         else Point(work.x + work.width / 2, work.y + work.height / 2)

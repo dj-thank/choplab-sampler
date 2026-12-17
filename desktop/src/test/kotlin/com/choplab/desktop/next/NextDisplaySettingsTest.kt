@@ -3,12 +3,21 @@ package com.choplab.desktop.next
 
 import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.WindowState
 import com.choplab.ui.resources.*
+import java.awt.Insets
+import java.awt.Rectangle
 import java.nio.file.Files
 import java.util.Locale
 import javax.swing.JButton
@@ -19,6 +28,34 @@ import org.jetbrains.compose.resources.stringResource
 import kotlin.test.*
 
 class NextDisplaySettingsTest {
+    @Test fun initialWindowFitsOneScreenAndKeepsUserChangesOnRecomposition() = runBlocking {
+        for ((screen, insets, expected) in listOf(
+            Triple(Rectangle(0, 0, 1440, 1024), Insets(0, 0, 0, 0), DpSize(1440.dp, 1024.dp)),
+            Triple(Rectangle(0, 0, 1280, 800), Insets(24, 0, 72, 0), DpSize(1280.dp, 704.dp)),
+            Triple(Rectangle(-1366, 0, 1366, 768), Insets(24, 72, 0, 0), DpSize(1294.dp, 744.dp)),
+            Triple(Rectangle(1920, 0, 2560, 1440), Insets(32, 0, 0, 64), DpSize(1440.dp, 1024.dp)),
+        )) {
+            val workArea = mutableStateOf(nextWorkArea(screen, insets))
+            assertEquals(screen.x + insets.left, workArea.value.x)
+            assertEquals(screen.y + insets.top, workArea.value.y)
+            lateinit var state: WindowState
+            withEditorScene(120, 80, Density(2f), cleanup = {}, content = {
+                val current = rememberNextWindowState(workArea.value)
+                SideEffect { state = current }
+            }) { scene ->
+                scene.render(System.nanoTime()).close()
+                assertEquals(expected, state.size)
+                assertEquals(WindowPosition(Alignment.Center), state.position)
+                state.size = DpSize(920.dp, 650.dp)
+                state.position = WindowPosition(80.dp, 40.dp)
+                workArea.value = Rectangle(0, 0, 1200, 720)
+                scene.render(System.nanoTime()).close()
+                assertEquals(DpSize(920.dp, 650.dp), state.size)
+                assertEquals(WindowPosition(80.dp, 40.dp), state.position)
+            }
+        }
+    }
+
     @Test fun sceneFailureKeepsTheFirstErrorAndClosesTheFixtureOffTheEventThread() = runBlocking {
         var releases = 0
         var closedOnEventThread = true
