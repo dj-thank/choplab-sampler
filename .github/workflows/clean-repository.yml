@@ -98,6 +98,7 @@ jobs:
             :ui:compileAndroidMain :shared:compileAndroidMain \
             :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest --tests com.choplab.ui.ContinuousEditorTest \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.rejectedSourceRangeGestures*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.quit*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aRefusedPadPass*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPassEndedByTheSong*' \

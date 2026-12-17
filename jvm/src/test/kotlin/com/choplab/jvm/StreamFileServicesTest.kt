@@ -219,7 +219,7 @@ class StreamFileServicesTest {
         assertTrue(setup.documents.discarded.isEmpty())
         assertEquals(setOf("final"), setup.documents.published)
         val entries = Fixtures.unzip(setup.documents.outputs.getValue("final")).toMap()
-        assertEquals(4096L, entries.getValue("stem-01.wav").inputStream().use(WavCodec::inspect).frames.toLong())
+        assertEquals(4096L, entries.getValue("stem-01.wav").inputStream().use(WavCodec::inspect).frames)
         assertTrue(setup.scratch.isEmptyDirectory())
     }
 

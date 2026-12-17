@@ -4,7 +4,8 @@
 
 The current build number and compatibility floor are in [gradle.properties](gradle.properties).
 
-- Preserve the untouched native frame on long recordings and keep consecutive CHOP edits made before the first update arrives.
+- Keep the CHOP range in sync after a quick Undo. Preserve the untouched native frame on long recordings and keep consecutive edits made before the first update arrives.
+- Let Mac users retry an interrupted installation while preventing concurrent updates. Include recovery steps for older installers.
 - Keep in-flight saves and exports alive across playback stops. Cancel only the selected export. Keep a complete PAD performance available for retry if an individual sound fails to render.
 - Defer Back on Android during file output. Remove unused, empty picker documents when the provider confirms their size. Keep completed files if a later progress callback is cancelled.
 - Share stereo resampling weights and the pitch filters’ startup window. Compare both paths with independent reference reads on the same machine.
