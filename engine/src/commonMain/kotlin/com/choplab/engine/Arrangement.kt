@@ -92,6 +92,7 @@ internal class ArrangementMixer {
     private var arrangement: Arrangement? = null
     private val active = IntArray(Arrangement.MAX_SIMULTANEOUS_CLIPS)
     private var nextClip = 0
+    private var nextBoundary = Long.MAX_VALUE
     var activeCount = 0
         private set
     private val pcmCursor = PcmReadCursor()
@@ -108,11 +109,32 @@ internal class ArrangementMixer {
         nextClip = 0
         outputLeft = 0.0
         outputRight = 0.0
-        if (value == null) return true
-        while (nextClip < value.clipCount && value.clip(nextClip).timelineStartFrame <= sequenceFrame) {
-            if (value.clip(nextClip).timelineEndFrame > sequenceFrame) {
+        return value == null || updateActive(value, sequenceFrame)
+    }
+
+    private fun updateActive(value: Arrangement, sequenceFrame: Long): Boolean {
+        // Retire all simultaneous ends before starts without changing summation order.
+        nextBoundary = Long.MAX_VALUE
+        var kept = 0
+        for (i in 0 until activeCount) {
+            val index = active[i]
+            val end = value.clip(index).timelineEndFrame
+            if (end > sequenceFrame) {
+                active[kept++] = index
+                nextBoundary = minOf(nextBoundary, end)
+            }
+        }
+        activeCount = kept
+        while (nextClip < value.clipCount) {
+            val clip = value.clip(nextClip)
+            if (clip.timelineStartFrame > sequenceFrame) {
+                nextBoundary = minOf(nextBoundary, clip.timelineStartFrame)
+                break
+            }
+            if (clip.timelineEndFrame > sequenceFrame) {
                 if (activeCount == active.size) return false
                 active[activeCount++] = nextClip
+                nextBoundary = minOf(nextBoundary, clip.timelineEndFrame)
             }
             nextClip++
         }
@@ -124,20 +146,7 @@ internal class ArrangementMixer {
         outputLeft = 0.0
         outputRight = 0.0
         val value = arrangement ?: return true
-        var i = 0
-        while (i < activeCount) {
-            if (value.clip(active[i]).timelineEndFrame <= sequenceFrame) {
-                for (j in i until activeCount - 1) active[j] = active[j + 1]
-                activeCount--
-            } else i++
-        }
-        while (nextClip < value.clipCount && value.clip(nextClip).timelineStartFrame <= sequenceFrame) {
-            if (value.clip(nextClip).timelineEndFrame > sequenceFrame) {
-                if (activeCount == active.size) return false
-                active[activeCount++] = nextClip
-            }
-            nextClip++
-        }
+        if (sequenceFrame >= nextBoundary && !updateActive(value, sequenceFrame)) return false
         for (index in 0 until activeCount) {
             val clip = value.clip(active[index])
             val sourceFrame = (clip.sourceStartFrame + sequenceFrame - clip.timelineStartFrame).toInt()
