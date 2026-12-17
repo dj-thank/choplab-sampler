@@ -64,6 +64,14 @@ jobs:
         run: |
           brew update
           brew install ffmpeg node@24
+          brew list --versions ffmpeg node@24
+          brew deps --installed --tree ffmpeg node@24
+          brew info --json=v2 --installed | python3 -c '
+          import json, sys
+          for item in json.load(sys.stdin)["formulae"]:
+              stable = item["urls"].get("stable") or {}
+              print(item["name"], item["versions"]["stable"], stable.get("url"), stable.get("checksum"), item.get("license"))
+          '
 
       - name: Measure the 16 and 64 track mixer on this Mac runner
         timeout-minutes: 5

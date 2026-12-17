@@ -19,8 +19,8 @@ if __package__:
 else:
     from mac_tool_policy import media_file_sets, matching_policy
 
-YTDLP_VERSION = '2026.08.19'
-YTDLP_SHA256 = '0f192b7ec147ab6288885d6351d9ab67367640029b4377576ef46dd79cf7b202'
+YTDLP_VERSION = '2026.12.12'
+YTDLP_SHA256 = '1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619'
 YTDLP_URL = f'https://github.com/yt-dlp/yt-dlp/releases/download/{YTDLP_VERSION}/yt-dlp_macos'
 ALLOWED_FILES = frozenset((Path(__file__).resolve().parents[1] / 'config/mac-media-tool-files.txt').read_text().splitlines())
 
@@ -42,7 +42,7 @@ def dependencies(path):
 def locate(name):
     candidates = [shutil.which(name), f'/opt/homebrew/bin/{name}', f'/usr/local/bin/{name}']
     if name == 'node':
-        candidates += ['/opt/homebrew/opt/node@24/bin/node', '/usr/local/opt/node@24/bin/node']
+        candidates = ['/opt/homebrew/opt/node@24/bin/node', '/usr/local/opt/node@24/bin/node'] + candidates
     for value in candidates:
         if value and Path(value).is_file():
             return Path(value).resolve()
@@ -56,19 +56,23 @@ def prepare(out, audio_only=False):
     commands = [("ffmpeg", "-version"), ("ffprobe", "-version")] + ([] if audio_only else [("node", "--version")])
     if platform.system() != 'Darwin':
         raise RuntimeError('Mac tools must be prepared on macOS')
+    if out.is_symlink():
+        raise RuntimeError('Mac tool directory must not be a symlink')
     out.mkdir(parents=True, exist_ok=True)
     # A valid generated bundle is reusable; never mutate an installed or partial bundle.
     if any(out.iterdir()):
         manifest = out / 'manifest.json'
-        if manifest.is_file():
+        if not manifest.is_symlink() and manifest.is_file():
             data = json.loads(manifest.read_text())
             files = data.get('files', {})
             if (data.get('platform') == 'macos-' + platform.machine()
-                    and (audio_only or data.get('versions', {}).get('yt-dlp') == YTDLP_VERSION)
+                    and (audio_only or (data.get('versions', {}).get('yt-dlp') == YTDLP_VERSION
+                                        and files.get('yt-dlp', {}).get('sha256') == YTDLP_SHA256))
                     and set(files) == {p.name for p in out.iterdir()} - {'manifest.json'}
                     and matching_policy(files, policies) is not None
                     and data.get('native_policy', matching_policy(files, policies)) == matching_policy(files, policies)
-                    and all((out / name).is_file() and sha(out / name) == item['sha256']
+                    and all(not (out / name).is_symlink() and (out / name).is_file()
+                            and sha(out / name) == item['sha256']
                             for name, item in files.items())):
                 print('Existing Mac tool bundle verified')
                 return
@@ -141,6 +145,8 @@ def prepare(out, audio_only=False):
             raise RuntimeError('yt-dlp checksum mismatch')
         target.chmod(0o755)
         versions['yt-dlp'] = run(target, '--version')
+        if versions['yt-dlp'] != YTDLP_VERSION:
+            raise RuntimeError('yt-dlp version mismatch')
         copied['yt-dlp'] = {'sha256': YTDLP_SHA256, 'source': YTDLP_URL}
     selected_policy = matching_policy(copied, policies)
     if selected_policy is None:
