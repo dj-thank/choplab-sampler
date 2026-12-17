@@ -92,7 +92,7 @@ jobs:
             "$ImageOS" "$ImageVersion" "$RUNNER_OS" "$RUNNER_ARCH" > dist/mixer-render/runner-image.txt
           ./gradlew --no-daemon --max-workers=1 --console=plain --rerun-tasks \
             :engine:desktopTest --tests com.choplab.engine.LargeArrangementAllocationTest \
-            --tests com.choplab.engine.DspContractTest --tests com.choplab.engine.EngineContractTest \
+            --tests com.choplab.engine.DspContractTest --tests com.choplab.engine.MixerContractTest --tests com.choplab.engine.ArrangementContractTest --tests com.choplab.engine.EngineContractTest \
             | tee dist/mixer-render/gradle.log
           grep -E 'LARGE_ARRANGEMENT|PCM_ASSET_SCALE' \
             engine/build/test-results/desktopTest/TEST-com.choplab.engine.LargeArrangementAllocationTest.xml | tee dist/mixer-render/metrics.txt
@@ -122,10 +122,18 @@ jobs:
       - name: Package the linked editor as a local ad-hoc Mac app
         run: |
           ./gradlew --no-daemon --stacktrace \
-            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest \
+            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
-              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.quitLeavesAnAccepted*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.quit*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aRefusedPadPass*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPassEndedByTheSong*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopping*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.adjustingOneThumb*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.onlyAnActiveExport*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.recordingReadoutAndPending*' \
+            :core:desktopTest --tests com.choplab.core.StudioTest \
             :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
+              --tests 'com.choplab.desktop.next.NextLyricsTest.closingCancels*' \
             --tests com.choplab.desktop.next.JavaSoundMicInputTest \
             --tests com.choplab.desktop.next.NextMacAudioTest \
             --tests com.choplab.desktop.next.NextStartupTest \

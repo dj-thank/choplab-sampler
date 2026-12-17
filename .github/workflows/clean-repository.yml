@@ -92,15 +92,20 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/new-choplab/ChopLab"
           ./gradlew --no-daemon --stacktrace --max-workers=2 \
-            :engine:desktopTest --tests com.choplab.engine.EngineContractTest --tests com.choplab.engine.DspContractTest \
+            :engine:desktopTest --tests com.choplab.engine.EngineContractTest --tests com.choplab.engine.DspContractTest --tests com.choplab.engine.MixerContractTest --tests com.choplab.engine.ArrangementContractTest \
             :jvm:test --tests com.choplab.jvm.PersistenceTest --tests com.choplab.jvm.EditorBackendTest \
               --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.AssetStagingRecoveryTest \
             :ui:compileAndroidMain :shared:compileAndroidMain \
-            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousEditorTest \
+            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest --tests com.choplab.ui.ContinuousEditorTest \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
-              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.quitLeavesAnAccepted*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.quit*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aRefusedPadPass*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPassEndedByTheSong*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopping*' \
               --tests com.choplab.ui.AccessibilityFollowupTest --tests com.choplab.ui.ContinuousKeyboardAccessibilityTest \
+            :core:desktopTest --tests com.choplab.core.StudioTest \
             :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
+              --tests 'com.choplab.desktop.next.NextLyricsTest.closingCancels*' \
               --tests com.choplab.desktop.next.NextProfileLeaseTest --tests com.choplab.desktop.next.NextStartupTest \
               --tests com.choplab.desktop.next.JavaSoundMicInputTest --tests com.choplab.desktop.next.NextMacAudioTest \
             :desktop:installDist
