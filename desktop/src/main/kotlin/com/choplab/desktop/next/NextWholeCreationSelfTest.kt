@@ -80,6 +80,7 @@ object NextWholeCreationSelfTest {
                 }
                 until { restored.studio.work.value.preparationId == null }
                 check(!restored.studio.document.value.padAudioPending) { "The restored PAD bank is not ready: $name" }
+                check(restored.engine.snapshot().programRevision == restored.studio.document.value.revision)
                 check(restored.studio.document.value.project == saved) { "Restored document differs: $name" }
                 for (asset in saved.assets) check(sha256(restored.assets.read(asset)) == assetHashes.getValue(asset.hash))
                 val out = run.resolve("$name.wav")

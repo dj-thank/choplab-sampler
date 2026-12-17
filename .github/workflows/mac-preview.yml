@@ -119,7 +119,8 @@ jobs:
             --tests com.choplab.jvm.AssetStagingRecoveryTest \
             --tests com.choplab.jvm.PersistenceTest \
             --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.StreamFileServicesTest \
-            --tests com.choplab.jvm.EditorBackendTest \
+            --tests com.choplab.jvm.EditorBackendTest --tests com.choplab.jvm.CacheAndStreamingTest \
+            --tests com.choplab.jvm.GlobalPcmBudgetTest \
             --tests com.choplab.jvm.ai.SourceVocalPreviewTest
 
       - name: Package the linked editor as a local ad-hoc Mac app
@@ -140,6 +141,7 @@ jobs:
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopping*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.adjustingOneThumb*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.changingBothRangeThumbs*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.changingSourcesWithTheSameLength*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.rapid*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.recoveredPad*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.sliderDrags*' \
