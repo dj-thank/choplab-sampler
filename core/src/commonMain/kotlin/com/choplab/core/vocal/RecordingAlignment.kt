@@ -46,6 +46,7 @@ data class AlignmentMeasurement(
 }
 
 /** The applied offset is zero after route/format/buffer/clock change until a new explicit adjustment is supplied. */
+@ConsistentCopyVisibility
 data class RecordingAlignment private constructor(
     val route: AudioRouteIdentity?,
     val status: AlignmentStatus,

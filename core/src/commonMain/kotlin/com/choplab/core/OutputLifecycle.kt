@@ -24,8 +24,6 @@ class OutputLifecycle {
         return desired.compareAndSet(previous, Any())
     }
 
-    /** A delayed failure on a discarded device must never cancel a newer request. */
-    fun fail(request: Any?) {
-        if (request != null) desired.compareAndSet(request, failed)
-    }
+    /** Only the current output can fail. Late errors after release or replacement return false. */
+    fun fail(request: Any?): Boolean = request != null && desired.compareAndSet(request, failed)
 }

@@ -5,6 +5,7 @@ import com.choplab.core.model.*
 import com.choplab.engine.Tempo
 
 /** Song-clock punch interval and the microphone's extra crossfade handles; all ranges are end-exclusive 48 kHz. */
+@ConsistentCopyVisibility
 data class VocalPunchPlan private constructor(
     val punchIn: Long,
     val punchOut: Long,
