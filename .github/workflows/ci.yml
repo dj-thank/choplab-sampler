@@ -81,7 +81,8 @@ jobs:
       - name: Unit tests, lint, and debug APK
         run: >-
           ./gradlew --stacktrace
-          :engine:desktopTest :core:desktopTest :core:compileAndroidMain :jvm:test :ui:desktopTest :ui:compileAndroidMain :app:compilePreviewKotlin :app:mergeExtDexPreview :shared:desktopTest
+          :ui:compileAndroidMain :shared:compileAndroidMain :app:compilePreviewKotlin
+          :engine:desktopTest :core:desktopTest :core:compileAndroidMain :jvm:test :ui:desktopTest :app:mergeExtDexPreview :shared:desktopTest
           :jvm-core:test
           :shared:testAndroidHostTest
           :app:testDebugUnitTest

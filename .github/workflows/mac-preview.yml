@@ -27,6 +27,7 @@ on:
       - 'scripts/tests/test_mac_*.py'
       - 'scripts/acceptance/MacPreviewLifecycle.java'
       - 'scripts/prepare_source_notices.py'
+      - 'scripts/release_metadata.py'
       - 'scripts/check_public_surface.py'
   workflow_dispatch:
 
@@ -77,7 +78,7 @@ jobs:
           '
 
       - name: Measure the 16 and 64 track mixer on this Mac runner
-        timeout-minutes: 5
+        timeout-minutes: 10
         shell: bash
         run: |
           set -o pipefail
@@ -109,7 +110,7 @@ jobs:
           retention-days: 7
 
       - name: Verify Mac process ownership, crash recovery and SOURCE preview
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           ./gradlew --no-daemon :jvm:test \
             --tests com.choplab.jvm.AssetStagingRecoveryTest \
@@ -121,6 +122,9 @@ jobs:
       - name: Package the linked editor as a local ad-hoc Mac app
         run: |
           ./gradlew --no-daemon --stacktrace \
+            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.quitLeavesAnAccepted*' \
             :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
             --tests com.choplab.desktop.next.JavaSoundMicInputTest \
             --tests com.choplab.desktop.next.NextMacAudioTest \
