@@ -53,8 +53,10 @@ internal class NextMacAudio(
     suspend fun openMicrophone(): MicInput? {
         synchronized(gate) { if (changing) return null; opening++ }
         return try {
-            microphonePermission = permission(com.choplab.jvm.inputOpeningActive())
-            if (microphonePermission != MacMicrophonePermission.Status.AUTHORIZED) return null
+            val requested = com.choplab.jvm.inputOpeningActive()
+            if (!requested()) return null
+            microphonePermission = permission(requested)
+            if (microphonePermission != MacMicrophonePermission.Status.AUTHORIZED || !requested()) return null
             val id = selection.value.inputId
             val open = synchronized(gate) { endpoints[id]?.openInput }
                 ?: if (id == 0) (suspend { JavaSoundMicInput.open() }) else null
@@ -93,14 +95,19 @@ internal class NextMacAudio(
     }
     companion object {
         private const val DEFAULT = "default"
+        // PortMixer exposes volume and mute controls, but cannot stream samples.
+        internal fun hasAudioLine(lines: Array<out Line.Info>, type: Class<out DataLine>) =
+            lines.any { type.isAssignableFrom(it.lineClass) }
+
         private fun javaSoundEndpoints(): List<MacAudioEndpoint> = buildList {
             add(MacAudioEndpoint(DEFAULT, "System default", { JavaSoundMicInput.open() }, { JavaSoundSink.open() }))
             for (info in AudioSystem.getMixerInfo()) {
-                val mixer = AudioSystem.getMixer(info)
-                val input: (suspend () -> MicInput?)? = if (mixer.targetLineInfo.isNotEmpty()) ({
+                // USB and Bluetooth devices may disappear after getMixerInfo().
+                val mixer = try { AudioSystem.getMixer(info) } catch (_: IllegalArgumentException) { continue }
+                val input: (suspend () -> MicInput?)? = if (hasAudioLine(mixer.targetLineInfo, TargetDataLine::class.java)) ({
                     JavaSoundMicInput.open(supported = mixer::isLineSupported, create = { mixer.getLine(it) as TargetDataLine })
                 }) else null
-                val output: (() -> AudioSink)? = if (mixer.sourceLineInfo.isNotEmpty()) ({
+                val output: (() -> AudioSink)? = if (hasAudioLine(mixer.sourceLineInfo, SourceDataLine::class.java)) ({
                     JavaSoundSink.open(mixer::isLineSupported) { mixer.getLine(it) as SourceDataLine }
                 }) else null
                 if (input != null || output != null) add(MacAudioEndpoint(

@@ -13,6 +13,7 @@ class JavaSoundMicInputTest {
     private class ScriptedLine(val format: AudioFormat, data: ByteArray, val beforeOpen: () -> Unit = {}) {
         var bufferBytes = format.frameSize * (format.sampleRate.toInt() / 2)
         var opens = 0
+        var starts = 0
         var closes = 0
         var failOpen = false
         var failClose = false
@@ -24,7 +25,7 @@ class JavaSoundMicInputTest {
                 "getFormat" -> format
                 "getBufferSize" -> bufferBytes
                 "open" -> { beforeOpen(); opens++; if (failOpen) throw IllegalStateException("Synthetic open failure"); Unit }
-                "start" -> Unit
+                "start" -> { starts++; Unit }
                 "read" -> {
                     val target = args[0] as ByteArray
                     val count = if (stopped) 0 else minOf(args[2] as Int, rest.size)
@@ -68,6 +69,32 @@ class JavaSoundMicInputTest {
             JavaSoundMicInput.open(formats = listOf(AudioFormat(48_000f, 8, 1, true, false)), supported = { true })
         }
     }
+    @Test fun cancelledOpenCannotStartTheMicrophoneOrTryAnotherFormat() = runBlocking<Unit> {
+        val format = AudioFormat(48_000f, 16, 1, true, false)
+        for (fail in listOf(false, true)) {
+            val directory = java.nio.file.Files.createTempDirectory("next-cancelled-mic-")
+            val memory = PcmMemoryBudget(1L shl 20)
+            lateinit var takes: VoiceTakes
+            val scripted = ScriptedLine(format, ByteArray(0)) { takes.cancelOpening() }
+            scripted.failOpen = fail
+            takes = VoiceTakes(FileAssetStore(directory.resolve("assets")), directory.resolve("scratch"),
+                usableDiskBytes = { 128L shl 20 }) {
+                JavaSoundMicInput.open(memory, listOf(format, format), { true }, { scripted.line })
+            }
+            try {
+                assertEquals(VoiceTakes.Start.NO_INPUT, takes.start(1))
+                withTimeout(5_000) { while (takes.inputBusy) delay(5) }
+                assertEquals(1, scripted.opens)
+                assertEquals(0, scripted.starts)
+                assertEquals(1, scripted.closes)
+                assertEquals(0L, memory.statistics().usedBytes)
+            } finally {
+                takes.close()
+                directory.toFile().deleteRecursively()
+            }
+        }
+    }
+
     @Test fun nativeAndConversionBuffersReserveBeforeOpeningAndRemainUntilClose() = runBlocking<Unit> {
         val memory = PcmMemoryBudget(1L shl 20)
         val format = AudioFormat(48_000f, 16, 2, true, false)

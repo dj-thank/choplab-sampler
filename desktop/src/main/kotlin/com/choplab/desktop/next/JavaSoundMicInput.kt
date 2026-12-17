@@ -52,7 +52,12 @@ internal class JavaSoundMicInput private constructor(private val line: TargetDat
                          formats: List<AudioFormat> = DesktopMicrophoneRecorder.microphoneFormats(),
                          supported: (DataLine.Info) -> Boolean = AudioSystem::isLineSupported,
                          create: (DataLine.Info) -> TargetDataLine = { AudioSystem.getLine(it) as TargetDataLine }): MicInput? {
+            // Native open runs on its own worker. Stopping a take revokes its request
+            // even while the worker's coroutine is still active inside line.open().
+            val requested = com.choplab.jvm.inputOpeningActive()
             for (format in formats) {
+                currentCoroutineContext().ensureActive()
+                if (!requested()) return null
                 require(format.sampleSizeInBits == 16 && !format.isBigEndian && format.channels in 1..2 &&
                     format.sampleRate.toInt() in 8_000..48_000 && format.frameSize == format.channels * 2)
                 val info = DataLine.Info(TargetDataLine::class.java, format)
@@ -63,11 +68,14 @@ internal class JavaSoundMicInput private constructor(private val line: TargetDat
                 var transferred = false
                 try {
                     currentCoroutineContext().ensureActive()
+                    if (!requested()) return null
                     line = create(info)
+                    if (!requested()) return null
                     line.open(format, format.frameSize * (format.sampleRate.toInt() / 2))
                     require(line.format.matches(format))
                     require(line.bufferSize in format.frameSize..ceiling && line.bufferSize % format.frameSize == 0)
                     currentCoroutineContext().ensureActive()
+                    if (!requested()) return null
                     line.start()
                     val input = JavaSoundMicInput(line, reserved)
                     reserved.shrinkTo(CONVERSION_BYTES + line.bufferSize)
