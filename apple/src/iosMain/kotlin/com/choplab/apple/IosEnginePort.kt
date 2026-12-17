@@ -381,6 +381,11 @@ internal class IosEnginePort(
                 val block = renderedBlocks
                 renderNanos[(block % RENDER_WINDOW).toInt()] = (monotonicNanos() - started).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                 renderedBlocks = block + 1
+                // An interruption may have stopped the route during awaitSpace or render.
+                // Never enqueue the finished block once that interruption is visible here.
+                if (closed) break
+                if (!outputWanted) { resetToEditingOnly(DriverFault.NONE); continue }
+                if (route.faulted) { resetToEditingOnly(DriverFault.WRITE_FAILED); continue }
                 // This long-lived NSThread has no UIKit run loop to drain temporary
                 // Objective-C objects created while scheduling AVAudioPlayerNode buffers.
                 if (!autoreleasepool { route.write(floats, count) }) { resetToEditingOnly(DriverFault.WRITE_FAILED); continue }
