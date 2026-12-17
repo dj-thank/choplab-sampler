@@ -102,12 +102,15 @@ class ProjectTransitionTest {
                 }
                 val before = h.studio.document.value
                 withTimeout(2000) { h.presenter.prepareToClose() }
+                // The UI state is projected by combine/stateIn on the presenter's worker scope.
+                h.until { it.closing }
                 assertFalse(withTimeout(2000) { choosing.await() }); assertTrue(h.pickerCancelled)
                 assertTrue(withTimeout(2000) { h.presenter.finishRecording() })
                 var saves = 0; var closes = 0
                 assertFalse(closeAfterAutosave({ saves++; error("Synthetic final save failure") }, { false }) { closes++ })
                 assertEquals(1, saves); assertEquals(0, closes)
                 h.presenter.cancelClose()
+                h.until { !it.closing }
                 assertEquals(before, h.studio.document.value)
                 h.blockPicker = null
                 assertTrue(h.presenter.dispatch(ContinuousEditorAction.SetTempo(121)))

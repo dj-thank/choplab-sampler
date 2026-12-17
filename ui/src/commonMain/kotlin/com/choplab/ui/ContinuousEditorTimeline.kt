@@ -82,7 +82,7 @@ private data class CEPlacementTarget(val visible: Rect, val origin: Offset, val 
         val usable = maxWidth - 18.dp
         val minimum = (300.dp / usable).coerceAtLeast(.2f)
         val maximum = (1 - 300.dp / usable).coerceAtMost(.8f)
-        var fraction by remember(state.paneFraction) { mutableStateOf(state.paneFraction.coerceIn(minimum, maximum)) }
+        var fraction by remember(state.paneFraction, usable) { mutableStateOf(state.paneFraction.coerceIn(minimum, maximum)) }
         Row(Modifier.fillMaxSize()) {
             CEPadsPanel(state, onAction, readout, Modifier.width(usable * fraction).fillMaxHeight(), { draggedPad = it }, drop)
             val dividerLabel = stringResource(Res.string.ce_divider)
@@ -94,14 +94,17 @@ private data class CEPlacementTarget(val visible: Rect, val origin: Offset, val 
                     contentDescription = dividerLabel
                     progressBarRangeInfo = ProgressBarRangeInfo(fraction, minimum..maximum)
                     setProgress { onAction(ContinuousEditorAction.ResizePanes(it.coerceIn(minimum, maximum))); true }
-                }.focusable().onKeyEvent { event ->
+                }.onKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) false else when (event.key) {
                         Key.DirectionLeft -> { onAction(ContinuousEditorAction.ResizePanes((fraction - .02f).coerceAtLeast(minimum))); true }
                         Key.DirectionRight -> { onAction(ContinuousEditorAction.ResizePanes((fraction + .02f).coerceAtMost(maximum))); true }
                         else -> false
                     }
-                }.pointerInput(usable, minimum, maximum) {
-                    detectDragGestures(onDragEnd = { onAction(ContinuousEditorAction.ResizePanes(fraction)) }) { change, delta ->
+                }.focusable().pointerInput(usable, minimum, maximum, state.paneFraction) {
+                    detectDragGestures(
+                        onDragEnd = { onAction(ContinuousEditorAction.ResizePanes(fraction)) },
+                        onDragCancel = { fraction = state.paneFraction.coerceIn(minimum, maximum) },
+                    ) { change, delta ->
                         change.consume()
                         fraction = (fraction + delta.x / with(density) { usable.toPx() }).coerceIn(minimum, maximum)
                     }

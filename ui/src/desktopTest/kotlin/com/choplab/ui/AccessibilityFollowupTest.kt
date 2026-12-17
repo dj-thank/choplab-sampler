@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.choplab.core.DocumentState
 import com.choplab.core.model.*
 import com.choplab.core.chop.*
@@ -41,6 +42,50 @@ class AccessibilityFollowupTest {
             scene.invoke("ce-clip-track"); scene.invoke("ce-clip-track-voice")
             assertEquals(ContinuousEditorAction.MoveClip(clip.id, "voice", 288_001), actions.last())
             assertEquals(clip, state.clips.single())
+        } finally { scene.close() }
+    }
+
+    @Test fun dividerFollowsWindowWidthAndKeepsThePreferredSplitUntilEdited() = runBlocking<Unit> {
+        val width = mutableStateOf(1800.dp)
+        val state = mutableStateOf(ContinuousEditorFixture.state().copy(paneFraction = .8f))
+        val actions = mutableListOf<ContinuousEditorAction>()
+        val scene = ImageComposeScene(1800, 1024, Density(1f), coroutineContext = coroutineContext) {
+            CETheme {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.width(width.value).fillMaxHeight()) {
+                        CEBeatWorkspace(state.value, actions::add, ContinuousEditorFixture::readout, 0L, compact = false)
+                    }
+                }
+            }
+        }
+        fun divider() = scene.node("ce-divider").config[SemanticsProperties.ProgressBarRangeInfo]
+        try {
+            for (preferred in listOf(.8f, .2f)) {
+                state.value = state.value.copy(paneFraction = preferred)
+                scene.settle()
+                assertEquals(preferred, divider().current)
+                width.value = 960.dp
+                scene.settle()
+                val info = divider()
+                assertTrue(info.range.start > .3f)
+                assertEquals(preferred.coerceIn(info.range), info.current)
+                val bounds = scene.node("ce-divider").boundsInWindow
+                assertTrue(bounds.left >= 299f && 960f - bounds.right >= 299f, "bounds=$bounds")
+                assertTrue(actions.isEmpty(), "Resizing the window must preserve the stored preference")
+                assertTrue(scene.node("ce-divider").config[SemanticsActions.RequestFocus].action!!.invoke())
+                scene.settle()
+                val key = if (preferred > .5f) Key.DirectionLeft else Key.DirectionRight
+                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
+                scene.settle()
+                val resized = assertIs<ContinuousEditorAction.ResizePanes>(actions.single())
+                val delta = if (preferred > .5f) -.02f else .02f
+                assertEquals(info.current + delta, resized.fraction, .0001f)
+                actions.clear()
+                width.value = 1800.dp
+                scene.settle()
+                assertEquals(preferred, divider().current)
+            }
         } finally { scene.close() }
     }
 
