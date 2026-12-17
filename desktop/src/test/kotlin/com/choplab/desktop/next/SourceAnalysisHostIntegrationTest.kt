@@ -39,12 +39,21 @@ class SourceAnalysisHostIntegrationTest {
                     override suspend fun chooseSave() = backend.files.register(archive)
                     override suspend fun chooseExport(frames: Long) = ExportRequest(backend.files.register(exported), frames.toInt(), bits = 24)
                 })
-                val scene = ImageComposeScene(width = width, height = height, density = Density(1f, font), coroutineContext = coroutineContext) {
-                    val state by presenter.state.collectAsState()
-                    val analysis by presenter.sourceAnalysis.collectAsState()
-                    ContinuousEditor(state, presenter::onAction, presenter::readout, sourceAnalysis = analysis)
-                }
-                try {
+                withEditorScene(
+                    width, height, Density(1f, font),
+                    cleanup = {
+                        presenter.close()
+                        host.close()
+                        scope.cancel()
+                        backend.shutdown()
+                        directory.toFile().deleteRecursively()
+                    },
+                    content = {
+                        val state by presenter.state.collectAsState()
+                        val analysis by presenter.sourceAnalysis.collectAsState()
+                        ContinuousEditor(state, presenter::onAction, presenter::readout, sourceAnalysis = analysis)
+                    },
+                ) { scene ->
                     val source = directory.resolve("source.wav")
                     val samples = FloatArray(12 * 48_000 * 2) { index ->
                         val frame = index / 2
@@ -122,8 +131,6 @@ class SourceAnalysisHostIntegrationTest {
                         assertEquals(applied.project, restored.studio.document.value.project)
                         assertContentEquals(Files.readAllBytes(source), restored.assets.read(applied.project.asset(hash)))
                     } finally { restored.shutdown() }
-                } finally {
-                    scene.close(); presenter.close(); host.close(); scope.cancel(); backend.shutdown(); directory.toFile().deleteRecursively()
                 }
             }
         } finally { Locale.setDefault(previous) }

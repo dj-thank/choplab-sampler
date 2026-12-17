@@ -216,15 +216,24 @@ class AutoChopHostTest {
                 val host = DesktopEditorPorts(backend) { null }
                 val presenter = ContinuousEditorPresenter(backend.studio, scope, host)
                 val assignments = mutableListOf<ContinuousEditorAction.AssignSourceSlice>()
-                val scene = ImageComposeScene(width = width, height = height, density = Density(1f, font), coroutineContext = coroutineContext) {
-                    val state by presenter.state.collectAsState()
-                    val chop by presenter.autoChop.collectAsState()
-                    ContinuousEditor(state, { action ->
-                        if (action is ContinuousEditorAction.AssignSourceSlice) assignments += action
-                        presenter.onAction(action)
-                    }, presenter::readout, autoChop = chop)
-                }
-                try {
+                withEditorScene(
+                    width, height, Density(1f, font),
+                    cleanup = {
+                        presenter.close()
+                        host.close()
+                        backend.shutdown()
+                        scope.cancel()
+                        directory.toFile().deleteRecursively()
+                    },
+                    content = {
+                        val state by presenter.state.collectAsState()
+                        val chop by presenter.autoChop.collectAsState()
+                        ContinuousEditor(state, { action ->
+                            if (action is ContinuousEditorAction.AssignSourceSlice) assignments += action
+                            presenter.onAction(action)
+                        }, presenter::readout, autoChop = chop)
+                    },
+                ) { scene ->
                     fun sliceText() = scene.nodes().firstOrNull {
                         it.config.getOrNull(SemanticsProperties.TestTag) == "ce-chop-slice"
                     }?.config?.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
@@ -344,7 +353,7 @@ class AutoChopHostTest {
                     backend.flushAutosave()
                     assertEquals(final, AutosaveStore(directory.resolve("profile/autosave"), fresh).recover()!!.project)
                     assertEquals(cuts, final.source!!.markers)
-                } finally { scene.close(); presenter.close(); host.close(); backend.shutdown(); scope.cancel(); directory.toFile().deleteRecursively() }
+                }
             }
         } finally { Locale.setDefault(previous) }
     }
@@ -395,29 +404,38 @@ class AutoChopHostTest {
                         "original=${backend.engine.originalPlayback()}, originalProbe=${backend.engine.originalPlaybackProbe()}, " +
                         "probe=${backend.engine.liveChopProbe()}, output=${backend.engine.snapshot()}, driver=${backend.engine.status.value}")
                 }
-                val scene = ImageComposeScene(width = width, height = height, density = Density(1f, font), coroutineContext = coroutineContext) {
-                    val state by presenter.state.collectAsState()
-                    ContinuousEditor(state, { action ->
-                        if (action == ContinuousEditorAction.OpenLiveChopTiming || action == ContinuousEditorAction.CloseLiveChopTiming ||
-                            action is ContinuousEditorAction.SetLiveChopCorrection) {
-                            timingActions += action
-                            timingObservations += "${System.nanoTime()}: $action ui=${state.liveChopTiming} " +
-                                "probe=${backend.engine.liveChopProbe()} work=${backend.studio.work.value} driver=${backend.engine.status.value}"
-                        }
-                        if (action == ContinuousEditorAction.BeginLiveChop || action == ContinuousEditorAction.EndLiveChop ||
-                            action == ContinuousEditorAction.StopAll || action is ContinuousEditorAction.CapturePad ||
-                            action is ContinuousEditorAction.TapPad || action is ContinuousEditorAction.ReleasePad) observeLive("action=$action")
-                        presenter.onAction(action)
-                    }, {
-                        presenter.readout().also { clock ->
-                            if (liveStarted != 0L && liveReadouts.getOrDefault(livePhase, 0) < 4) {
-                                liveReadouts[livePhase] = liveReadouts.getOrDefault(livePhase, 0) + 1
-                                observeLive("readout", clock)
+                withEditorScene(
+                    width, height, Density(1f, font),
+                    cleanup = {
+                        presenter.close()
+                        host.close()
+                        backend.shutdown()
+                        scope.cancel()
+                        directory.toFile().deleteRecursively()
+                    },
+                    content = {
+                        val state by presenter.state.collectAsState()
+                        ContinuousEditor(state, { action ->
+                            if (action == ContinuousEditorAction.OpenLiveChopTiming || action == ContinuousEditorAction.CloseLiveChopTiming ||
+                                action is ContinuousEditorAction.SetLiveChopCorrection) {
+                                timingActions += action
+                                timingObservations += "${System.nanoTime()}: $action ui=${state.liveChopTiming} " +
+                                    "probe=${backend.engine.liveChopProbe()} work=${backend.studio.work.value} driver=${backend.engine.status.value}"
                             }
-                        }
-                    })
-                }
-                try {
+                            if (action == ContinuousEditorAction.BeginLiveChop || action == ContinuousEditorAction.EndLiveChop ||
+                                action == ContinuousEditorAction.StopAll || action is ContinuousEditorAction.CapturePad ||
+                                action is ContinuousEditorAction.TapPad || action is ContinuousEditorAction.ReleasePad) observeLive("action=$action")
+                            presenter.onAction(action)
+                        }, {
+                            presenter.readout().also { clock ->
+                                if (liveStarted != 0L && liveReadouts.getOrDefault(livePhase, 0) < 4) {
+                                    liveReadouts[livePhase] = liveReadouts.getOrDefault(livePhase, 0) + 1
+                                    observeLive("readout", clock)
+                                }
+                            }
+                        })
+                    },
+                ) { scene ->
                     fun timingDiagnostics(): String = "$locale ${width}x$height font=$font " +
                         "state=${presenter.state.value.liveChopTiming}, owners=${scene.semanticsOwners.size}, " +
                         "selected=${scene.nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "ce-live-timing-MANUAL" }?.config?.getOrNull(SemanticsProperties.Selected)}, " +
@@ -581,7 +599,7 @@ class AutoChopHostTest {
                     assertContentEquals(originalBytes, fresh.read(final.asset(final.source!!.assetHash)))
                     backend.flushAutosave()
                     assertEquals(final, AutosaveStore(directory.resolve("profile/autosave"), fresh).recover()!!.project)
-                } finally { scene.close(); presenter.close(); host.close(); backend.shutdown(); scope.cancel(); directory.toFile().deleteRecursively() }
+                }
             }
         } finally { Locale.setDefault(previous) }
     }

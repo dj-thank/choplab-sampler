@@ -36,14 +36,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
 private const val H13_UI_TIMEOUT_MILLIS = 30_000L
 
 /** Component evidence on the JVM/Skiko input stack, not OS pointer or physical audio evidence. */
 class DesktopLongPressUiTest {
-    @Test fun sharedSpotifySearchResultCanBeAddedWhileSelectedSongsAreImporting() = runBlocking {
+    @Test fun sharedSpotifySearchResultCanBeAddedWhileSelectedSongsAreImporting() = runSceneTest {
         var added=0
         val scene=ImageComposeScene(width=390,height=720,density=Density(1f),coroutineContext=coroutineContext) {
             ChopLabTheme { com.choplab.sampler.ui.SpotifySearchPanel(
@@ -68,7 +67,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun selectedSpotifyFlowKeepsTrackPickingAndCompletedAudioUsableDuringImport() = runBlocking {
+    fun selectedSpotifyFlowKeepsTrackPickingAndCompletedAudioUsableDuringImport() = runSceneTest {
         for(width in listOf(390,960)) {
             val source=androidx.compose.runtime.mutableStateOf(com.choplab.sampler.source.AudioSourceState(
                 section=com.choplab.sampler.source.SourceSection.SPOTIFY,busy=true,
@@ -120,7 +119,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun connectPanelOpensTheImportDestinationAndKeepsSetupOutOfTheMainView() = runBlocking {
+    fun connectPanelOpensTheImportDestinationAndKeepsSetupOutOfTheMainView() = runSceneTest {
         for(width in listOf(760,1100)) {
             val destination=androidx.compose.runtime.mutableStateOf<com.choplab.sampler.source.SourceSection?>(null)
             var logins=0
@@ -177,7 +176,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun audioSourceHubShowsLibraryAndOneTapFavoritesAtCompactAndWideWidths() = runBlocking {
+    fun audioSourceHubShowsLibraryAndOneTapFavoritesAtCompactAndWideWidths() = runSceneTest {
         for(width in listOf(390,960)) {
             var chosen=""
             val track=com.choplab.sampler.source.SourceTrack("テスト曲","テスト奏者","https://open.spotify.com/track/0123456789012345678901",120.0)
@@ -216,7 +215,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun editedChopJoinsPreviousLoopWhenContinuingToBeat() = runBlocking {
+    fun editedChopJoinsPreviousLoopWhenContinuingToBeat() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -234,7 +233,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun rejectedLoopHandoffKeepsTheEditorAndPreviousLoop() = runBlocking {
+    fun rejectedLoopHandoffKeepsTheEditorAndPreviousLoop() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -253,7 +252,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun compactBeatKeepsWaveformAndControlsReachable() = runBlocking {
+    fun compactBeatKeepsWaveformAndControlsReachable() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext, viewportWidth = 360, viewportHeight = 520, fontScale = 1.3f)
             try {
@@ -276,7 +275,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun selectThenLoopAndAddAnotherSoundWithoutRestartingTheCore() = runBlocking {
+    fun selectThenLoopAndAddAnotherSoundWithoutRestartingTheCore() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -307,7 +306,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun beatGridFinishesWithOneTapDrumsAndPresetRhythm() = runBlocking {
+    fun beatGridFinishesWithOneTapDrumsAndPresetRhythm() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -331,7 +330,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun failedRechopStartKeepsSelectionHistoryAndTheCurrentEditor() = runBlocking {
+    fun failedRechopStartKeepsSelectionHistoryAndTheCurrentEditor() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -351,7 +350,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun selectedRangeAutomaticallyFillsTheEditorWithoutZoomOrPrecisionButtons() = runBlocking {
+    fun selectedRangeAutomaticallyFillsTheEditorWithoutZoomOrPrecisionButtons() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext, viewportWidth = 360, viewportHeight = 800, fontScale = 1.3f,
                 targetStart = 76000, targetEnd = 80000)
@@ -376,7 +375,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun rollingEndRebindsLiveLoopAndRefitsTheDisplayedRange() = runBlocking {
+    fun rollingEndRebindsLiveLoopAndRefitsTheDisplayedRange() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -397,7 +396,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun fullSourceMapRechopsFromTheTappedPositionAndRetainsEarlierCuts() = runBlocking {
+    fun fullSourceMapRechopsFromTheTappedPositionAndRetainsEarlierCuts() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -429,7 +428,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun drumSoundChangeKeepsThePlayingLoopAndEditedRhythm() = runBlocking {
+    fun drumSoundChangeKeepsThePlayingLoopAndEditedRhythm() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -468,7 +467,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun beatKeepsItsLoopRunningAcrossSelectionDrumsAndBoundaryRolls() = runBlocking {
+    fun beatKeepsItsLoopRunningAcrossSelectionDrumsAndBoundaryRolls() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -515,7 +514,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun chopAndDrumKitControlsExplainAndRejectBusyDisplayState() = runBlocking {
+    fun chopAndDrumKitControlsExplainAndRejectBusyDisplayState() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -549,7 +548,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun selectedPadClearDisarmsWhenSelectionChanges() = runBlocking {
+    fun selectedPadClearDisarmsWhenSelectionChanges() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -574,7 +573,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun arrangementCopyDisarmsAfterContentChangesAndTimeout() = runBlocking {
+    fun arrangementCopyDisarmsAfterContentChangesAndTimeout() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -606,7 +605,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun portraitSaveActionsRemainTouchSized() = runBlocking {
+    fun portraitSaveActionsRemainTouchSized() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext, viewportWidth = 360, viewportHeight = 800, fontScale = 1.3f)
             try {
@@ -625,7 +624,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun compactLayerEditorKeepsShiftControlsReachable() = runBlocking {
+    fun compactLayerEditorKeepsShiftControlsReachable() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext, viewportHeight = 520)
             try {
@@ -652,7 +651,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun liveSourceMouseClickStillCapturesAnEmptyPadThroughTheRealController() = runBlocking {
+    fun liveSourceMouseClickStillCapturesAnEmptyPadThroughTheRealController() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -676,7 +675,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun unassignedPadMouseClickAndHoldOnlySelectWithoutTrimOrAudio() = runBlocking {
+    fun unassignedPadMouseClickAndHoldOnlySelectWithoutTrimOrAudio() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             for (holdMillis in listOf(40L, 700L)) {
                 val fixture = DeckFixture.create(coroutineContext)
@@ -697,7 +696,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun assignedPadOrdinaryMouseClickAuditionsWithoutOpeningTrimOrEditing() = runBlocking {
+    fun assignedPadOrdinaryMouseClickAuditionsWithoutOpeningTrimOrEditing() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -717,7 +716,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun assignedPadLongPressStillOpensTrimWhenAuditionStartupFails() = runBlocking {
+    fun assignedPadLongPressStillOpensTrimWhenAuditionStartupFails() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
@@ -737,7 +736,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun gateSemanticsClickReleasesItsExactAuditionVoice() = runBlocking {
+    fun gateSemanticsClickReleasesItsExactAuditionVoice() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext, targetPlayMode = PadPlayMode.GATE)
             try {
@@ -754,7 +753,7 @@ class DesktopLongPressUiTest {
     }
 
     @Test
-    fun rapidGateSemanticsClicksReleaseTheirOwnVoices() = runBlocking {
+    fun rapidGateSemanticsClicksReleaseTheirOwnVoices() = runSceneTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext, targetPlayMode = PadPlayMode.GATE)
             try {

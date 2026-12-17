@@ -33,12 +33,20 @@ class NextQuickStartHostTest {
         })
         val store = FileQuickStartStore(profile.resolve("ui"))
         val guide = QuickStartController(scope, backend.studio.document.value.revision == 0L, store::completed, store::complete)
-        val scene = ImageComposeScene(1440, 838, coroutineContext = coroutineContext) {
-            val state by presenter.state.collectAsState()
-            ContinuousEditor(state, presenter::onAction, presenter::readout, quickStart = guide)
-        }
-        var saved: com.choplab.core.model.Project? = null
-        try {
+        val saved = withEditorScene(
+            1440, 838,
+            cleanup = {
+                guide.close()
+                presenter.close()
+                host.close()
+                backend.shutdown()
+                scope.cancel()
+            },
+            content = {
+                val state by presenter.state.collectAsState()
+                ContinuousEditor(state, presenter::onAction, presenter::readout, quickStart = guide)
+            },
+        ) { scene ->
             until { backend.engine.status.value.phase == DriverPhase.ATTACHED }
             val before = backend.studio.document.value
             scene.until { scene.tag("next-help-close")?.config?.getOrNull(SemanticsProperties.Focused) == true }
@@ -61,12 +69,11 @@ class NextQuickStartHostTest {
             assertTrue(presenter.dispatch(ContinuousEditorAction.Undo)); assertEquals(before.project, backend.studio.document.value.project)
             assertTrue(presenter.dispatch(ContinuousEditorAction.Redo)); assertEquals(imported.project, backend.studio.document.value.project)
             assertTrue(presenter.dispatch(ContinuousEditorAction.SaveProject)); until { backend.studio.work.value.jobId == null && Files.exists(archive) }
-            saved = backend.studio.document.value.project
+            val current = backend.studio.document.value.project
             val archiveStore = FileAssetStore(directory.resolve("archive-assets"))
-            assertEquals(saved, Files.newInputStream(archive).use { ArchiveCodec().read(it, archiveStore) })
-            assertContentEquals(bytes, archiveStore.read(saved.assets.single()))
-        } finally {
-            scene.close(); guide.close(); presenter.close(); host.close(); backend.shutdown(); scope.cancel()
+            assertEquals(current, Files.newInputStream(archive).use { ArchiveCodec().read(it, archiveStore) })
+            assertContentEquals(bytes, archiveStore.read(current.assets.single()))
+            current
         }
         try {
             val fresh = NextBackend.create(profile, sinkFactory = { CountingTestSink() }, microphone = { microphoneCalls++; null })

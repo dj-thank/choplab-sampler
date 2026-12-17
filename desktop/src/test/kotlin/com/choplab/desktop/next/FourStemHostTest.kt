@@ -77,12 +77,15 @@ class FourStemHostTest {
         try { for (locale in listOf(Locale.JAPANESE, Locale.ENGLISH)) for ((width, height, font) in listOf(Triple(1440,838,1f), Triple(390,844,2f))) {
             Locale.setDefault(locale)
             val f = Fixture()
-            val scene = ImageComposeScene(width, height, density = Density(1f, font), coroutineContext = coroutineContext) {
-                val state by f.presenter.state.collectAsState()
-                val stems by f.presenter.fourStems.collectAsState()
-                ContinuousEditor(state, f.presenter::onAction, f.presenter::readout, fourStems = stems)
-            }
-            try {
+            withEditorScene(
+                width, height, Density(1f, font),
+                cleanup = { f.close() },
+                content = {
+                    val state by f.presenter.state.collectAsState()
+                    val stems by f.presenter.fourStems.collectAsState()
+                    ContinuousEditor(state, f.presenter::onAction, f.presenter::readout, fourStems = stems)
+                },
+            ) { scene ->
                 f.ready()
                 val before = f.backend.studio.document.value
                 val originalBytes = f.backend.assets.read(f.original)
@@ -129,7 +132,7 @@ class FourStemHostTest {
                     assertContentEquals(originalBytes, restored.assets.read(f.original))
                 } finally { restored.shutdown() }
                 assertEquals(1, f.native.closes.get())
-            } finally { scene.close(); f.close() }
+            }
         } } finally { Locale.setDefault(localeBefore) }
     }
 
