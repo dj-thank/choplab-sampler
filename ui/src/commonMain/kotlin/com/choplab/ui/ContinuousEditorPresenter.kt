@@ -217,7 +217,8 @@ private data class KitQuestion(val kitId: String, val bank: List<Pad>, val repla
 /** Owned stopped take; the host keeps bytes until this context is acknowledged or explicitly discarded. */
 private data class PendingRecording(val system: Boolean = false, val voice: VoiceRecording? = null,
     val full: Boolean = false, val interrupted: Boolean = false, val applied: Boolean = false,
-    val punch: PendingPunch? = null)
+    val punch: PendingPunch? = null, val pass: PendingPass? = null)
+private data class PendingPass(val recording: HitRecording, val revision: Long, val grid: ContinuousGrid)
 private data class PendingPunch(val project: Project, val revision: Long, val request: VocalPunchRequest,
     val captured: VocalCapturedSession?, val alignment: RecordingAlignment)
 
@@ -633,7 +634,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             sourcePreview?.state?.value?.ownsSource != true) ports.cancelOriginalPreparation()
         // Nothing else runs while a take is added, and cancelling that edit would lose the take.
         if (action != ContinuousEditorAction.StopOriginal && !finishingTake &&
-            !(view.value.punchRecording && ports.vocalPunch?.progress?.value?.phase in setOf(PunchPhase.SAVING, PunchPhase.IDLE))) studio.dispatch(Action.CancelWork)
+            !(view.value.punchRecording && ports.vocalPunch?.progress?.value?.phase in setOf(PunchPhase.SAVING, PunchPhase.IDLE))) studio.dispatch(Action.InterruptPlaybackWork)
     }
 
     suspend fun dispatch(action: ContinuousEditorAction): Boolean {
@@ -709,6 +710,16 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         if (interrupts(action)) interrupt(action)
         return serialized.withLock {
         if (closingRequested) return@withLock false
+        // A rejected PAD pass is in memory. Keep its document and routes stable
+        // until it can be placed or the user explicitly discards the pass.
+        if (view.value.pendingRecording?.pass != null) when (action) {
+            ContinuousEditorAction.RetryRecordingSave, ContinuousEditorAction.DiscardPendingRecording,
+            ContinuousEditorAction.SaveProject, ContinuousEditorAction.StopAll, ContinuousEditorAction.StopOriginal,
+            ContinuousEditorAction.StopSong, ContinuousEditorAction.PauseSong, ContinuousEditorAction.StopHits,
+            is ContinuousEditorAction.ReleasePad, is ContinuousEditorAction.EndHit, is ContinuousEditorAction.DropHit,
+            is ContinuousEditorAction.Navigate, is ContinuousEditorAction.ResizePanes, is ContinuousEditorAction.CopyDiagnostics -> Unit
+            else -> return@withLock false
+        }
         // Only the owner of the edit lock can start a new recording. Arm cancellation
         // before the first suspension, including preview restoration and transport reset.
         when (action) {
@@ -720,7 +731,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         try {
             // A stop that finds no take or pass (the song already ended it) leaves its message in place, and so does
             // letting go of a PAD, which a pass ending under a held finger sends.
-            if ((action != ContinuousEditorAction.StopVoice || view.value.voice != null) &&
+            if (action !is ContinuousEditorAction.CancelExport && (action != ContinuousEditorAction.StopVoice || view.value.voice != null) &&
                 (action != ContinuousEditorAction.StopHits || view.value.hits != null) && action !is ContinuousEditorAction.ReleasePad && action !is ContinuousEditorAction.EndHit &&
                 ((action !is ContinuousEditorAction.CaptureHit && action !is ContinuousEditorAction.DropHit) || view.value.hits != null) &&
                 (action != ContinuousEditorAction.StopSourceRecording || view.value.recordingSource)) view.update { it.copy(status = null) }
@@ -839,6 +850,11 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 ContinuousEditorAction.SaveProject -> if (studio.work.value.jobId != null || studio.work.value.preparationId != null) { refusal = ContinuousStatus.BUSY; false } else withPlatformPicker { ports.chooseSave() }?.let { location ->
                     output(Operation.SAVE, location) { send(Action.Save(location)) }
                 } ?: cancelled()
+                is ContinuousEditorAction.CancelExport -> {
+                    // A delayed click after completion must leave the receipt untouched.
+                    studio.dispatch(Action.CancelExport(action.jobId))
+                    true
+                }
                 ContinuousEditorAction.ExportWav -> if (workBusy() || project.clips.isEmpty()) false else withPlatformPicker { ports.chooseExport(songFrames(project)) }?.let {
                     output(Operation.EXPORT, it.location) { send(Action.Export(it.copy(bits = view.value.exportBits, tailMode = exportTailMode()), PlaybackTarget.Arrangement())) }
                 } ?: cancelled()
@@ -1241,7 +1257,9 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 ContinuousEditorAction.DiscardPendingRecording -> {
                     val pending = pendingRecording()
                     if (pending?.applied == true) { refusal = ContinuousStatus.SAVE_FAILED; return@withLock false }
-                    if (pending?.system == true) ports.systemAudioCapture?.discard() else ports.discardVoice()
+                    if (pending?.pass == null) {
+                        if (pending?.system == true) ports.systemAudioCapture?.discard() else ports.discardVoice()
+                    }
                     view.update { it.copy(pendingRecording = null, status = ContinuousStatus.CANCELLED) }; true
                 }
                 ContinuousEditorAction.OpenScratch -> openScratch(project)
@@ -2534,13 +2552,20 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 (endFrame - active.outputDelayFrames - hit.timelineFrame).coerceIn(0L, hit.limitFrames.toLong()).toInt()) else hit
         }
         val recording = active.copy(played = played, pending = emptyMap())
+        val pass = PendingPass(recording, studio.document.value.revision, view.value.grid)
         view.update { it.copy(hits = null) }
+        return placeHitTake(pass)
+    }
+
+    private suspend fun placeHitTake(pass: PendingPass): Boolean {
+        val recording = pass.recording
         fun report(status: ContinuousStatus, ok: Boolean): Boolean {
             if (!ok) refusal = status
-            view.update { it.copy(status = status) }
+            view.update { it.copy(status = status, pendingRecording = if (ok) null else PendingRecording(pass = pass)) }
             return ok
         }
         if (recording.played.isEmpty()) return report(ContinuousStatus.HITS_EMPTY, true)
+        if (studio.document.value.revision != pass.revision) return report(ContinuousStatus.FAILED, false)
         // The song's end or a pause can end a pass outside any action: whatever goes wrong is reported, never thrown.
         return try {
             val project = studio.document.value.project
@@ -2572,7 +2597,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 if (it.performed) it in performances else !ContinuousClipEdits.transformed(project.pads[it.padId]) || it.padId in rendered
             }.sortedBy { it.timelineFrame }
             fun plan(count: Int) = try {
-                ContinuousClipEdits.intent(project, ContinuousEditorAction.PlaceHits(playable.take(count)), ::freshId, rendered, view.value.grid, performances)
+                ContinuousClipEdits.intent(project, ContinuousEditorAction.PlaceHits(playable.take(count)), ::freshId, rendered, pass.grid, performances)
             } catch (_: ContinuousClipEdits.SongFull) { null }
             // What the song cannot take is left out from the end: the longest start of the pass that fits goes on.
             var fits = 0
@@ -2590,10 +2615,13 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             val placed = intent
             when {
                 placed == null -> report(if (playable.isEmpty()) refused ?: ContinuousStatus.PLACE_FAILED else ContinuousStatus.SONG_FULL, false)
+                // A quit dialog would hide a partial result. Keep the entire pass
+                // for a visible retry or discard instead of accepting a silent loss.
+                closingRequested && fits < recording.played.size -> report(refused ?: ContinuousStatus.SONG_FULL, false)
                 // Played where the same sounds already start: nothing to add, and no Undo to promise.
                 placed.clips == project.clips -> report(ContinuousStatus.HITS_UNCHANGED, true)
                 // Added as a take is, so a stop pressed meanwhile cannot cancel it.
-                !addTake(placed) -> report(ContinuousStatus.FAILED, false)
+                !addTake(placed, pass.revision) -> report(ContinuousStatus.FAILED, false)
                 recording.overflow || fits < recording.played.size -> report(ContinuousStatus.HITS_PARTLY, true)
                 else -> report(ContinuousStatus.HITS_PLACED, true)
             }
@@ -2973,7 +3001,13 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         if (studio.work.value.jobId != null || studio.work.value.preparationId != null) return false
         val pending = pendingRecording() ?: return false
         view.update { it.copy(pendingRecording = pending, status = ContinuousStatus.SAVING) }
-        return when { pending.applied -> acknowledgeRecording(pending); pending.punch != null -> savePunch(pending); pending.voice == null -> saveSource(pending); else -> saveVoice(pending) }
+        return when {
+            pending.pass != null -> placeHitTake(pending.pass)
+            pending.applied -> acknowledgeRecording(pending)
+            pending.punch != null -> savePunch(pending)
+            pending.voice == null -> saveSource(pending)
+            else -> saveVoice(pending)
+        }
     }
     private suspend fun savePunch(pending: PendingRecording): Boolean {
         if (pending.applied) return acknowledgeRecording(pending)
@@ -3340,11 +3374,13 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         val kitSounds = p.pads.map { pad -> pad.assetHash?.let { DrumKits.identify(p.asset(it)) } }
         return ContinuousEditorState(stage = v.stage, projectTitle = p.title, documentRevision = input.document.revision, newProjectRevision = v.newProjectRevision, openProjectRevision = v.pendingProjectOpen?.revision, closing = v.closing, original = source,
             pendingRecording = v.pendingRecording != null || hasPendingInput(), pendingRecordingApplied = pendingRecording()?.applied == true,
+            pendingPadPass = v.pendingRecording?.pass != null,
             pendingRecordingCanRecoverSource = v.pendingRecording?.punch?.let { it.project != p || it.revision != input.document.revision } == true,
             assetWaveforms = v.assetWaveforms, assetWaveformNames = p.assets.associate { it.hash to it.name }, recordingPunch = v.punchRecording,
             recordingInterruption = v.recordingInterruption,
             voiceRecordingEstimateMillis = v.voiceEstimateMillis, systemRecordingEstimateMillis = v.systemEstimateMillis,
             exportBits = v.exportBits, exportTail = v.exportTail, stemProgress = input.work.stemProgress,
+            exportJobId = input.work.jobId?.takeIf { input.work.operation == Operation.EXPORT },
             completedOutputName = v.completedOutput?.first,
             originalPlaying = v.originalPlaying && !v.vocalPreview, vocalPreview = v.vocalPreview, liveChopping = v.liveChop != null, liveChopTiming = v.liveTiming, recordingVoice = v.voice != null,
             startingVoiceRecording = v.startingVoice, recordingHits = v.hits != null || v.overdub != null, loopOverdubBars = v.overdub?.bars ?: 0,

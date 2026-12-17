@@ -170,6 +170,7 @@ enum class ContinuousScratchSensitivity { FINE, NORMAL, WIDE }
     val exportBits: Int = 24,
     val exportTail: Boolean = true,
     val stemProgress: com.choplab.core.StemExportProgress? = null,
+    val exportJobId: Long? = null,
     val recordingGuide: RecordingGuideState = RecordingGuideState(),
     val bankPadBlocked: BankPadEditProblem? = null,
     val stage: ContinuousStage = ContinuousStage.CAPTURE,
@@ -181,6 +182,7 @@ enum class ContinuousScratchSensitivity { FINE, NORMAL, WIDE }
     val autosaveFailed: Boolean = false,
     val pendingRecording: Boolean = false,
     val pendingRecordingApplied: Boolean = false,
+    val pendingPadPass: Boolean = false,
     val pendingRecordingCanRecoverSource: Boolean = false,
     val assetWaveforms: Map<String, WaveformLoadState> = emptyMap(),
     val assetWaveformNames: Map<String, String> = emptyMap(),
@@ -374,6 +376,7 @@ sealed interface ContinuousEditorAction {
     data class ExportTail(val include: Boolean) : ContinuousEditorAction
     data object ExportStems : ContinuousEditorAction
     data object ExportWav : ContinuousEditorAction
+    data class CancelExport(val jobId: Long) : ContinuousEditorAction
     data object Undo : ContinuousEditorAction
     data object Redo : ContinuousEditorAction
     data object StopAll : ContinuousEditorAction

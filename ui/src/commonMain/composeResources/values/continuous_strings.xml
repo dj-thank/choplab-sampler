@@ -180,6 +180,7 @@
     <string name="ce_project_format">.choplab · Open later to edit</string>
     <string name="ce_save_audio">Listen and share your finished song</string>
     <string name="ce_save_audio_hint">Export the arranged song length as WAV audio.</string>
+    <string name="ce_cancel_export">Cancel export</string>
     <string name="ce_export_wav">Export WAV</string>
     <string name="ce_wav_format">.wav · Play in an audio player</string>
     <string name="ce_export_monitor_hint">The bar below is for monitoring. Adjust pads, tracks, and clips to change the exported mix.</string>
@@ -385,6 +386,7 @@
     <string name="ce_input_level">Input level</string>
     <string name="ce_discard_recording">Discard recording</string>
     <string name="ce_discard_recording_hint">Discard this recording without adding it to the project? Existing audio and edits are kept.</string>
+    <string name="ce_pad_pass_pending">Could not add the PAD performance. Quitting will lose it.</string>
     <string name="ce_recording_pending">A recording is waiting to be saved. Recovered recordings are added as SOURCE.</string>
     <string name="ce_retry_recording">Save / recover recording</string>
     <string name="ce_input_device_lost">Recording stopped because the input device disconnected. Captured audio is retained.</string>

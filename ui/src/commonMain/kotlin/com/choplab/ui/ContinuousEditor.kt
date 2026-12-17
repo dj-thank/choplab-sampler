@@ -660,16 +660,26 @@ import kotlin.math.roundToLong
             Modifier.fillMaxWidth(), enabled = state.permits(ContinuousCapability.LIVE_CHOP), tag = "ce-live-timing")
         CELiveChopTimingLabel(state.liveChopTiming)
         CEChopHint(state)
-        val frames = original?.frames ?: 1
+        val frames = original?.frames ?: 1L
+        val initialStart = original?.rangeStartFrame ?: 0L
+        val initialEnd = original?.rangeEndFrame ?: 0L
+        val initialRange = (initialStart.toDouble() / frames).toFloat()..(initialEnd.toDouble() / frames).toFloat()
         fun framesOf(range: ClosedFloatingPointRange<Float>): Pair<Long, Long> {
-            val a = (range.start * frames).roundToLong().coerceIn(0, frames - 1)
-            return a to (range.endInclusive * frames).roundToLong().coerceIn(a + 1, frames)
+            if (original == null) return 0L to 0L
+            // Long recordings cannot round-trip every frame through a Float thumb.
+            // Preserve the untouched endpoint and clamp only the one being moved.
+            val keepStart = range.start == initialRange.start
+            val end = if (range.endInclusive == initialRange.endInclusive) initialEnd
+                else (range.endInclusive.toDouble() * frames).roundToLong().coerceIn(if (keepStart) initialStart + 1 else 1L, frames)
+            val start = if (keepStart) initialStart
+                else (range.start.toDouble() * frames).roundToLong().coerceIn(0L, end - 1)
+            return start to end
         }
         // A drag previews locally and commits one range edit (one Undo step) when released. The preview
         // stays until the committed range arrives, or is dropped if the edit fails.
         var pending by remember(original?.id, original?.rangeStartFrame, original?.rangeEndFrame) { mutableStateOf<ClosedFloatingPointRange<Float>?>(null) }
         LaunchedEffect(state.status) { if (state.status == ContinuousStatus.FAILED) pending = null }
-        val (start, end) = pending?.let(::framesOf) ?: ((original?.rangeStartFrame ?: 0L) to (original?.rangeEndFrame ?: 0L))
+        val (start, end) = pending?.let(::framesOf) ?: (initialStart to initialEnd)
         val rangeLabel = stringResource(Res.string.ce_a11y_source_range)
         val startLabel = stringResource(Res.string.ce_a11y_source_start)
         val endLabel = stringResource(Res.string.ce_a11y_source_end)
@@ -681,9 +691,21 @@ import kotlin.math.roundToLong
         val rangeColors = SliderDefaults.colors(thumbColor = CEColor.Orange, activeTrackColor = CEColor.Orange, inactiveTrackColor = CEColor.Tan)
         val rangeState = stringResource(Res.string.ce_range, startTime, endTime)
         Text(rangeState, fontSize = 12.sp)
-        EditorRangeSlider(pending ?: (start.toFloat() / frames)..(end.toFloat() / frames), { pending = it },
+        EditorRangeSlider(pending ?: initialRange, { value ->
+            // Pointer drags may convert both thumbs through pixels. Only one thumb
+            // moves per gesture, so ignore a rounding delta on the stationary thumb.
+            val startDelta = kotlin.math.abs(value.start - initialRange.start)
+            val endDelta = kotlin.math.abs(value.endInclusive - initialRange.endInclusive)
+            pending = if (startDelta > endDelta) value.start.coerceAtMost(initialRange.endInclusive)..initialRange.endInclusive
+                else initialRange.start..value.endInclusive.coerceAtLeast(initialRange.start)
+        },
             Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ce-source-range").semantics { contentDescription = rangeLabel; stateDescription = rangeState }, enabled = rangeEnabled,
-            onValueChangeFinished = { pending?.let(::framesOf)?.let { (a, b) -> onAction(ContinuousEditorAction.SetSourceRange(a, b)) } },
+            onValueChangeFinished = {
+                pending?.let(::framesOf)?.let { (a, b) ->
+                    if (a == initialStart && b == initialEnd) pending = null
+                    else onAction(ContinuousEditorAction.SetSourceRange(a, b))
+                }
+            },
             colors = rangeColors, startInteractionSource = startInteraction, endInteractionSource = endInteraction,
             startThumb = { SliderDefaults.Thumb(startInteraction, enabled = rangeEnabled, colors = rangeColors,
                 modifier = Modifier.testTag("ce-source-range-start").semantics { contentDescription = startLabel; stateDescription = startTime }) },
@@ -760,6 +782,10 @@ import kotlin.math.roundToLong
         Text(stringResource(Res.string.ce_save_heading), fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Text(stringResource(Res.string.ce_save_summary, state.clips.size, state.tracks.size, ceTime(state.timelineDurationFrames)), fontSize = 14.sp)
         Text(stringResource(Res.string.ce_save_hint), fontSize = 14.sp, color = CEColor.Border)
+        state.exportJobId?.let { job ->
+            CEButton(stringResource(Res.string.ce_cancel_export), { onAction(ContinuousEditorAction.CancelExport(job)) },
+                Modifier.fillMaxWidth(), tag = "ce-cancel-export")
+        }
         CEActionButton(stringResource(Res.string.mixer_open), ContinuousEditorAction.Mixer(com.choplab.ui.mixer.MixerAction.Open(com.choplab.ui.mixer.MixerTarget.Master)),
             state, ContinuousCapability.MIXER, onAction, Modifier.fillMaxWidth(), tag = "ce-mixer-open")
         if (compact) { SaveCard(false, Modifier.fillMaxWidth()); SaveCard(true, Modifier.fillMaxWidth()) }

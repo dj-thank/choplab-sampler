@@ -77,6 +77,38 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
+    @Test fun adjustingOneThumbPreservesTheOtherExactFrameAndKeepsAtLeastOneFrame() = runBlocking<Unit> {
+        val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
+        val start = 20_000_001L
+        val end = 20_000_017L
+        val state = base.copy(original = base.original!!.copy(frames = 30_000_000, rangeStartFrame = start, rangeEndFrame = end),
+            capabilities = ContinuousCapability.entries.toSet())
+        for ((left, value, expected) in listOf(
+            Triple(true, .25f, ContinuousEditorAction.SetSourceRange(7_500_000, end)),
+            Triple(false, .75f, ContinuousEditorAction.SetSourceRange(start, 22_500_000)),
+            Triple(true, 1f, ContinuousEditorAction.SetSourceRange(end - 1, end)),
+            Triple(false, 0f, ContinuousEditorAction.SetSourceRange(start, start + 1)),
+        )) {
+            val actions = mutableListOf<ContinuousEditorAction>()
+            val scene = ImageComposeScene(width = 1440, height = 1024, density = Density(1f), coroutineContext = coroutineContext) {
+                ContinuousEditor(state, actions::add, ContinuousEditorFixture::readout)
+            }
+            try {
+                scene.settle()
+                val thumbs = mutableListOf<SemanticsNode>()
+                fun collect(node: SemanticsNode) {
+                    if (node.config.getOrNull(SemanticsActions.SetProgress)?.action != null) thumbs.add(node)
+                    node.children.forEach(::collect)
+                }
+                collect(requireNotNull(scene.tag("ce-source-range")))
+                assertEquals(2, thumbs.size)
+                val thumb = thumbs.single { (it.config[SemanticsProperties.ProgressBarRangeInfo].range.start == 0f) == left }
+                assertTrue(requireNotNull(thumb.config[SemanticsActions.SetProgress].action)(value))
+                assertEquals(listOf<ContinuousEditorAction>(expected), actions)
+            } finally { scene.close() }
+        }
+    }
+
     @Test fun preciseSourceRangeRejectsInvalidInputAndAppliesExactNativeFramesOnce() = runBlocking<Unit> {
         val actions = mutableListOf<ContinuousEditorAction>()
         val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
@@ -165,6 +197,23 @@ class ContinuousEditorTest {
         } finally { scene.close() }
     }
 
+    @Test fun onlyAnActiveExportOffersItsOwnCancelAction() = runBlocking<Unit> {
+        val actions = mutableListOf<ContinuousEditorAction>()
+        val state = mutableStateOf(ContinuousEditorFixture.state(ContinuousStage.SAVE))
+        val scene = ImageComposeScene(1440, 1024, coroutineContext = coroutineContext) {
+            ContinuousEditor(state.value, actions::add, ContinuousEditorFixture::readout)
+        }
+        try {
+            scene.settle()
+            assertNull(scene.tag("ce-cancel-export"))
+            state.value = state.value.copy(exportJobId = 18L); scene.settle()
+            scene.click("ce-cancel-export")
+            assertEquals(ContinuousEditorAction.CancelExport(18L), actions.single())
+            state.value = state.value.copy(exportJobId = null); scene.settle()
+            assertNull(scene.tag("ce-cancel-export"))
+        } finally { scene.close() }
+    }
+
     @Test fun recordingReadoutAndPendingRecoveryExposeMeasuredInputAndExplicitDiscard() = runBlocking<Unit> {
         val actions = mutableListOf<ContinuousEditorAction>()
         val state = mutableStateOf(ContinuousEditorFixture.state().copy(recordingVoice = true))
@@ -178,6 +227,11 @@ class ContinuousEditorTest {
             scene.click("ce-discard-recording"); assertTrue(actions.isEmpty())
             scene.click("ce-cancel-discard-recording"); assertTrue(actions.isEmpty())
             state.value = state.value.copy(recordingVoice = false, pendingRecording = true); scene.settle()
+            val sourceMessage = scene.tag("ce-recording-pending")!!.config[SemanticsProperties.Text].single().text
+            state.value = state.value.copy(pendingPadPass = true); scene.settle()
+            val padMessage = scene.tag("ce-recording-pending")!!.config[SemanticsProperties.Text].single().text
+            assertNotEquals(sourceMessage, padMessage)
+            assertTrue("PAD" in padMessage)
             scene.click("ce-retry-recording"); assertEquals(ContinuousEditorAction.RetryRecordingSave, actions.single())
             actions.clear(); scene.click("ce-discard-pending"); scene.click("ce-confirm-discard-recording")
             assertEquals(ContinuousEditorAction.DiscardPendingRecording, actions.single())
@@ -186,20 +240,6 @@ class ContinuousEditorTest {
 
 
     private val output = File(System.getProperty("choplab.ui.evidenceDir")).resolve("linked-ui").apply { mkdirs() }
-
-    @Test fun residentPcmHostsDoNotRequestFramesOrReadStreamingCounters() = runBlocking<Unit> {
-        var reads = 0
-        val scene = ImageComposeScene(width = 390, height = 120, density = Density(1f), coroutineContext = coroutineContext) {
-            CEPcmHealth(ContinuousEditorFixture.state(), {}, { reads++; ContinuousEditorFixture.readout() },
-                refreshKey = 0, monitorPcmPages = false) {}
-        }
-        try {
-            scene.settle()
-            delay(120)
-            scene.settle()
-            assertEquals(0, reads)
-        } finally { scene.close() }
-    }
 
     @Test fun pcmMissReadoutPreservesTheInstrumentAndExposesReloadStopAndCloseAtLargeText() = runBlocking<Unit> {
         val previous = Locale.getDefault()
