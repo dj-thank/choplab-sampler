@@ -9,7 +9,9 @@ on:
       - 'README.md'
       - 'gradle.properties'
       - 'gradle/libs.versions.toml'
+      - 'app/build.gradle.kts'
       - 'desktop/build.gradle.kts'
+      - 'scripts/verify_android_release.py'
       - 'scripts/prepare_source_notices.py'
       - 'scripts/export_clean_repository.py'
       - 'scripts/create_choplab.sh'
@@ -50,6 +52,7 @@ jobs:
           fi
           cat repository.json
       - name: Verify the restored repository and its source archive
+        id: restored
         shell: bash
         run: |
           set -euo pipefail
@@ -67,7 +70,7 @@ jobs:
           python3 scripts/check_repo.py --history
           python3 scripts/check_public_surface.py --source-archive ../ChopLab-source.zip
           bash scripts/run-gitleaks.sh
-          python3 scripts/release_metadata.py --check-monotonic
+          python3 scripts/release_metadata.py --check-monotonic --github-output "$GITHUB_OUTPUT"
           python3 scripts/prepare_source_notices.py --platform all --require-committed \
             --out "$RUNNER_TEMP/notices" --archive "$RUNNER_TEMP/notices.zip"
           python3 -m unittest discover -s scripts/tests -p 'test_*.py'
@@ -131,6 +134,39 @@ jobs:
               --tests com.choplab.desktop.next.NextProfileLeaseTest --tests com.choplab.desktop.next.NextStartupTest \
               --tests com.choplab.desktop.next.JavaSoundMicInputTest --tests com.choplab.desktop.next.NextMacAudioTest \
             :desktop:installDist
+          test -z "$(git status --porcelain)"
+      - name: Reopen a song using only the installed desktop libraries
+        timeout-minutes: 5
+        shell: bash
+        env:
+          ORT_DISABLE_TELEMETRY: '1'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/new-choplab/ChopLab"
+          scratch="$(mktemp -d "$RUNNER_TEMP/ChopLab studio.XXXXXXXX")"
+          java -Xmx512m -Djava.awt.headless=true -Duser.home="$scratch" -Djava.io.tmpdir="$scratch" \
+            -cp 'desktop/build/install/desktop/lib/*' com.choplab.desktop.next.NextWholeCreationSelfTest \
+            --self-test "$scratch" | tee "$scratch/creation.log"
+          tail -n 1 "$scratch/creation.log" | jq -e '
+            .status == "LOCAL_PASS" and .scope == "packaged-headless-whole-creation" and
+            .undoChecks == 15 and (.checks | index("archive-autosave-fresh-backend-all-asset-bytes-and-export") != null) and
+            .pcmAfterCloseBytes == 0 and .pcmPeakBytes > 0 and .pcmPeakBytes <= 134217728'
+      - name: Verify the independent Android Preview with its new build number
+        shell: bash
+        env:
+          VERSION: ${{ steps.restored.outputs.version }}
+          BUILD_NUMBER: ${{ steps.restored.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/new-choplab/ChopLab"
+          test "$BUILD_NUMBER" = "$(jq -er '.buildNumber' ../repository.json)"
+          ./gradlew --no-daemon --stacktrace --max-workers=2 \
+            :shared:testAndroidHostTest :app:testPreviewUnitTest :app:assemblePreview
+          apks=(app/build/outputs/apk/preview/*.apk)
+          [[ "${#apks[@]}" == 1 && "${apks[0]}" == *-unsigned.apk ]]
+          python3 scripts/verify_android_release.py --apk "${apks[0]}" \
+            --application-id com.choplab.sampler.preview --version "$VERSION-preview" --version-code "$BUILD_NUMBER"
+          python3 scripts/check_public_surface.py --archive "${apks[0]}"
           test -z "$(git status --porcelain)"
       - name: Upload the verified Git bundle and source snapshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
