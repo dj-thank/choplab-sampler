@@ -233,11 +233,12 @@ class ContinuousEditorTest {
             change(1f, .875f)
             change(.5f, 0f)
             change(.875f, 1f)
+            val hash = requireNotNull(state.original).id
             assertEquals(listOf<ContinuousEditorAction>(
                 ContinuousEditorAction.SetSourceRange(2400, 4800, 0),
-                ContinuousEditorAction.SetSourceRange(2400, 4200, 1),
-                ContinuousEditorAction.SetSourceRange(0, 4200, 2),
-                ContinuousEditorAction.SetSourceRange(0, 4800, 3),
+                ContinuousEditorAction.SetSourceRange(2400, 4200, 1, ContinuousRangeOrigin(hash, 2400, 4800, 0)),
+                ContinuousEditorAction.SetSourceRange(0, 4200, 2, ContinuousRangeOrigin(hash, 2400, 4200, 0)),
+                ContinuousEditorAction.SetSourceRange(0, 4800, 3, ContinuousRangeOrigin(hash, 0, 4200, 0)),
             ), actions)
         } finally { scene.close() }
     }
@@ -258,6 +259,25 @@ class ContinuousEditorTest {
             assertTrue(actions.isEmpty())
             scene.click("ce-source-exact-apply")
             assertEquals(listOf<ContinuousEditorAction>(ContinuousEditorAction.SetSourceRange(20_000_001, 20_000_017, state.documentRevision)), actions)
+        } finally { scene.close() }
+    }
+
+    @Test fun changingSourcesWithTheSameLengthClosesAnOldExactRangeDraft() = runBlocking<Unit> {
+        val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)
+        val state = mutableStateOf(base.copy(capabilities = ContinuousCapability.entries.toSet()))
+        val actions = mutableListOf<ContinuousEditorAction>()
+        val scene = ImageComposeScene(1440, 1024, coroutineContext = coroutineContext) {
+            ContinuousEditor(state.value, actions::add, ContinuousEditorFixture::readout)
+        }
+        try {
+            scene.settle()
+            scene.click("ce-source-exact")
+            scene.settle()
+            assertNotNull(scene.tag("ce-source-exact-apply"))
+            state.value = state.value.copy(original = requireNotNull(base.original).copy(id = "another-asset"), documentRevision = 1)
+            scene.settle()
+            assertNull(scene.tag("ce-source-exact-apply"))
+            assertTrue(actions.isEmpty())
         } finally { scene.close() }
     }
 

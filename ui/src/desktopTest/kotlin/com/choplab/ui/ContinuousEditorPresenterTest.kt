@@ -345,6 +345,32 @@ class ContinuousEditorPresenterTest {
         } finally { h.close() }
     }
 
+    @Test fun rejectedSourceRangePredecessorCannotBeReplacedByUndoAtThePredictedRevision() = runBlocking<Unit> {
+        val h = Harness()
+        try {
+            val first = ContinuousEditorAction.SetSourceRange(1200, 96_000, 0)
+            assertTrue(h.presenter.dispatch(first))
+            val second = ContinuousEditorAction.SetSourceRange(1200, 48_000, 1,
+                ContinuousRangeOrigin(h.original.hash, 1200, 96_000, 0))
+            assertTrue(h.presenter.dispatch(second))
+            // The user queues Undo and two drags from the same still-visible revision.
+            val dragA = ContinuousEditorAction.SetSourceRange(1200, 96_000, 2)
+            val dragB = second.copy(expectedRevision = 3)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.Undo))
+            val undone = h.studio.document.value
+            assertEquals(3L, undone.revision)
+            assertEquals(FrameRange(1200, 96_000), undone.project.source!!.range)
+            assertFalse(h.presenter.dispatch(dragA))
+            assertFalse(h.presenter.dispatch(dragB), "Even matching bounds must not revive a rejected gesture chain")
+            val sameRevision = requireNotNull(dragB.predecessor)
+            assertFalse(h.presenter.dispatch(dragB.copy(predecessor = sameRevision.copy(assetHash = h.chopped.hash, rejections = 2))))
+            assertFalse(h.presenter.dispatch(dragB.copy(predecessor = sameRevision.copy(startFrame = 1234, rejections = 3))))
+            assertEquals(undone, h.studio.document.value)
+            assertTrue(h.presenter.dispatch(dragB.copy(predecessor = null)), "A fresh gesture can still use the restored revision")
+            assertEquals(FrameRange(1200, 48_000), h.studio.document.value.project.source!!.range)
+        } finally { h.close() }
+    }
+
     @Test fun rejectedSourceRangeGesturesAreReportedEvenWhenTheSameStatusRepeats() = runBlocking<Unit> {
         val h = Harness()
         try {
@@ -454,6 +480,9 @@ class ContinuousEditorPresenterTest {
             h.presenter.onAction(ContinuousEditorAction.ConfirmNewProject(true, revision))
             h.until { it.status == ContinuousStatus.SAVING }
             val job = assertNotNull(h.studio.work.value.jobId)
+            // A refused edit for a different revision is not the terminal receipt for this save.
+            val other = h.studio.dispatchForResult(Action.Edit(Intent.Rename("Stale"), revision - 1))
+            assertEquals(Notice.StaleCompletion, other.notice)
             h.presenter.onAction(ContinuousEditorAction.StopAll)
             withTimeout(5_000) { while (h.engine.transport.playing) delay(5) }
             assertEquals(job, h.studio.work.value.jobId)

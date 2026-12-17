@@ -691,10 +691,13 @@ import kotlin.math.roundToLong
                 val prior = current()
                 val released = prior.release()
                 preview = released
-                if (rangeEnabled && released.latest != prior.latest) {
+                if (rangeEnabled && original != null && released.latest != prior.latest) {
                     val selection = released.latest
+                    val predecessor = prior.submitted.lastOrNull()?.let {
+                        ContinuousRangeOrigin(original.id, it.start, it.end, state.sourceRangeRejections)
+                    }
                     onAction(ContinuousEditorAction.SetSourceRange(selection.start, selection.end,
-                        prior.revision + prior.submitted.size))
+                        prior.revision + prior.submitted.size, predecessor))
                 }
             },
             colors = rangeColors, startInteractionSource = startInteraction, endInteractionSource = endInteraction,
@@ -702,10 +705,14 @@ import kotlin.math.roundToLong
                 modifier = Modifier.testTag("ce-source-range-start").semantics { contentDescription = startLabel; stateDescription = startTime }) },
             endThumb = { SliderDefaults.Thumb(endInteraction, enabled = rangeEnabled, colors = rangeColors,
                 modifier = Modifier.testTag("ce-source-range-end").semantics { contentDescription = endLabel; stateDescription = endTime }) })
-        original?.let { source -> CEExactRange(source.rangeStartFrame, source.rangeEndFrame, source.frames,
-            source.sampleRate, state.permits(ContinuousCapability.SOURCE_RANGE), "ce-source-exact") { a, b ->
-            onAction(ContinuousEditorAction.SetSourceRange(a, b, state.documentRevision))
-        } }
+        original?.let { source ->
+            key(source.id, state.documentRevision) {
+                CEExactRange(source.rangeStartFrame, source.rangeEndFrame, source.frames,
+                    source.sampleRate, state.permits(ContinuousCapability.SOURCE_RANGE), "ce-source-exact") { a, b ->
+                    onAction(ContinuousEditorAction.SetSourceRange(a, b, state.documentRevision))
+                }
+            }
+        }
         original?.let { CEChopSlices(it, state.selectedPadId, state.permits(ContinuousCapability.ASSIGN_SOURCE_RANGE), onAction) }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CEActionButton(stringResource(Res.string.ce_save_cut), ContinuousEditorAction.AssignSourceRange(state.selectedPadId), state,

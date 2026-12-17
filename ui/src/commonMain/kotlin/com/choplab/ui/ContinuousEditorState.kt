@@ -85,6 +85,14 @@ enum class ContinuousStatus {
     init { require(frames > 0 && sampleRate > 0 && rangeStartFrame >= 0 && rangeEndFrame > rangeStartFrame && rangeEndFrame <= frames) }
 }
 
+/** The preceding drag may have been submitted while the screen still showed an older document. */
+@Immutable data class ContinuousRangeOrigin(
+    val assetHash: String,
+    val startFrame: Long,
+    val endFrame: Long,
+    val rejections: Long,
+)
+
 @Immutable data class ContinuousBank(val id: Int, val name: String = "", val color: Int = 0x4477aa, val role: String = "samples") {
     init { require(id in 0..7 && color in 0..0xffffff) }
 }
@@ -392,7 +400,13 @@ sealed interface ContinuousEditorAction {
     /** Monitoring only; never alters PADs, arrangement, or exported audio. */
     data class SetOriginalMonitorGain(val gain: Float) : ContinuousEditorAction
     data class SetOriginalPitch(val semitones: Float) : ContinuousEditorAction
-    data class SetSourceRange(val startFrame: Long, val endFrame: Long, val expectedRevision: Long? = null) : ContinuousEditorAction
+    data class SetSourceRange(
+        val startFrame: Long,
+        val endFrame: Long,
+        val expectedRevision: Long? = null,
+        /** Required by the slider when predicting the revision of a preceding, unconfirmed edit. */
+        val predecessor: ContinuousRangeOrigin? = null,
+    ) : ContinuousEditorAction
     data object OpenLiveChopTiming : ContinuousEditorAction
     data object CloseLiveChopTiming : ContinuousEditorAction
     data class SetLiveChopCorrection(val route: LiveChopRoute, val correction: LiveChopCorrection) : ContinuousEditorAction

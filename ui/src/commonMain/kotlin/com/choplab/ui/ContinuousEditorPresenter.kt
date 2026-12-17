@@ -990,8 +990,17 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
                 is ContinuousEditorAction.SetSongMonitorGain -> {
                     requireGain(action.gain); ports.setSongMonitorGain(action.gain).also { ok -> if (ok) view.update { it.copy(songGain = action.gain) } }
                 }
-                is ContinuousEditorAction.SetSourceRange -> send(Action.Edit(
-                    Intent.SetSourceRange(FrameRange(action.startFrame, action.endFrame)), action.expectedRevision))
+                is ContinuousEditorAction.SetSourceRange -> {
+                    // Undo or a different edit can occupy the revision predicted for a rejected drag.
+                    // Compare its input against a single document snapshot, then fence the actor request.
+                    val document = studio.document.value
+                    val source = document.project.source
+                    val prior = action.predecessor
+                    val matches = prior == null || (action.expectedRevision == document.revision &&
+                        view.value.sourceRangeRejections == prior.rejections && source != null &&
+                        source.assetHash == prior.assetHash && source.range.start == prior.startFrame && source.range.end == prior.endFrame)
+                    matches && send(Action.Edit(Intent.SetSourceRange(FrameRange(action.startFrame, action.endFrame)), action.expectedRevision))
+                }
                 // The song key is part of the document (saved, one Undo per step); the backend plays the original at it.
                 is ContinuousEditorAction.SetOriginalPitch -> edit(Intent.SetSourcePitch(action.semitones.toDouble()))
                 ContinuousEditorAction.AutoChop -> openAutoChop()
@@ -3126,7 +3135,7 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             val location = withPlatformPicker { ports.chooseSave() } ?: return cancelled()
             if (studio.document.value.revision != before.revision || workBusy()) return false
             val saved = coroutineScope {
-                val terminal = async(start = CoroutineStart.UNDISPATCHED) { studio.notices.first { notice ->
+                val terminal = async(start = CoroutineStart.UNDISPATCHED) { studio.announcements.first { notice ->
                     notice == Notice.Completed(Operation.SAVE) || notice == Notice.Failed(Operation.SAVE) ||
                         notice == Notice.Cancelled(Operation.SAVE) || notice == Notice.StaleCompletion
                 } }
