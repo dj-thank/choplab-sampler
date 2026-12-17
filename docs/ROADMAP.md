@@ -1,33 +1,18 @@
 # ROADMAP — 現在地と残課題
 
-更新: 2026-10-25（JST）。**開発の正本はmain、本書は現在の進捗・残課題の唯一の索引**です。対象はAndroid 10+・Windows・Macと、対応再開中のiPadOS。段階0〜11の実装・検証・PR統合は承認済みです。新しい配布版の公開、実機・providerの成功、人の受入は、それぞれ実際の結果で判断します。
+`main` を開発の基準とし、実装と未完の作業をここで追跡します。過去の実行結果は対象の版に限って参照してください。
 
 ## 現在地
 
-- [PR251](https://github.com/dj-thank/choplab-sampler/pull/251)をmain `6e0e550d`へ統合。Native64件、実Simulatorアプリのbuild/導入/起動と再起動、arm64/iPhoneOS未署名buildが成功。原音/保存/構想の回帰を含み、実アプリの48kHz stereo出力routeも接続済みです。[PR256](https://github.com/dj-thank/choplab-sampler/pull/256)もmain `58bcd7b9`へ統合。[実アプリCI](https://github.com/dj-thank/choplab-sampler/actions/runs/40200772853)でNative67件と、取込→再生buffer消費→SOURCE/HAND/曲の独立→24bit書出し→保存→新プロセスでの復元/Undo/Redoが成功。原音hashは再起動前後で一致しました。所有iPadの署名はMacキーチェーン解除待ちで、実機導入・聴感・マイク・VoiceOverは未確認です。
-- Mac版は検証済み配布物をTailscale経由で独立profileへ配置し、bundle署名整合と実Mac上のウィンドウ起動を確認。通常の制作データは開いていません。実音と物理入力、人の使い勝手は別の受入です。
-- [PR249](https://github.com/dj-thank/choplab-sampler/pull/249) をmain `bba765e2`へ統合。実HTTPS receiptのJAR照合とMacの16/64track計測を追加し、ICU79.1を含むexact依存集合を照合。必須3CI・Mac CI成功。計測は合成JVMの結果で、物理音と10分underrunは未確認です。
-- NIO 2.1.5本体は、固定source・Bazel・公開R8配布変換から全1,459 classのbytes一致を確認しました。577 source fileのheaderとclassの対応を機械可読表にし、GPLv2＋Classpath例外本文を配布用noticeへ追加。configurationの29補助classも[PR254](https://github.com/dj-thank/choplab-sampler/pull/254)で全class bytesを再現。生成JSON/lint、他native依存、全体のsource配布経路は引続き未確認です。
-- 出力再接続の試験計測 [PR246](https://github.com/dj-thank/choplab-sampler/pull/246) と、Mac更新待機・現行native依存の照合 [PR247](https://github.com/dj-thank/choplab-sampler/pull/247) をmain `dedaecba` まで統合済み。必須CI3件とMac CIが成功し、main treeは検証済み候補と一致します。Macの実ZIP導入・更新、14単体試験、合成制作・11codec・通常終了/再開を確認。実音/物理マイク/VoiceOverは未確認です。
-- 4-partモデルの既定HTTPS取得処理で初回取得・途中取消・cache再使用・破損検出・修復取消時の旧cache保全・全修復を確認しました。固定165,612,636 bytes/SHA-256一致、part残留0。対象JVM/coreは `315e98ba` からmain `dedaecba` までproduction source差分0で、JARのhashと実行receiptを保持。再現入口は [FourStemDownloadCheck](../scripts/acceptance/FourStemDownloadCheck.java)。アプリの取得UI・他OS・推論品質の実機受入は別です。
-- トリム済みピッチ補正は非48kHz原音も正規化した比較用原音を保存し、範囲・配置・来歴を保って切替できます。WSOLA再伸縮は全原音文脈から再処理し、基準cropから端点を求めるためテンポを往復しても丸め誤差を累積しません。schema16で保存し、schema10–15を明示移行します。実音・人の品質受入は別です。
-- 追加改善: [MacのZIP導入/更新](https://github.com/dj-thank/choplab-sampler/pull/242)、[ミキサーの不変判定](https://github.com/dj-thank/choplab-sampler/pull/243)、[所有付き資産staging復旧](https://github.com/dj-thank/choplab-sampler/pull/244)、[trim済みpitch再編集と分割来歴](https://github.com/dj-thank/choplab-sampler/pull/245)、[出力再接続の試験計測](https://github.com/dj-thank/choplab-sampler/pull/246)。Mac更新時の一時的なbundle読取にも、上限付きのidle再確認で対応します。未対応・実機未確認の範囲は下表に残します。
-- 制作・録音・編集の保全と操作UX改善 [PR239](https://github.com/dj-thank/choplab-sampler/pull/239) をmain `a3454724`へ統合済み。保存/取消、STEP下書き、録音終了通知、大文字でのミキサー、Mac梱包を改善しました。
-- Android試験の古いXMLによる誤判定を防ぐ [PR240](https://github.com/dj-thank/choplab-sampler/pull/240) は [PR241](https://github.com/dj-thank/choplab-sampler/pull/241) でmain `cce5207d`へ統合済み。元コミット `3b66138a` を履歴に保持。統合後mainのWindows/Android/履歴とMac CIも成功しました。
-- `main-onmp9o` の変更履歴とVOCAL試験の保存再開timeout診断を採用。Applyの診断はmainの新しい実装を保持しました。`claude/mac-status-20261007` の内容は既にmainへ含まれています。
-- iPadホスト試作 `15563646` は未統合の保存候補です。アプリの入口・署名・受入がなく、`apple/build/`の生成物も含むため、製品へそのまま取り込みません。元コミットを保存タグで保全しています。
-- PR/Issueの追跡を本書へ集約し、前回整理でopen PR/Issueは0、remote作業ブランチはmainのみにしました。追加改善は限定PRで検証してからmainへ戻します。未実装の機能や実機で未確認の項目は、下の残課題として引き継ぎます。
+- **Macを優先**　Apple Silicon向けNEXTで、取込・チョップ・ビート・保存の4工程を扱います。配布用ZIPからの導入、更新、起動、保存再開は [Mac CI](../.github/workflows/mac-preview.yml) の対象です。実音、物理マイク、システム音声、VoiceOverでの確認が残ります。
+- **制作データ**　現行形式はschema 16です。schema 10〜15を読み込み、原音と加工履歴、Undo、ステレオの左右を保持します。さらに古い形式は原音救出の経路を使います。自動保存は3世代を保持し、必要な音源を検証できた最新の世代から開きます。
+- **音声と操作**　128 PADと1,024クリップを別々の音源で埋めた場合の再登録、再生中の割り当て、処理時間を計測します。ウィンドウ変更後のPADとタイムラインの幅、キーボード操作、録音と終了の競合を回帰試験に含めます。
+- **Android / Windows**　[共通CI](../.github/workflows/ci.yml) でテスト、パッケージ、履歴検査と依存一覧を確認します。Android SDK 37.0で動作するCompose BOMを維持し、37.1を要求する版はSDK更新と一緒に再検証します。
+- **iPadOS**　[Appleホスト](../apple/README.md) と [Simulator CI](../.github/workflows/ipad-native-foundation.yml) があります。未署名ビルド、実機への署名導入、物理入出力は各々の結果で判断します。
 
 ## 使う・開発する
 
-| 目的 | 入口 |
-|---|---|
-| 入手・対応OS・基本操作 | [README](../README.md) |
-| Macの開発起動・debug・Preview梱包 | [desktop/README](../desktop/README.md) |
-| 開発環境・コマンド | [CONTRIBUTING](../CONTRIBUTING.md) |
-| 検証の実行と証拠の扱い | [TESTING](TESTING.md) |
-| 署名・配布・Previewと正式版の区別 | [RELEASE](RELEASE.md) |
-| 変更ルール | [AGENTS](../AGENTS.md) |
+[最初の制作](../README.md) · [開発環境とモジュール](../CONTRIBUTING.md) · [確認方法](TESTING.md) · [配布条件](RELEASE.md)
 
 ## 実装と受入の状況
 
@@ -60,6 +45,7 @@ Issueを閉じることと、機能の実装完了は区別します。下記は
 | P1 | Macの日常制作受入 | main由来artifactで導入/通常終了/保存再開、実音/物理マイク/システム音、VoiceOverを確認。専用profileの検証済み配布物で実Macの署名整合・ウィンドウ起動を確認。日常制作・実音・物理マイク・システム音・VoiceOverは未確認 |
 | P2 | iPadOSアプリ | 保存/資産・基本制作・構想のNative試験、実アプリのbuild/導入/再起動をCIへ接続。arm64だけを対象にし、app内の既知NOTICE/取得索引をsource revisionと照合。署名・所有iPad・物理音と未接続adapterの受入を継続 |
 | P2 | 正式配布 | [RELEASE](RELEASE.md)の署名・公証・サイズ・完全source/NOTICEと実artifactのhashを確認。main更新から公開を推定しない |
+| P2 | iPadの独立ピアノ練習（旧 [#255](https://github.com/dj-thank/choplab-sampler/issues/255)） | 要望として保存。両手・左右別の再生、速度・音量、再生/停止と秒数・時刻移動、練習専用のボタン割当と終了時の復元が必要。左右未分類のMIDIの扱い、動画との同期と音量の対象を決め、権利を確認した素材で実機検証する。未実装。 |
 
 ### 構想形成ワークスペース（旧 #221–#227）
 
@@ -79,22 +65,7 @@ Issueを閉じることと、機能の実装完了は区別します。下記は
 
 ## 検証の根拠
 
-- 2026-10-25候補: schema16のcore132件とpitch/stretch画面27件がWindows/JDK21で成功。JVM関連39件では8/44.1/48/96kHzの実WAV、全原音文脈とのhash/PCM一致、保存再開、繰返し伸縮、1frame crop、左右/原音保全を検査。core/画面はその後の96kHz微小範囲のtyped拒否も含み、独立レビューは具体的指摘なし。最終PR headの全CIで統合を確認する。実音・物理入力・Humanは未確認。
-- 2026-10-22: 48kHz原音のトリム済み保存版切替はWindows/JDK21でcore127件・UI15件・JVM10件の計152件が成功（失敗/error/skip 0）。1frameと両端のcrop、配置・他clip・来歴、原音からの再編集、保存再開、1切替1Undo、8/44.1/96kHzの拒否と直接reducer経路を確認。既存の全原音文脈とのWAV一致・archive再開・長尺処理も成功。DSPと保存schemaは変更せず、実音・物理入力・人の品質受入は別です。
-- PR239 head `da1270cd` とCI checkout `66fdaf9f` はtree `56a3865a`が一致。[Windows/Android/履歴](https://github.com/dj-thank/choplab-sampler/actions/runs/38377899819)、[Mac](https://github.com/dj-thank/choplab-sampler/actions/runs/38377899768)、[Apple共通](https://github.com/dj-thank/choplab-sampler/actions/runs/38377899828)の5チェックが成功。UI355件、関連Desktop13件は失敗/skip 0。実機導入ではありません。
-- PR240元head `3b66138a` の必須3チェックは成功。本整理の合成後にもAndroid gate/集計39件が成功。PR241最終CIと統合後main CIも成功しました。
-- 旧 [#162](https://github.com/dj-thank/choplab-sampler/issues/162) のFill後PAD操作は `4b5a23fe` で窓の終了レイヤー解放を待つ修正が統合済み。現行試験はviewport名と操作差分を診断し、7組合せの実pointer判定を保持。PR239のWindows UI全体成功を確認しました。
-- PR239のMac artifact `11802760823` は392,736,557 bytes、archive SHA-256 `b5de65dc984ea8115d18445695758f57db132f1514f2d6d522fd46f1789f6946`。保存期間7日、ad-hoc Previewです。恒久的な正式配布の入口にはしません。
-- 整理後main `cce5207d`（tree `ba6367ae`）の [Windows/Android/履歴](https://github.com/dj-thank/choplab-sampler/actions/runs/38595531602) と [Mac](https://github.com/dj-thank/choplab-sampler/actions/runs/38595531628) が成功。[Mac配布の改善 PR242](https://github.com/dj-thank/choplab-sampler/pull/242) はapp/manifest/installerを一緒に配布し、最終ZIPからの導入・更新・通常終了再開をCIへ追加。 初回CIではHomebrew SQLite 3.54.0への更新で既存の完全一致検査が停止。公式source/hash/blessingを確認し、1ライブラリだけ異なる新しい完全集合を追加しました。修正後のCI結果はPR242を参照。
-- ミキサーのbypass事前計算は旧main `cce5207d` とmaster/pre-master・全134 stem sample・meter・停止/交換/tailのbit一致を比較。Linux amd64/JDK21、192frame、warm-up/計測各1万block、32同時clipの2対比較で16track render CPU 3.2640/3.1400s→2.8020/2.8254s、64track 4.4458/4.1180s→4.2333/4.1906s。全回割当/PCM欠落0。並行build負荷があるためwall p99や実機改善には読み替えません。
-- 資産stagingの新形式はLinux/JDK21のJVM全276件成功（失敗/skip 0）。新規10件で実子JVMの強制終了・生きたpublish/adopt/retaining・複数Storeの再入lock・容量不足/取消/再試行と未知ファイル保全を確認。Mac CIにも同じprocess所有試験を追加。Windowsのsymlink権限に依存する1件は明示skipとし、lock/強制終了試験は実行する。旧形式の自動削除・電源断・分離全体のprocess間transactionは保証しない。
-- trim済みpitch再編集はcore9/UI45/JVM17/Desktop2の関連73件成功（失敗/skip 0）。8/44.1/48/96kHz境界、1frame crop、A/Bの実SOURCE再生と復帰、複製/反復/分割、Undo、元音全範囲とのrender一致・archive再開を確認。旧コードへ戻した3負例はそれぞれSTALE、recipe欠落、PITCH範囲試聴拒否で失敗。再編集の計算量は原音の全処理範囲に依存する。
-- 上記4差分の合成後もcore124/JVM278/UI15/Desktop2の419件がLinux/JDK21で成功（失敗/skip 0）。再接続の待機間隔試験は非同期openerの実行時刻から要求時刻の計測へ修正し、実open4回・要求3回と同じ待機下限を保持。関連6件成功、待機を毎回40msに戻す負例は失敗し、元の本番実装へ復元しました。
-- Windowsの資産復旧CIでは子processの終了通知後もOSのlock解放が遅れる場合を確認。既存10秒期限内で実lockの取得・解放を観測してから通常publishを1回行う試験へ修正しました。製品の待機・排他契約は維持し、修正後の関連10件はLinuxで成功。Windows/Macの結果はPR244の同一head CIを参照します。
-- PR242統合後main `bc4e0a78` の[Mac run38687220552](https://github.com/dj-thank/choplab-sampler/actions/runs/38687220552)では未起動bundleのopen handleにより更新検査が停止。所有processの種類はログでは特定できないため除外せず、既存30秒上限内で全handleの解放を再観測します。関連14件成功、旧コードの一時的読取負例は失敗。検査エラー・timeout・使用継続の拒否と、copy前後の再確認・app/manifestの復元を保持します。
-- `LOCAL_PASS → DEVICE_PASS → PROVIDER_PASS → PUBLIC_PASS → HUMAN_GO` を区別します。新しいソースや合成試験の成功を過去の実機結果へ接ぎ合わせません。
-
-- main `a3454724` のWindows再実行では、H13録音中PAD試験がSTARTING→RECORDINGの正常遷移と競合して失敗しました（[run38584688682](https://github.com/dj-thank/choplab-sampler/actions/runs/38584688682)）。recorderのflagはcontrollerの状態通知より先にtrueになるため、試験は開始をgateで保持してSTARTINGを検査し、解除後に正確なRECORDING通知を待って同じPAD/Undo/試聴禁止を検査します。本番録音・状態比較・既存5秒上限は保持し、PR241最終headとmain `cce5207d` のWindows CIで成功を確認しました。
+現在の変更には同じコミットのCIと成果物のハッシュを使います。[検証手順](TESTING.md) に従い、端末、オンライン提供元、公開条件、人の使い勝手を個別に確認します。過去の結果と課題の詳細は [2026年10月25日の検証記録](https://github.com/dj-thank/choplab-sampler/blob/0c5a2a26a4c006365bbd36e22791d98a7e49fd1c/docs/ROADMAP.md) に残しています。
 
 ## 正本と固定条件
 
@@ -125,15 +96,4 @@ Issueを閉じることと、機能の実装完了は区別します。下記は
 
 ## 整理と履歴の入口
 
-過去の長い検証記録は[整理直前のROADMAP](https://github.com/dj-thank/choplab-sampler/blob/a34547243b184439759a5e9ff30902c6a0a846f1/docs/ROADMAP.md)に全て残しています。古い「次の一手」やCI待ちは当時の記録で、現在の作業指示にはしません。完了PRの議論・CIも削除しません。
-
-| 保存した枝 | 保存タグ | 扱い |
-|---|---|---|
-| `claude/ipad-app-20261007` | `archive/20261014/claude/ipad-app-20261007` (`15563646`) | 未完成のApple hostと生成物を含む元treeを保存。main未統合 |
-| `claude/mac-status-20261007` | `archive/20261014/claude/mac-status-20261007` (`020893b3`) | mainに包含済み |
-| `main-onmp9o` | `archive/20261014/main-onmp9o` (`cce029ad`) | 変更履歴/保存再開診断を採用。Apply診断は新しいmainを保持 |
-| `codex/fix-stale-instrumentation-results-20261013` | `archive/20261014/codex/fix-stale-instrumentation-results-20261013` (`3b66138a`) | 本整理へ元履歴ごと合成 |
-
-タグは保存点で、開発ブランチや進捗の正本ではありません。ローカルの未コミットsource・制作data・別端末のworktreeはこの整理では削除しません。必要ならタグから独立branchを作って復元できます。今回の整理のrollbackは統合PRのrevertです。
-
-0.18.0以前は [archive/pre-rebuild-v0.18.0](https://github.com/dj-thank/choplab-sampler/tree/2866683a5118681cf518ef47e29cac8baf882edb) を参照してください。古いiOS配布物は現行iPadアプリではありません。
+旧版の履歴、過去のPR・Issueと保存タグは [移行元](https://github.com/dj-thank/choplab-sampler/tree/0c5a2a26a4c006365bbd36e22791d98a7e49fd1c) から参照できます。新しい作業では開発対象の `main` に対して短いブランチを使い、統合後に片付けます。過去の端末情報・制作ファイル・署名鍵は移行対象に含めません。

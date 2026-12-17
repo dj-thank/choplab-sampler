@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased — rebuild
+## Unreleased — 0.18.0 build 35
+
+- Validate Mac bundle identity and deployment target before installation. Review the December Homebrew libraries and pin the Mac and Windows media helper.
+- Reduce duplicate PCM accounting for up to 1,152 assets. Test rollback, reversed reservations and the steady-state render allocation budget.
+- Check autosave audio from the newest valid document first. Keep all three generations available for recovery.
+- Preserve the preferred BEAT split across window sizes and support the focused divider's arrow keys.
+- Check iPad Simulator process identity and bind release signing to tag pushes and the verified source repository.
+
+### Earlier rebuild work
 
 - Consolidate product contracts into nine documents, with ROADMAP as the only current progress and acceptance index.
 - Preserve ADR1–5 and research; record Android/Windows focus and concise development governance in ADR6–7.

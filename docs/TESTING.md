@@ -99,14 +99,14 @@ python3 scripts/run_mac_next_acceptance.py \
   --java-home "$JAVA_HOME"
 ```
 
-Windows の同等な配布検証は `scripts/run_windows_acceptance.py` を実 Windows の対話 desktop 上で実行します。Python 3.11+、PowerShell 7、隔離 Python 環境の `yt-dlp[default]==2026.8.19` が必要です。後者は既存 `scripts/acceptance/quickjs_offline.py` が同梱 QuickJS を実行するための、同 version の EJS adapter です。同梱 `yt-dlp.exe` 自体の version/hash は別に検査し、実 provider 接続は行いません。
+Windows の同等な配布検証は `scripts/run_windows_acceptance.py` を実 Windows の対話 desktop 上で実行します。Python 3.11+、PowerShell 7、隔離 Python 環境の `yt-dlp[default]==2026.12.12` が必要です。後者は既存 `scripts/acceptance/quickjs_offline.py` が同梱 QuickJS を実行するための、同 version の EJS adapter です。同梱 `yt-dlp.exe` 自体の version/hash は別に検査し、実 provider 接続は行いません。
 
 対象は `:desktop:packageWindowsLinkedPreview` が生成する `desktop/build/windows-linked-preview-app-image/ChopLab Preview` 一式です。旧 `DesktopAppKt` の Preview ZIP は NEXT の証拠に使えません。梱包する writer は、専用出力先に `Compress-Archive -Path 'desktop/build/windows-linked-preview-app-image/ChopLab Preview' -DestinationPath 'dist/ChopLab-windows-next.zip' -CompressionLevel Optimal` で ZIP を作り、元 CI の source revision と SHA-256 を取得します。検証する側はこの値を別途照合して指定します。script は ZIP bytes を照合しますが、自己申告の source revision から source provenance を生成しません。
 
 ```powershell
 # 先に隔離環境へ固定した adapter を導入する。実配布 tool は ZIP 内のものを使う。
 py -3 -m venv work/windows-acceptance-python
-& work/windows-acceptance-python/Scripts/python.exe -m pip install 'yt-dlp[default]==2026.8.19'
+& work/windows-acceptance-python/Scripts/python.exe -m pip install 'yt-dlp[default]==2026.12.12'
 & work/windows-acceptance-python/Scripts/python.exe scripts/run_windows_acceptance.py `
   --archive dist/ChopLab-windows-next.zip `
   --sha256 <independently-obtained-zip-sha256> --source-revision <full-ci-source-revision> `
@@ -150,7 +150,7 @@ ADBは一つの明示serialだけを対象にし、全connected device taskを�
 
 iPadOSは [ADR10](adr/ADR-0010-ipad-native-support.md) に従い、対象の所有iPad、対応Xcode/SDK、実機用bundle/profileと署名を確認してから導入する。Native compile、Simulator、実機導入、実音/録音/遅延、VoiceOver、人の制作通しを分ける。既存JVMのallocation計測やAndroid/Macの成功をiPadへ転用しない。ユーザーが端末を手元に持つことと、remoteから操作できることは別であり、必要な実機操作は本人の接続状況に合わせる。UDID・Team・個人素材や署名情報は私有領域で扱う。
 
-[Native基盤CI](../.github/workflows/ipad-native-foundation.yml) は実ARM64 Mac/Apple SDKでdevice用とSimulator用の共有frameworkをlinkし、選択したA16 Simulatorでengine/coreと画像・tap tempoの限定試験を行う。toolchain、実行済みXML、成功したframeworkのhash、失敗を含むoutcomeをsourceへ結び付ける。SimulatorのOSと所有端末の申告OSを区別し、missing/failure/error/skipを成功にしない。添付artifactは検証のtextだけで、アプリ本体や実機用IPAではない。
+[Apple CI](../.github/workflows/ipad-native-foundation.yml) はARM64 MacとApple SDKで共有frameworkをリンクします。Nativeテストに加え、SimulatorにUIKitアプリをインストールし、素材の取込、再生バッファ消費、SOURCE・HAND・曲の独立、24bit WAV書出し、保存後の再起動、原音のハッシュ、UndoとRedoを確認します。初回プロセスの生存と別プロセスでの再起動を確認し、古い結果の再利用を防ぎます。実機向け未署名ビルドとSimulatorの成果物から、所有端末の署名・録音・実音の合格は判断できません。
 
 既存の `config/choplab-review-avd.json` とemulator runnerは、対象AVD・source provenance・実test数・fatal/ANR・font/rotation復元を検査します。テストをcompileしただけでは実行済みになりません。emulator runnerがphysical serialを拒否する保護を保持してください。
 

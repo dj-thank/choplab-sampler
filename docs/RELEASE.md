@@ -4,7 +4,9 @@
 
 ## 種類・identity・公開
 
-- version/buildNumberは `gradle.properties` の `choplabVersion` / `choplabBuildNumber` 一つから生成。moduleごとに手書きの版数を増やさない。
+- バージョンとビルド番号は `gradle.properties` の `choplabVersion` / `choplabBuildNumber` から生成します。旧タグがない場合も `choplabPreviousVersion` と `choplabPreviousBuildNumber` を下限にします。過去と同じビルド番号は拒否します。
+- 手動の `workflow_dispatch` はタグを選んでも検証専用です。正式な署名と公開は、取得索引と同じリポジトリへの注釈付きリリースタグのpushで、履歴と対象コミットを検証した場合に限ります。
+- 新しいリポジトリではAndroid Preview署名を既定で無効にします。固有の署名鍵と証明書指紋を登録した後に限り、Actions変数 `CHOPLAB_PREVIEW_SIGNING_ENABLED` を `true` にしてください。検証用APKは成果物名でsignedとunsignedを区別し、鍵が不完全な状態で署名を要求した場合は停止します。
 - Preview CI artifactの作成とGitHub Releaseの公開を分ける。PreviewはAndroid `com.choplab.sampler.preview`、ja「おとひろい Preview」/en「Earth Song Preview」、正式版と別の継続署名鍵。authority/OAuth/deep linkとWindowsデータ領域も併存確認。
 - 正式release tagはmain由来の `v${choplabVersion}`。rootが認可された公開範囲を実行し、必要check、差分、対象commit、署名、公開するbytesを直前確認する。既存tag/assetを上書きせず、失敗した公開のversionを再利用しない。
 - 段階1Cでsigned Android APK、Windows zip、SHA-256、依存一覧/SBOM、source manifestを一組にする。secretがなければdebug/unsignedへ黙ってfallbackしない。Windowsのcode-signing状態はAndroid署名と別に明記。
@@ -66,7 +68,7 @@ JDK 21とNDKを明示して実行し、`ffmpeg-audio-receipt.json` と最終APK�
 
 Windowsの初期ZIPにドラム専用モデルを同梱せず、初回の分離操作でcommit/hash/size固定のモデルを取得します。従来画面とNEXTはprofile内の `models` cacheを共有し、別process間の排他・取消・hash不一致・原子的確定を維持します。元音やProject/archiveにmodelを混ぜません。明示指定／既存Mac bundleのモデルを優先する経路は維持します。初回downloadは165,612,636 bytes、必要空き容量はこれに64MiBの余裕を加算。4stemの別モデルと実推論受入は別に扱います。Windows ORTは完全な上流JARから全Java/noticeとwin-x64 nativeを残す再現可能な派生とし、元artifact・entry集合・派生bytesを固定manifestと公開面検査で照合します。Mac/Androidのruntime梱包をこの派生へ置換しません。
 
-WindowsのEJS runtimeは `config/windows-quickjs.json` に固定した公式QuickJS-NG 0.17.0 x64を使用します。Nodeを含む既存の外部tool directoryとMacは従来経路を維持。Windows package gateでは `tools/qjs.exe` のexact bytes、source receipt、同梱MIT本文、`scripts/acceptance/quickjs_offline.py` によるyt-dlp 2026.08.19のhash検証済みEJS fixture、同条件のZIPサイズを確認します。実Windows artifact上で実行した結果とMac上の同version fixtureを区別し、新runtimeでのprovider受入も別に残します。公式EJS実行環境の置換は音声codecを変更しません。
+WindowsのEJS runtimeは `config/windows-quickjs.json` に固定した公式QuickJS-NG 0.17.0 x64を使用します。Nodeを含む既存の外部tool directoryとMacは従来経路を維持。Windows package gateでは `tools/qjs.exe` のexact bytes、source receipt、同梱MIT本文、`scripts/acceptance/quickjs_offline.py` によるyt-dlp 2026.12.12のhash検証済みEJS fixture、同条件のZIPサイズを確認します。実Windows artifact上で実行した結果とMac上の同version fixtureを区別し、新runtimeでのprovider受入も別に残します。公式EJS実行環境の置換は音声codecを変更しません。
 
 Windows の最終 150 MB 目標用に、`config/windows-ffmpeg-audio.json` の FFmpeg 8.1.2 音声専用候補を opt-in で用意します。全 native 音声 codec、既存の外部音声 codec、Media Foundation の音声 encoder、audio filter、demux、GnuTLS/SRT/SSH/ZMQ を維持し、video codec と表示用 filter、不要な debug 情報を同梱対象から外します。Rubber Band は公式 4.0.0 source から構築。compiler と UCRT の DLL/headers、元 package と対応 source、派生 files を固定し、PE import の DLL と名前付き export を照合します。これだけで Windows 実行・音質・150 MB を合格にしません。
 
@@ -150,9 +152,9 @@ noticeの配達は `scripts/prepare_source_notices.py` で共通化します。A
 main/tag rules、CODEOWNERS、review、force-push/delete禁止、secret scanning/push protection、private vulnerability reportingは管理者設定です。設定のreadbackなしに有効と断定しません。404/403は保護存在の証拠になりません。失敗や保護を迂回せず原因を示します。
 
 ```bash
-gh api repos/dj-thank/choplab-sampler/rulesets
-gh api repos/dj-thank/choplab-sampler/branches/main/protection
-gh api repos/dj-thank/choplab-sampler/actions/permissions/workflow
+gh api 'repos/{owner}/{repo}/rulesets'
+gh api 'repos/{owner}/{repo}/branches/main/protection'
+gh api 'repos/{owner}/{repo}/actions/permissions/workflow'
 ```
 
 配布を受け取る人は同梱SHA-256を照合し、attestationがある場合はrepository/sourceと一致するか検証します。attestationはplatform code-signing、脆弱性不存在、実機品質の保証ではありません。
