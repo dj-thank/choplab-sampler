@@ -45,6 +45,9 @@ def _parse_properties_text(content: str, *, path_label: str) -> dict[str, str]:
         value = value.strip()
         if not key:
             raise ValueError(f"Empty property name at {path_label}:{line_number}")
+        if key in values and key in {"choplabVersion", "choplabBuildNumber",
+                                     "choplabPreviousVersion", "choplabPreviousBuildNumber"}:
+            raise ValueError(f"Duplicate {key} at {path_label}:{line_number}")
         values[key] = value
     return values
 
@@ -68,7 +71,14 @@ def load_release_metadata(path: Path) -> ReleaseMetadata:
         raise ValueError(f"choplabBuildNumber must be an integer, found: {build_text!r}") from error
     if build_number <= 0:
         raise ValueError(f"choplabBuildNumber must be positive, found: {build_number}")
-    return ReleaseMetadata(version=version, build_number=build_number)
+    current = ReleaseMetadata(version=version, build_number=build_number)
+    if "choplabPreviousVersion" in values or "choplabPreviousBuildNumber" in values:
+        previous_version = values.get("choplabPreviousVersion", "")
+        previous_build = values.get("choplabPreviousBuildNumber", "")
+        if not VERSION_PATTERN.fullmatch(previous_version) or not re.fullmatch(r"[1-9][0-9]*", previous_build):
+            raise ValueError("Incomplete or invalid previous release metadata")
+        validate_monotonic_release_metadata(current, [ReleaseMetadata(previous_version, int(previous_build))])
+    return current
 
 
 def validate_tag(metadata: ReleaseMetadata, tag: str | None) -> None:

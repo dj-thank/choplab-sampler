@@ -47,7 +47,7 @@ jobs:
         shell: bash
         run: |
           args=(--github-output "$GITHUB_OUTPUT")
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
             git fetch --no-tags origin main:refs/remotes/origin/main
             args+=(--tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" --verify-annotated-tag --check-monotonic --reachable-ref refs/remotes/origin/main)
           fi
@@ -59,7 +59,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
+            expected="$(python3 -c 'from scripts.prepare_source_notices import REPOSITORY; print(REPOSITORY)')"
+            if [[ "$GITHUB_REPOSITORY" != "$expected" ]]; then
+              echo "Release origin does not match the source notice repository." >&2
+              exit 1
+            fi
             echo 'is_tag_release=true' >> "$GITHUB_OUTPUT"
             git fetch --no-tags origin main:refs/remotes/origin/main
             git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main || {
@@ -262,7 +267,7 @@ jobs:
 
   publish-release:
     name: Attest and publish immutable Release
-    if: needs.metadata.outputs.is_tag_release == 'true'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.metadata.outputs.is_tag_release == 'true'
     needs: [metadata, build-android, build-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 20

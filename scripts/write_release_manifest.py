@@ -11,9 +11,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 try:
-    from .prepare_source_notices import validate_archive as validate_source_notices
+    from .prepare_source_notices import REPOSITORY, validate_archive as validate_source_notices
 except ImportError:  # direct CLI invocation
-    from prepare_source_notices import validate_archive as validate_source_notices
+    from prepare_source_notices import REPOSITORY, validate_archive as validate_source_notices
 
 SHA256_SUFFIX = ".sha256"
 EXPECTED_BINARY_PATTERNS = {
@@ -143,8 +143,8 @@ def write_manifest(
         raise ValueError("build_number must be positive")
     if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
         raise ValueError("commit must be a full lowercase 40-character Git SHA")
-    if not repository or "/" not in repository:
-        raise ValueError("repository must be owner/name")
+    if repository != REPOSITORY:
+        raise ValueError("Release repository must match the source notice repository")
 
     output.parent.mkdir(parents=True, exist_ok=True)
     assets = collect_assets(directory, output)

@@ -14,6 +14,23 @@ def job_body(name: str, next_name: str) -> str:
 
 
 class ReleaseWorkflowContractTest(unittest.TestCase):
+    def test_dispatch_even_on_a_tag_is_verification_only(self):
+        metadata = job_body("metadata", "build-android")
+        self.assertEqual(2, metadata.count('if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then'))
+        self.assertLess(metadata.index('"$GITHUB_REPOSITORY" != "$expected"'), metadata.index("is_tag_release=true"))
+        self.assertIn("from scripts.prepare_source_notices import REPOSITORY", metadata)
+        publish = WORKFLOW.split("  publish-release:", 1)[1]
+        self.assertIn("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && "
+                      "needs.metadata.outputs.is_tag_release == 'true'", publish)
+
+    def test_android_signing_is_isolated_and_unsigned_candidates_are_labelled(self):
+        policy = DESKTOP_WORKFLOW.split("id: preview_signing", 1)[1].split("shell: bash", 1)[0]
+        self.assertIn("github.ref == 'refs/heads/main'", policy)
+        self.assertIn("github.event_name != 'pull_request'", policy)
+        self.assertIn("--require-signed", DESKTOP_WORKFLOW)
+        self.assertIn("variant=unsigned", DESKTOP_WORKFLOW)
+        self.assertIn("steps.preview_verify.outputs.variant", DESKTOP_WORKFLOW)
+
     def test_source_notice_sidecar_is_required_scanned_and_in_both_exact_allowlists(self):
         publish = WORKFLOW.split("  publish-release:", 1)[1]
         self.assertIn("scripts/prepare_source_notices.py --platform all --require-committed", publish)

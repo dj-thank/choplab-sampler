@@ -34,6 +34,19 @@ class ReleaseMetadataTest(unittest.TestCase):
         self.assertEqual(26, metadata.build_number)
         self.assertEqual("v0.16.2", metadata.tag)
 
+    def test_clean_history_preserves_the_build_floor_and_rejects_ambiguous_metadata(self) -> None:
+        base = "choplabPreviousVersion=0.18.0\nchoplabPreviousBuildNumber=34\n"
+        current = "choplabVersion=0.18.0\nchoplabBuildNumber=35\n"
+        path = self.write_properties(base + current)
+        self.addCleanup(path.unlink)
+        self.assertEqual(35, load_release_metadata(path).build_number)
+        for invalid in (base + current.replace("35", "34"), base + current.replace("0.18.0", "0.17.9"),
+                        base + current + "choplabBuildNumber=36\n", base + current + "choplabVersion=0.19.0\n",
+                        "choplabPreviousVersion=0.18.0\n" + current, "choplabPreviousBuildNumber=34\n" + current):
+            path.write_text(invalid, encoding="utf-8")
+            with self.subTest(properties=invalid), self.assertRaises(ValueError):
+                load_release_metadata(path)
+
     def test_rejects_prerelease_suffix_that_jpackage_cannot_embed_exactly(self) -> None:
         path = self.write_properties("choplabVersion=0.16.2-preview.1\nchoplabBuildNumber=26\n")
         self.addCleanup(path.unlink)
