@@ -71,6 +71,12 @@ def restore(record, publish):
     git("fsck", "--full", "--strict")
     commit = record["commit"]
     refs = set(git("for-each-ref", "--format=%(refname)").splitlines())
+    # Git 2.48+ may set the remote's HEAD during a background fetch after a successful push.
+    if "refs/remotes/origin/HEAD" in refs:
+        require(publish and RECEIPT.is_file() and "refs/remotes/origin/main" in refs and
+                git("symbolic-ref", "--no-recurse", "refs/remotes/origin/HEAD") == "refs/remotes/origin/main",
+                "追跡する既定ブランチが想定外です。")
+        refs.remove("refs/remotes/origin/HEAD")
     require(Path(git("rev-parse", "--show-toplevel")).resolve() == WORK.resolve()
             and git("symbolic-ref", "HEAD") == "refs/heads/main"
             and "refs/heads/main" in refs
@@ -101,7 +107,7 @@ def publish_main(commit):
     def check_url():
         require(git("remote", "get-url", "--all", "origin") == URL
                 and git("remote", "get-url", "--push", "--all", "origin") == URL,
-                "Git の送信先が書き換えられています。送信しません。")
+                "Git の送信先が書き換えられています。url.*.insteadOf と pushInsteadOf を確認してください。送信しません。")
 
     # Git may ignore a command-line-only remote in get-url. Inspect a real, local remote
     # and remove just that entry before the API call, so creation can be retried safely.

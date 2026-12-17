@@ -105,7 +105,7 @@ def build(root: Path, temporary: Path, output: Path, target: str) -> dict:
     scratch = temporary / "index"
     scratch.mkdir()
     git(scratch, "init", "--quiet", "--initial-branch=main", "--object-format=sha1")
-    date = git(root, "show", "-s", "--format=%cI", revision).decode().strip()
+    date = git(root, "show", "--no-show-signature", "-s", "--format=%cI", revision).decode().strip()
     objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects").decode().strip()
     env = dict(os.environ, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects,
                GIT_AUTHOR_NAME="ChopLab contributors", GIT_COMMITTER_NAME="ChopLab contributors",
@@ -187,7 +187,8 @@ def export(root: Path, output: Path, target: str = TARGET) -> dict:
             "ダウンロードした ZIP の SHA-256 を GitHub Actions の表示と照合してから展開します。\n"
             "展開したフォルダをターミナルで開き、shasum -a 256 -c SHA256SUMS で内容を照合します。\n"
             "手元だけに作る場合は bash create-choplab.sh を実行します。\n"
-            "GitHub にも新規作成する場合は gh で dj-thank にログインし、bash create-choplab.sh --github を実行します。\n"
+            "GitHub を初めて設定する場合は gh auth login -h github.com -s workflow で dj-thank にログインします。\n"
+            "GitHub にも新規作成する場合は gh auth status でアカウントを確認し、bash create-choplab.sh --github を実行します。\n"
             f"作成先は非公開の {target} です。既存リポジトリや作業ファイルは上書きしません。\n"
             "手元に復元した直後も --github で移行できます。編集は移行完了後に始めてください。\n"
             "送信中に中断したら、通信状況と gh auth status を確認し、同じ場所で同じコマンドを再実行します。\n"
@@ -197,7 +198,7 @@ def export(root: Path, output: Path, target: str = TARGET) -> dict:
             "GitHub Actions の結果は作成先の Actions タブで確認します。\n"
             f"新しいビルド番号は {record['buildNumber']} です。Preview の署名は初期状態で無効です。\n"
             "署名鍵の設定と更新条件は docs/RELEASE.md で確認してください。\n"
-            "直接使う場合は git clone ChopLab.bundle ChopLab で復元できます。\n"
+            "作成後は ChopLab フォルダが作業場所です。cd ChopLab で移動し、git status を確認できます。\n"
             "開発手順は復元した README.md にあります。ChopLab-source.zip は閲覧用です。\n"
             "配布用の署名鍵、端末上の制作データ、旧履歴は含みません。\n", encoding="utf-8")
         sums = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in sorted(staged.iterdir()))
