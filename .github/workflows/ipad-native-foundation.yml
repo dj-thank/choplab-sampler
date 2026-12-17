@@ -132,6 +132,7 @@ jobs:
               --tests 'com.choplab.engine.MixerContractTest' \
               --tests 'com.choplab.engine.ArrangementContractTest' \
             :core:iosSimulatorArm64Test --device "$FOUNDATION_SIMULATOR" --tests 'com.choplab.core.EditSessionTest' \
+              --tests 'com.choplab.core.OutputLifecycleTest' \
             :ui:iosSimulatorArm64Test --device "$FOUNDATION_SIMULATOR" \
               --tests 'com.choplab.ui.source.OnlineArtworkIosTest' --tests 'com.choplab.ui.ContinuousTapTempoTest' \
             :apple:iosSimulatorArm64Test --device "$FOUNDATION_SIMULATOR" \
@@ -152,7 +153,7 @@ jobs:
 
           required = {
               'engine': {'com.choplab.engine.EngineContractTest', 'com.choplab.engine.DspContractTest', 'com.choplab.engine.MixerContractTest', 'com.choplab.engine.ArrangementContractTest'},
-              'core': {'com.choplab.core.EditSessionTest'},
+              'core': {'com.choplab.core.EditSessionTest', 'com.choplab.core.OutputLifecycleTest'},
               'ui': {'com.choplab.ui.source.OnlineArtworkIosTest', 'com.choplab.ui.ContinuousTapTempoTest'},
               'apple': {'com.choplab.apple.AppleCodecTest', 'com.choplab.apple.AppleStorageTest', 'com.choplab.apple.AppleStudioFlowTest', 'com.choplab.apple.AppleResourceOwnershipTest', 'com.choplab.apple.AppAcceptanceModeTest', 'com.choplab.apple.AppleInceptionStoreTest'},
           }
