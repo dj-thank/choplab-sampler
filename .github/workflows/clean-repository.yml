@@ -1,0 +1,81 @@
+name: Verify independent ChopLab repository
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/clean-repository.yml'
+      - 'scripts/export_clean_repository.py'
+      - 'scripts/create_choplab.sh'
+      - 'scripts/tests/test_clean_repository.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/clean-repository.yml'
+      - 'scripts/export_clean_repository.py'
+      - 'scripts/create_choplab.sh'
+      - 'scripts/tests/test_clean_repository.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clean-choplab-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Restore and verify a single main from the Git bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Export only the committed tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest scripts.tests.test_clean_repository
+          python3 scripts/export_clean_repository.py --out "$RUNNER_TEMP/new-choplab"
+          cd "$RUNNER_TEMP/new-choplab"
+          sha256sum -c SHA256SUMS
+          bash -n create-choplab.sh
+          bash create-choplab.sh
+          if bash create-choplab.sh; then
+            echo "An existing checkout must never be replaced." >&2
+            exit 1
+          fi
+          cat repository.json
+      - name: Verify the restored repository and its source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/new-choplab/ChopLab"
+          test -z "$(git remote)"
+          test -z "$(git tag)"
+          test "$(git rev-list --count --all)" = 1
+          test "$(git branch --format='%(refname:short)')" = main
+          git fsck --full --strict
+          python3 scripts/check_repo.py --history
+          python3 scripts/check_public_surface.py --source-archive ../ChopLab-source.zip
+          bash scripts/run-gitleaks.sh
+          python3 scripts/release_metadata.py --check-monotonic
+          python3 scripts/prepare_source_notices.py --platform all --require-committed \
+            --out "$RUNNER_TEMP/notices" --archive "$RUNNER_TEMP/notices.zip"
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+          python3 -m unittest discover -s apple/scripts -p 'test_*.py'
+          test -z "$(git status --porcelain)"
+      - name: Upload the verified Git bundle and source snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ChopLab-clean-main
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/new-choplab/ChopLab.bundle
+            ${{ runner.temp }}/new-choplab/ChopLab-source.zip
+            ${{ runner.temp }}/new-choplab/repository.json
+            ${{ runner.temp }}/new-choplab/README-ja.txt
+            ${{ runner.temp }}/new-choplab/SHA256SUMS
+            ${{ runner.temp }}/new-choplab/create-choplab.sh
+          retention-days: 90
