@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import datetime
 import hashlib
 import importlib.util
@@ -14,6 +15,7 @@ import plistlib
 import re
 import select
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -74,7 +76,11 @@ def verify_app(app: Path) -> dict:
     info = plistlib.loads((app / "Info.plist").read_bytes())
     if info["CFBundleIdentifier"] != BUNDLE or info.get("UIDeviceFamily") != [2]:
         raise RuntimeError("Unexpected iPad app identity")
-    binary = app / info["CFBundleExecutable"]
+    if info.get("CFBundleExecutable") != "ChopLab":
+        raise RuntimeError("Unexpected Simulator executable")
+    binary = app / "ChopLab"
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise RuntimeError("Simulator executable is missing or not executable")
     if read("xcrun", "lipo", "-archs", str(binary)) != "arm64":
         raise RuntimeError("Unexpected app architecture")
     if "IOSSIMULATOR" not in read("xcrun", "vtool", "-show-build", str(binary)):
@@ -161,7 +167,7 @@ def host_pressure() -> int | None:
 
 
 def settle_before_launch() -> None:
-    # Simulator migration and Xcode on the same hosted Mac can still be paging.
+    # Simulator migration can still be paging on a freshly provisioned Mac.
     # Only wait before the first launch, never restart a failed process or extend its deadline.
     deadline = time.monotonic() + 60
     consecutive = 0
@@ -195,10 +201,9 @@ def exit_details(flags: int, data: int) -> dict:
     return details
 
 
-def capture_editor(device: str, pid: int, screenshot: Path) -> None:
-    """One screenshot attempt. Detect a process disappearing while simctl is still busy."""
-    start = time.monotonic()
-    observe_process(pid, "before-editor-screenshot")
+@contextmanager
+def monitor_process(pid: int, phase: str, start: float):
+    """Collect bounded exit evidence without changing the failure or retrying the app."""
     watcher = None
     try:
         if hasattr(select, "kqueue"):
@@ -212,6 +217,30 @@ def capture_editor(device: str, pid: int, screenshot: Path) -> None:
                 if watcher is not None:
                     watcher.close()
                 watcher = None
+        yield
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        details = {}
+        if watcher is not None:
+            try:
+                events = watcher.control(None, 1, 0.5)
+                if events:
+                    details = exit_details(events[0].fflags, events[0].data)
+            except (OSError, ValueError):
+                pass
+        print(json.dumps({"phase": phase, "elapsedSeconds": round(time.monotonic() - start, 2),
+                          "watchingExit": watcher is not None, "memoryPressure": host_pressure(),
+                          "termination": termination_summary(pid), **details}), flush=True)
+        raise
+    finally:
+        if watcher is not None:
+            watcher.close()
+
+
+def capture_editor(device: str, pid: int, screenshot: Path) -> None:
+    """One screenshot attempt. Detect a process disappearing while simctl is still busy."""
+    start = time.monotonic()
+    observe_process(pid, "before-editor-screenshot")
+    with monitor_process(pid, "editor-screenshot", start):
         with subprocess.Popen(["xcrun", "simctl", "io", device, "screenshot", str(screenshot)], cwd=ROOT) as shot:
             try:
                 next_sample = start + 3
@@ -236,21 +265,6 @@ def capture_editor(device: str, pid: int, screenshot: Path) -> None:
             if stream.read(8) != b"\x89PNG\r\n\x1a\n":
                 raise RuntimeError("Missing restored editor screenshot")
         observe_process(pid, "after-editor-screenshot")
-    except (RuntimeError, OSError, subprocess.SubprocessError):
-        details = {}
-        if watcher is not None:
-            try:
-                events = watcher.control(None, 1, 0.5)
-                if events:
-                    details = exit_details(events[0].fflags, events[0].data)
-            except (OSError, ValueError):
-                pass
-        print(json.dumps({"phase": "editor-screenshot", "elapsedSeconds": round(time.monotonic() - start, 2),
-                          "memoryPressure": host_pressure(), "termination": termination_summary(pid), **details}), flush=True)
-        raise
-    finally:
-        if watcher is not None:
-            watcher.close()
 
 
 def require_running(pid: int, phase: str) -> None:
@@ -332,9 +346,15 @@ def launch(device: str, container: Path, profile: str, phase: str,
                           "elapsedSeconds": round(time.monotonic() - start, 2)}), flush=True)
         raise
     print(json.dumps({"phase": phase, "launchSeconds": round(time.monotonic() - start, 2)}), flush=True)
+    with monitor_process(pid, phase, start):
+        return wait_for_editor(container, token, pid, phase, start)
+
+
+def wait_for_editor(container: Path, token: str, pid: int, phase: str, start: float) -> tuple[dict, int]:
     receipt = container / "Documents" / ".simulator-smoke.json"
     # The host has a 60 s production check and up to 15 s for failure cleanup and its receipt.
     deadline = time.monotonic() + 90
+    next_sample = time.monotonic() + 3
     while time.monotonic() < deadline:
         failure = container / "Documents" / ".simulator-smoke-error.json"
         if failure.is_file():
@@ -345,7 +365,11 @@ def launch(device: str, container: Path, profile: str, phase: str,
                     json.dumps(failed, indent=2) + "\n", encoding="utf-8")
                 raise RuntimeError("Production app studio acceptance failed during " + phase + ": " + failed.get("stage", "unknown"))
         try:
-            require_running(pid, phase)
+            if time.monotonic() >= next_sample:
+                observe_process(pid, phase)
+                next_sample = time.monotonic() + 3
+            else:
+                require_running(pid, phase)
         except RuntimeError:
             print(json.dumps({"phase": phase, "lastStage": studio_progress(container, token),
                               "elapsedSeconds": round(time.monotonic() - start, 2)}), flush=True)
@@ -395,20 +419,74 @@ def verify_studio(value: dict, phase: str) -> None:
     if value.get("livePlayback") != "verified-real-output" or value.get("physicalSoundVerified") is not False:
         raise RuntimeError("App playback receipt has an invalid evidence scope")
 
+def build_package(device: str) -> tuple[Path, Path]:
+    derived = ROOT / "apple/build/xcode"
+    run("xcodebuild", "-project", "apple/ChopLab.xcodeproj", "-scheme", "ChopLab", "-configuration", "Debug",
+        "-sdk", "iphonesimulator", "-destination", "id=" + device,
+        "-derivedDataPath", str(derived), "ARCHS=arm64", "ONLY_ACTIVE_ARCH=YES", "CODE_SIGNING_ALLOWED=NO", "build")
+    app = derived / "Build/Products/Debug-iphonesimulator/ChopLab.app"
+    verify_app(app)
+    package = ROOT / "dist/ChopLab-iPad-Simulator.zip"
+    with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for path in sorted(app.rglob("*")):
+            if path.is_symlink():
+                raise RuntimeError("Unexpected app symlink")
+            if path.is_file():
+                archive.write(path, "ChopLab.app/" + path.relative_to(app).as_posix())
+    run("python3", "scripts/check_public_surface.py", "--archive", str(package))
+    return package, app
+
+
+def restore_package(package: Path, expected_sha: str, directory: Path) -> Path:
+    """Only the exact unsigned simulator app from this workflow's build job."""
+    if (not re.fullmatch(r"[0-9a-f]{64}", expected_sha) or not package.is_file()
+            or package.is_symlink() or digest(package) != expected_sha):
+        raise RuntimeError("Simulator archive checksum mismatch")
+    with zipfile.ZipFile(package) as archive:
+        members = archive.infolist()
+        if not members or len(members) > 10000 or sum(entry.file_size for entry in members) > 1024 ** 3:
+            raise RuntimeError("Invalid Simulator archive size")
+        seen = set()
+        for entry in members:
+            parts = entry.filename.split("/")
+            mode = entry.external_attr >> 16
+            name = entry.filename.casefold()
+            if (len(parts) < 2 or parts[0] != "ChopLab.app" or name in seen
+                    or any(p in ("", ".", "..") or "\\" in p for p in parts)
+                    or not stat.S_ISREG(mode)):
+                raise RuntimeError("Unexpected Simulator archive member")
+            seen.add(name)
+        directory.mkdir()
+        for entry in members:
+            destination = directory / entry.filename
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(entry) as source, destination.open("xb") as target:
+                shutil.copyfileobj(source, target)
+            destination.chmod(0o755 if (entry.external_attr >> 16) & 0o111 else 0o644)
+    return directory / "ChopLab.app"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--device", required=True)
     parser.add_argument("--check-display", action="store_true", help="Check an isolated simulator display before app launch")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--build-only", action="store_true", help="Build and scan the unsigned app for an isolated runner")
+    mode.add_argument("--archive-sha256", help="Install and test the exact app archive from this workflow run")
     args = parser.parse_args()
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         raise SystemExit("An ARM64 Mac with Xcode is required")
     evidence = ROOT / "dist/ipad-native-foundation-evidence"
     evidence.mkdir(parents=True, exist_ok=True)
-    derived = ROOT / "apple/build/xcode"
-    run("xcodebuild", "-project", "apple/ChopLab.xcodeproj", "-scheme", "ChopLab", "-configuration", "Debug",
-        "-sdk", "iphonesimulator", "-destination", "id=" + args.device,
-        "-derivedDataPath", str(derived), "ARCHS=arm64", "ONLY_ACTIVE_ARCH=YES", "CODE_SIGNING_ALLOWED=NO", "build")
-    app = derived / "Build/Products/Debug-iphonesimulator/ChopLab.app"
+    if args.archive_sha256 is not None:
+        package = ROOT / "dist/ChopLab-iPad-Simulator.zip"
+        app = restore_package(package, args.archive_sha256, ROOT / "dist/simulator-input")
+        run("python3", "scripts/check_public_surface.py", "--archive", str(package))
+    else:
+        package, app = build_package(args.device)
+        if args.build_only:
+            print(json.dumps({"simulatorArchiveSha256": digest(package), "sourceRevision": read("git", "rev-parse", "HEAD")}))
+            return
     report = verify_app(app)
     states = json.loads(read("xcrun", "simctl", "list", "--json", "devices"))["devices"]
     device = next(item for values in states.values() for item in values if item["udid"] == args.device)
@@ -438,20 +516,19 @@ def main() -> None:
     capture_editor(args.device, second_pid, screenshot)
     terminate_and_wait(args.device, second_pid, "post-relaunch")
     report["editorScreenshot"] = {"phase": "relaunch", "sha256": digest(screenshot)}
-    package = ROOT / "dist/ChopLab-iPad-Simulator.zip"
-    with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-        for path in sorted(app.rglob("*")):
-            if path.is_symlink():
-                raise RuntimeError("Unexpected app symlink")
-            if path.is_file():
-                archive.write(path, "ChopLab.app/" + path.relative_to(app).as_posix())
+    print(json.dumps({"verifiedLaunches": [
+        {"phase": launch["studioAcceptance"]["phase"],
+         "consumedFramesDelta": launch["studioAcceptance"]["consumedFramesDelta"],
+         "exportFrames": launch["studioAcceptance"]["exportFrames"],
+         "pcmPeakBytes": launch["studioAcceptance"]["pcmPeakBytes"]}
+        for launch in (report["firstLaunch"], report["relaunch"])],
+        "simulatorArchiveSha256": digest(package), "editorScreenshotSha256": digest(screenshot)}))
     report.update({"scope": "simulator-app-studio-playback-export-save-relaunch", "appBuilt": True,
                    "physicalDeviceTested": False, "appSigningPerformed": False,
                    "sourceRevision": read("git", "rev-parse", "HEAD"),
                    "observedAtUtc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                    "package": {"name": package.name, "bytes": package.stat().st_size, "sha256": digest(package)}})
     (evidence / "app-results.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    run("python3", "scripts/check_public_surface.py", "--archive", str(package))
 
 if __name__ == "__main__":
     main()

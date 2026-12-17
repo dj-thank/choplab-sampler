@@ -7,6 +7,7 @@ import plistlib
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 import app_version
 import build_simulator as package
@@ -33,6 +34,47 @@ class VersionGuards(unittest.TestCase):
     def test_generation_cannot_replace_the_source_template(self):
         with self.assertRaisesRegex(ValueError, "separate"):
             app_version.write_plist(package.ROOT / "apple/app/Info.plist")
+
+
+class ArchiveGuards(unittest.TestCase):
+    def test_transferred_app_preserves_executability_and_requires_the_build_digest(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            archive = folder / "input.zip"
+            with zipfile.ZipFile(archive, "w") as zipped:
+                binary = zipfile.ZipInfo("ChopLab.app/ChopLab")
+                binary.create_system = 3
+                binary.external_attr = 0o100755 << 16
+                zipped.writestr(binary, b"arm64")
+            target = folder / "unpacked"
+            with self.assertRaisesRegex(RuntimeError, "checksum"):
+                package.restore_package(archive, "0" * 64, target)
+            self.assertFalse(target.exists())
+            app = package.restore_package(archive, package.digest(archive), target)
+            self.assertEqual(b"arm64", (app / "ChopLab").read_bytes())
+            if package.os.name == "posix":
+                self.assertTrue(package.os.access(app / "ChopLab", package.os.X_OK))
+            with self.assertRaises(FileExistsError):
+                package.restore_package(archive, package.digest(archive), target)
+
+    def test_invalid_app_archive_is_rejected_before_extraction(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            archive = folder / "input.zip"
+            target = folder / "unpacked"
+            for name, mode in (("ChopLab.app/../other", 0o100755), ("Other.app/ChopLab", 0o100755),
+                               (r"ChopLab.app/..\other", 0o100755), ("ChopLab.app/link", 0o120755),
+                               ("ChopLab.app/choplab", 0o100755)):
+                with self.subTest(name=name):
+                    with zipfile.ZipFile(archive, "w") as zipped:
+                        for filename, bits in (("ChopLab.app/ChopLab", 0o100755), (name, mode)):
+                            info = zipfile.ZipInfo(filename)
+                            info.create_system = 3
+                            info.external_attr = bits << 16
+                            zipped.writestr(info, b"data")
+                    with self.assertRaisesRegex(RuntimeError, "archive member"):
+                        package.restore_package(archive, package.digest(archive), target)
+                    self.assertFalse(target.exists())
 
 
 class StudioGuards(unittest.TestCase):
