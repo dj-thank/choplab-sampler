@@ -48,7 +48,7 @@ kotlin {
             dependencies {
                 implementation(project(":jvm"))
                 implementation(libs.kotlin.test)
-                implementation(compose.desktop.currentOs)
+                implementation(libs.compose.desktop)
                 implementation(libs.kotlinx.coroutines.core)
             }
         }

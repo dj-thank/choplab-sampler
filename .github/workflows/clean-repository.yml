@@ -121,6 +121,26 @@ jobs:
               --tests com.choplab.desktop.next.NextProfileLeaseTest --tests com.choplab.desktop.next.NextStartupTest \
               --tests com.choplab.desktop.next.JavaSoundMicInputTest --tests com.choplab.desktop.next.NextMacAudioTest \
             :desktop:installDist
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          jars = Path("desktop/build/install/desktop/lib")
+          native = list(jars.glob("skiko-awt-runtime-*.jar"))
+          assert len(native) == 1 and native[0].name.startswith("skiko-awt-runtime-linux-x64-"), native
+          with ZipFile(native[0]) as archive:
+              assert any(name.endswith(".so") for name in archive.namelist()), native
+          for component, entry in (
+              ("runtime", "androidx/compose/runtime/Composer.class"),
+              ("runtime-saveable", "androidx/compose/runtime/saveable/Saver.class"),
+          ):
+              candidates = list(jars.glob(f"{component}-desktop-*.jar"))
+              assert len(candidates) == 1, candidates
+              with ZipFile(candidates[0]) as archive:
+                  assert entry in archive.namelist(), candidates
+              print(f"Verified {entry} in {candidates[0].name}")
+          print(f"Verified native runtime {native[0].name}")
+          PY
           test -z "$(git status --porcelain)"
       - name: Upload the verified Git bundle and source snapshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

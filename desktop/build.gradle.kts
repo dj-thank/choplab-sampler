@@ -50,6 +50,36 @@ tasks.register<JavaExec>("runLinkedPreview") {
 }
 
 val macHost = System.getProperty("os.name").startsWith("Mac", ignoreCase = true)
+// We use the Gradle application distribution as jpackage input. Select the host's
+// native library at resolution time, before the macOS and Windows packages diverge.
+val skikoHost = when {
+    macHost -> "macos"
+    System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> "windows"
+    System.getProperty("os.name").startsWith("Linux", ignoreCase = true) -> "linux"
+    else -> error("Unsupported desktop operating system")
+} + "-" + when (System.getProperty("os.arch").lowercase()) {
+    "amd64", "x86_64", "x64" -> "x64"
+    "aarch64", "arm64" -> "arm64"
+    else -> error("Unsupported desktop architecture")
+}
+
+configurations.matching { it.name == "runtimeClasspath" || it.name == "testRuntimeClasspath" }.configureEach {
+    val nativeModule = "org.jetbrains.skiko:skiko-awt-runtime-$skikoHost"
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.jetbrains.skiko" && requested.name == "skiko-awt-runtime-all") {
+            useTarget("$nativeModule:${requested.version}")
+            because("ChopLab packages one OS and CPU per app image")
+        }
+        // These Compose 1.13 JVM modules are empty forwarding jars named exactly
+        // like the AndroidX implementations they forward to. Keep the implementation.
+        if (requested.group == "org.jetbrains.compose.runtime" && requested.version == "1.13.0" &&
+            requested.name in setOf("runtime", "runtime-saveable")) {
+            useTarget("androidx.compose.runtime:${requested.name}:${requested.version}")
+            because("Resolve the Compose Multiplatform 1.13 desktop redirects before installDist")
+        }
+    }
+}
+
 val macSystemAudioHelper = layout.buildDirectory.file("choplab-sck-audio")
 // ScreenCaptureKit capture is built against a stable OS baseline; bundled native tools may require newer macOS.
 val macSystemAudioTarget = "${System.getProperty("os.arch").let { if (it == "aarch64") "arm64" else it }}-apple-macos14.0"
@@ -83,7 +113,7 @@ dependencies {
     implementation(project(":jvm-core"))
     implementation(project(":jvm"))
     implementation(project(":ui"))
-    implementation(compose.desktop.currentOs)
+    implementation(libs.compose.desktop)
     implementation(libs.compose.material3)
     implementation(libs.compose.resources)
     implementation(libs.jna.core)

@@ -42,6 +42,7 @@ object NextDisplaySelfTest {
         val problems = AtomicReference<Throwable?>()
         val measured = AtomicInteger()
         val minimumFont = UIManager.getFont("Button.font").size2D * 2
+        @OptIn(androidx.compose.runtime.tooling.ComposeToolingApi::class)
         fun measure(dialog: JDialog, id: String) {
                     fun controls(component: Component): List<JButton> = (if (component is JButton) listOf(component) else emptyList()) +
                         (component as? Container)?.components.orEmpty().flatMap(::controls)
