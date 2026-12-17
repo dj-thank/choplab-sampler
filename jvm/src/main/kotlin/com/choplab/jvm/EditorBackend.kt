@@ -218,7 +218,7 @@ class EditorBackend private constructor(
         } finally { Files.deleteIfExists(temporary) }
     }
 
-    /** [flush] is false only after the user chose to close without the final autosave. */
+    /** Skip the final flush when startup was abandoned or the user chose to close without saving. */
     suspend fun shutdown(flush: Boolean = true) {
         try { if (flush) flushAutosave(); studio.dispatch(Action.Stop); studio.dispatch(Action.Close) }
         finally {

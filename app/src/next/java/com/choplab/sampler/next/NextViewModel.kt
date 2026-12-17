@@ -42,13 +42,29 @@ class NextViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            val opened = try { withContext(Dispatchers.IO) { NextSession.open(application) } }
-                catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { startup.value = Startup.Failed; return@launch }
-            session = opened
-            val adapter = AndroidPlaybackFocusAdapter(application) { opened.stopForInterruption() }
-            focus = adapter
-            recovery = AndroidOutputRecovery(application, opened.backend.engine, viewModelScope)
+            val opened = try {
+                openEditorSession(
+                    open = { NextSession.open(application) },
+                    adopt = { candidate ->
+                        // Back may have finished the Activity before onCleared cancels this scope.
+                        if (finished.value) false else {
+                            val output = AndroidOutputRecovery(application, candidate.backend.engine, viewModelScope)
+                            val adapter = AndroidPlaybackFocusAdapter(application) { candidate.stopForInterruption() }
+                            focus = adapter
+                            recovery = output
+                            session = candidate
+                            true
+                        }
+                    },
+                    discard = { it.shutdown(flush = false) },
+                )
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (!finished.value) startup.value = Startup.Failed
+                return@launch
+            } ?: return@launch
+            val adapter = checkNotNull(focus)
             // Only the song and the original hold audio focus; short PAD hits play like an instrument.
             launch {
                 opened.presenter.state.map { it.songPlaying || it.originalPlaying }.distinctUntilChanged().collect { playing ->
@@ -110,11 +126,14 @@ class NextViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         val opened = session ?: return
-        recovery?.stop()
-        focus?.close()
-        // viewModelScope is already cancelled; the shutdown saves and releases on its own scope.
-        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
-            try { opened.shutdown() } catch (_: Exception) { }
+        session = null
+        try { recovery?.stop() } finally {
+            try { focus?.close() } finally {
+                // The ViewModel scope is already cancelled. A closing session owns its cleanup.
+                CoroutineScope(Dispatchers.Main.immediate).launch {
+                    try { opened.shutdown() } catch (_: Exception) { }
+                }
+            }
         }
     }
 }

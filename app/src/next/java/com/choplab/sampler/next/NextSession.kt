@@ -125,24 +125,33 @@ class NextSession private constructor(
         }
     }
 
-    suspend fun shutdown() {
-        inception.close()
-        googleLyrics.close()
-        quickStart.close()
-        withContext(Dispatchers.Main.immediate + NonCancellable) { pickers.close(); microphone.close() }
-        // Closing the presenter keeps a take still recording; anything left after that is dropped.
-        try { withContext(NonCancellable) { presenter.close() } }
-        finally {
-            withContext(NonCancellable) {
-                try { try { speechPreview.close() } finally { voice.close() } }
+    /** Skip the final autosave if ownership never reached the editor. */
+    suspend fun shutdown(flush: Boolean = true) {
+        withContext(NonCancellable) {
+            try {
+                try {
+                    inception.close()
+                    googleLyrics.close()
+                    quickStart.close()
+                    withContext(Dispatchers.Main.immediate) { pickers.close(); microphone.close() }
+                } finally {
+                    // Closing the presenter keeps a take still recording; anything left after that is dropped.
+                    try { presenter.close() }
+                    finally { try { speechPreview.close() } finally { voice.close() } }
+                }
+            } finally {
+                try { backend.shutdown(flush = flush && !closedWithoutAutosave) }
                 finally {
-                    try { backend.shutdown(flush = !closedWithoutAutosave) }
-                    finally { withContext(Dispatchers.IO) { documents.releaseUnclaimedOutputs() } }
+                    scope.cancel()
+                    withContext(Dispatchers.IO) {
+                        try { documents.releaseUnclaimedOutputs() }
+                        finally {
+                            // Only instrumented activities own a temporary cache directory.
+                            testRoot?.deleteRecursively()
+                        }
+                    }
                 }
             }
-            scope.cancel()
-            // Each instrumented activity owns a fresh cache directory, never a production path.
-            if (testRoot != null) withContext(Dispatchers.IO + NonCancellable) { testRoot.deleteRecursively() }
         }
     }
 
@@ -328,7 +337,7 @@ class NextSession private constructor(
         @Volatile internal var isolateDeviceTest = false
 
         /** Blocking: recovers the autosave and starts the output. Call off the main thread. */
-        fun open(context: Context): NextSession {
+        suspend fun open(context: Context): NextSession {
             val app = context.applicationContext
             val testRoot = if (com.choplab.sampler.BuildConfig.DEBUG && isolateDeviceTest)
                 java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(), "next-device-test-").toFile() else null
@@ -338,7 +347,18 @@ class NextSession private constructor(
             val backend = EditorBackend.create(File(testRoot ?: app.filesDir, "next-v10").toPath(),
                 engine = { compiler -> StreamingEnginePort(compiler, { AndroidAudioSink.open() }) },
                 files = files::create, decoder = decoder)
-            return NextSession(app, testRoot, backend, documents, DocumentPickers(), CoroutineScope(SupervisorJob() + Dispatchers.Default))
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                return NextSession(app, testRoot, backend, documents, DocumentPickers(), scope)
+            } catch (failure: Throwable) {
+                scope.cancel()
+                withContext(NonCancellable) {
+                    try { backend.shutdown(flush = false) }
+                    catch (cleanup: Exception) { failure.addSuppressed(cleanup) }
+                    finally { testRoot?.deleteRecursively() }
+                }
+                throw failure
+            }
         }
     }
 }
