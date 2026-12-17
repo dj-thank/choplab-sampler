@@ -1688,7 +1688,8 @@ class ContinuousEditorTest {
                 scene.settle()
                 scene.click("ce-live-chop")
                 assertEquals(ContinuousEditorAction.BeginLiveChop, actions.last())
-                assertTrue(texts().any { "音に合わせてPADを叩く" in it })
+                fun liveHint() = texts().any { "空のPAD" in it && "音のあるPADは置き換わります" in it }
+                assertTrue(liveHint(), "The live hint names empty pads and warns before replacing existing sounds")
                 actions.clear()
 
                 // The position is read as the PAD goes down; the original plays on before the release.
@@ -1727,7 +1728,7 @@ class ContinuousEditorTest {
 
                 scene.click("ce-live-chop")
                 assertEquals(ContinuousEditorAction.EndLiveChop, actions.last())
-                assertTrue(texts().none { "音に合わせてPADを叩く" in it })
+                assertFalse(liveHint())
                 scene.click("ce-pad-2")
                 assertTrue(actions.takeLast(2).any { it == ContinuousEditorAction.SelectPad(2) }, "After the pass a PAD selects and plays again")
                 assertTrue(actions.none { it is ContinuousEditorAction.CapturePad && it.padId == 2 })
