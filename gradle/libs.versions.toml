@@ -1,11 +1,11 @@
 [versions]
 # Application version/build number remain in gradle.properties.
 agp = "9.5.3"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 # 1.12.0 collides on runtime-saveable-desktop-1.12.0.jar in Windows installDist.
 # Retain the packaged version until the upstream bridge/artifact collision is resolved.
-compose-multiplatform = "1.11.1"
-compose-material3 = "1.9.0"
+compose-multiplatform = "1.13.0"
+compose-material3 = "1.13.0"
 compose-bom = "2026.11.01"
 cyclonedx = "3.5.1"
 activity = "1.13.0"
@@ -17,7 +17,7 @@ desugar-nio = "2.1.5"
 onnxruntime = "1.30.0"
 jna = "5.19.1"
 coroutines = "1.11.0"
-serialization = "1.12.0"
+serialization = "1.13.0"
 junit = "4.13.2"
 androidx-test-junit = "1.3.0"
 androidx-test-runner = "1.7.0"
