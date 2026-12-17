@@ -23,6 +23,7 @@ on:
       - 'licenses/**'
       - 'NOTICE.md'
       - 'scripts/*mac*.py'
+      - 'scripts/run_mac_next.sh'
       - 'scripts/tests/test_mac_*.py'
       - 'scripts/acceptance/MacPreviewLifecycle.java'
       - 'scripts/prepare_source_notices.py'

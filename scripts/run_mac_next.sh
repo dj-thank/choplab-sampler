@@ -27,12 +27,20 @@ if [[ $# -gt 1 ]]; then
   exit 2
 fi
 
-if [[ -z "${JAVA_HOME:-}" ]]; then
-  export JAVA_HOME="$(/usr/libexec/java_home -v 21)"
-fi
-if [[ ! -x "$JAVA_HOME/bin/java" ]]; then
-  printf 'Set JAVA_HOME to an installed JDK 21.\n' >&2
-  exit 2
+# Keep a caller-selected JDK 21, even if the system default is a different version.
+choplab_has_jdk_21() {
+  local home="$1" version
+  [[ -n "$home" && -x "$home/bin/java" && -x "$home/bin/javac" ]] || return 1
+  version="$("$home/bin/java" -version 2>&1)" || return 1
+  [[ "$version" == *'version "21.'* || "$version" == *'version "21"'* ]]
+}
+if ! choplab_has_jdk_21 "${JAVA_HOME:-}"; then
+  candidate="$(/usr/libexec/java_home -F -v 21 2>/dev/null || true)"
+  if ! choplab_has_jdk_21 "$candidate"; then
+    printf 'JDK 21 が必要です。インストール後に JAVA_HOME を設定してください。\n' >&2
+    exit 2
+  fi
+  export JAVA_HOME="$candidate"
 fi
 if ! xcrun --find swiftc >/dev/null 2>&1; then
   printf 'Install the Xcode Command Line Tools to build the system audio helper.\n' >&2

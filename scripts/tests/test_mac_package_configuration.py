@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -23,6 +25,49 @@ class ReachedJpackage(Exception):
 
 
 class MacPackageConfigurationTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'The Mac development launcher uses bash')
+    def test_mac_launcher_preserves_a_matching_jdk_and_handles_paths_with_spaces(self):
+        with tempfile.TemporaryDirectory(prefix='ChopLab JDK ') as temporary:
+            root = Path(temporary)
+            scripts = root / 'scripts'
+            scripts.mkdir()
+            java = root / 'selected JDK'
+            fallback = root / 'system JDK'
+            launcher = scripts / 'run_mac_next.sh'
+            # Replace only the absolute macOS service with a fixture. Gradle, Java and Swift never run.
+            source = Path(__file__).parents[1] / launcher.name
+            launcher.write_text(source.read_text(encoding='utf-8').replace('/usr/libexec/java_home', 'java_home'),
+                                encoding='utf-8')
+
+            def stub(path, body):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('#!/bin/sh\n' + body + '\n', encoding='utf-8')
+                path.chmod(0o755)
+
+            stub(scripts / 'uname', 'echo Darwin')
+            stub(scripts / 'xcrun', 'test "$*" = "--find swiftc"')
+            stub(scripts / 'java_home', 'echo "$SYSTEM_JDK"')
+            stub(root / 'gradlew', 'echo "$JAVA_HOME|$*"')
+            for home in (java, fallback):
+                stub(home / 'bin/java', """echo 'openjdk version "21.0.13"' >&2""")
+                stub(home / 'bin/javac', 'exit 0')
+            env = dict(os.environ, PATH=str(scripts) + os.pathsep + os.environ['PATH'],
+                       JAVA_HOME=str(java), SYSTEM_JDK=str(fallback))
+
+            def start(*args):
+                return subprocess.run([shutil.which('bash'), launcher, *args], env=env, cwd=root,
+                                      text=True, capture_output=True, timeout=10)
+
+            self.assertIn(str(java) + '|--console=plain :desktop:runLinkedPreview', start().stdout)
+            stub(java / 'bin/java', """echo 'openjdk version "17.0.4"' >&2""")
+            self.assertIn(str(fallback) + '|--console=plain :desktop:runLinkedPreview --debug-jvm',
+                          start('--debug').stdout)
+            (fallback / 'bin/javac').unlink()
+            result = start()
+            self.assertEqual(2, result.returncode)
+            self.assertIn('JDK 21', result.stderr)
+            self.assertEqual(0, start('--help').returncode)
+
     def package_commands(self, client, linked=False):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
