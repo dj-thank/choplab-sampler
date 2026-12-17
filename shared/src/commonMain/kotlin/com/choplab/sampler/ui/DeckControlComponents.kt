@@ -180,7 +180,7 @@ internal fun StepperControl(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         MachineButton(
-            label = "−",
+            label = "-",
             contentLabel = parameterAdjustmentDescription(label, value, increase = false),
             onClick = onDecrease,
             enabled = enabled,

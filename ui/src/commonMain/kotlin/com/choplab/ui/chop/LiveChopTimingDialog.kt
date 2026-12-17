@@ -77,7 +77,7 @@ data class LiveChopTimingState(
                     val less = stringResource(Res.string.ce_decrease, label)
                     val more = stringResource(Res.string.ce_increase, label)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CEButton("−1 ms", { draft = draft.copy(manualMillis = draft.manualMillis - 1) },
+                        CEButton("-1 ms", { draft = draft.copy(manualMillis = draft.manualMillis - 1) },
                             Modifier.weight(1f).semantics { contentDescription = less }, enabled = draft.manualMillis > 0, tag = "ce-live-timing-less")
                         CEButton("+1 ms", { draft = draft.copy(manualMillis = draft.manualMillis + 1) },
                             Modifier.weight(1f).semantics { contentDescription = more }, enabled = draft.manualMillis < 1_000, tag = "ce-live-timing-more")

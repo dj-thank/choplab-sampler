@@ -11,7 +11,7 @@
     <string name="bp_color_hint">6桁の16進数（例: #4477AA）</string>
     <string name="bp_role_hint">自由なラベル（48文字以内）。音の送り先は変わりません。</string>
     <string name="bp_pan">左右の位置（%）</string>
-    <string name="bp_pan_hint">−100 は左・0 は中央・100 は右</string>
+    <string name="bp_pan_hint">-100 は左・0 は中央・100 は右</string>
     <string name="bp_attack">立ち上がり / Attack（ms）</string>
     <string name="bp_decay">減衰 / Decay（ms）</string>
     <string name="bp_sustain">持続音量 / Sustain（%）</string>

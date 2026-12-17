@@ -206,7 +206,7 @@ import kotlin.math.roundToInt
 }
 
 private fun compact(value: Double) = value.toString().removeSuffix(".0")
-private fun db(value: Float): String = if (value <= 0f) "−∞" else ((20 * log10(value) * 10).roundToInt() / 10.0).toString()
+private fun db(value: Float): String = if (value <= 0f) "-inf" else ((20 * log10(value) * 10).roundToInt() / 10.0).toString()
 
 internal fun fieldLabel(field: MixerField): StringResource = when (field) {
     MixerField.GAIN -> Res.string.mixer_gain

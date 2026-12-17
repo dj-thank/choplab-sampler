@@ -22,6 +22,7 @@ import com.choplab.engine.Tempo
 import com.choplab.ui.ai.*
 import java.io.File
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlin.test.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
@@ -1451,9 +1452,18 @@ class ContinuousEditorTest {
             try {
                 scene.settle()
                 val bounds = requireNotNull(scene.tag(tag)) { tag }.boundsInRoot
-                // Source range starts full width (thumb at the left edge); clip gain 1.0 of 0..2 sits mid-track.
-                val thumb = if (tag == "ce-source-range") Offset(bounds.left + 12f, bounds.center.y) else bounds.center
-                scene.drag(thumb, Offset(80f, 0f))
+                // Start on the actual thumb. Unity gain is one eighth of this 0..8 slider.
+                val thumb = if (tag == "ce-source-range") Offset(bounds.left + 12f, bounds.center.y)
+                    else Offset(bounds.left + bounds.width / 8f, bounds.center.y)
+                scene.drag(thumb, Offset(80f, 0f)) {
+                    assertTrue(actions.none { it is ContinuousEditorAction.SetSourceRange || it is ContinuousEditorAction.SetClipGain })
+                    if (tag == "ce-clip-gain") {
+                        val slider = requireNotNull(scene.tag(tag))
+                        val gain = slider.config[SemanticsProperties.ProgressBarRangeInfo].current
+                        assertTrue(gain > 1f)
+                        assertEquals("${(gain * 100).roundToInt()}%", slider.config[SemanticsProperties.StateDescription])
+                    }
+                }
                 val edits = actions.filter { it is ContinuousEditorAction.SetSourceRange || it is ContinuousEditorAction.SetClipGain }
                 // One gesture is one Undo step; intermediate positions are previews, not document commits.
                 assertEquals(1, edits.size, "$tag emitted $edits")

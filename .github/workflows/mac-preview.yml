@@ -148,10 +148,11 @@ jobs:
               --tests 'com.choplab.ui.ContinuousEditorTest.changingSourcesWithTheSameLength*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.rapid*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.recoveredPad*' \
+              --tests com.choplab.ui.AccessibilityFollowupTest \
               --tests 'com.choplab.ui.ContinuousEditorTest.sliderDrags*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.onlyAnActiveExport*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.recordingReadoutAndPending*' \
-            :core:desktopTest --tests com.choplab.core.StudioTest --tests com.choplab.core.OutputLifecycleTest \
+            :core:desktopTest --tests com.choplab.core.StudioTest --tests com.choplab.core.OutputLifecycleTest --tests com.choplab.core.vocal.RecordingAlignmentTest \
             :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
               --tests 'com.choplab.desktop.next.NextLyricsTest.closingCancels*' \
               --tests 'com.choplab.desktop.next.NextBackendTest.autosaveRestores*' \

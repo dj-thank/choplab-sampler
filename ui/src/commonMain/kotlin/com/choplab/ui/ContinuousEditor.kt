@@ -334,7 +334,7 @@ import kotlin.math.roundToLong
                     @Composable fun Nudge(milliseconds: Int, modifier: Modifier) {
                         val description = stringResource(if (milliseconds < 0) Res.string.ce_pad_trim_earlier else Res.string.ce_pad_trim_later,
                             boundary, kotlin.math.abs(milliseconds))
-                        CEButton(if (milliseconds < 0) "−${-milliseconds}ms" else "+${milliseconds}ms",
+                        CEButton(if (milliseconds < 0) "${milliseconds}ms" else "+${milliseconds}ms",
                             { onAction(ContinuousEditorAction.NudgePadBoundary(id, end, milliseconds)) },
                             modifier.semantics { contentDescription = description },
                             tag = "ce-trim-${if (end) "end" else "start"}-${if (milliseconds < 0) "earlier" else "later"}-${kotlin.math.abs(milliseconds)}")
@@ -502,13 +502,17 @@ import kotlin.math.roundToLong
                 CEButton(stringResource(Res.string.ce_standard_width), { onAction(ContinuousEditorAction.ResetPanes) }, Modifier.widthIn(min = 78.dp), tag = "ce-reset-panes")
             }
         }
-        if (compact) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("ce-original-controls"),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            CEActionButton(stringResource(if (state.originalPlaying) Res.string.ce_stop else Res.string.ce_play_original),
-                if (state.originalPlaying) ContinuousEditorAction.StopOriginal else ContinuousEditorAction.PlayOriginal,
-                state, ContinuousCapability.ORIGINAL_PLAYBACK, onAction, tag = "ce-original-play")
-            CEValueSlider(stringResource(Res.string.ce_source_gain), state.originalMonitorGain, state, ContinuousCapability.ORIGINAL_MONITOR_GAIN,
-                { onAction(ContinuousEditorAction.SetOriginalMonitorGain(it)) }, Modifier.width(260.dp), tag = "ce-source-monitor")
+        if (compact) BoxWithConstraints(Modifier.fillMaxWidth().testTag("ce-original-controls")) {
+            val width = maxWidth.coerceAtLeast(320.dp)
+            val stacked = LocalDensity.current.fontScale > 1.3f && width < 480.dp
+            Row(Modifier.horizontalScroll(rememberScrollState()).width(width),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CEActionButton(stringResource(if (state.originalPlaying) Res.string.ce_stop else Res.string.ce_play_original),
+                    if (state.originalPlaying) ContinuousEditorAction.StopOriginal else ContinuousEditorAction.PlayOriginal,
+                    state, ContinuousCapability.ORIGINAL_PLAYBACK, onAction, Modifier.widthIn(max = width * .48f), tag = "ce-original-play")
+                CEValueSlider(stringResource(Res.string.ce_source_gain), state.originalMonitorGain, state, ContinuousCapability.ORIGINAL_MONITOR_GAIN,
+                    { onAction(ContinuousEditorAction.SetOriginalMonitorGain(it)) }, Modifier.weight(1f), tag = "ce-source-monitor", stacked = stacked)
+            }
         }
     }
 }
@@ -553,15 +557,19 @@ import kotlin.math.roundToLong
                 }
                 Row(Modifier.weight(.45f).clip(RoundedCornerShape(8.dp)).background(CEColor.Tan).border(1.dp, CEColor.Border, RoundedCornerShape(8.dp)).padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(Res.string.ce_song_key), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(stringResource(Res.string.ce_semitones, (if ((original?.pitchSemitones ?: 0f) >= 0) "+" else "") + (original?.pitchSemitones ?: 0f).roundToInt()), Modifier.weight(1f), fontSize = 14.sp)
-                    val decrease = stringResource(Res.string.ce_decrease, stringResource(Res.string.ce_song_key))
-                    val increase = stringResource(Res.string.ce_increase, stringResource(Res.string.ce_song_key))
-                    val pitchValue = stringResource(Res.string.ce_a11y_semitones, (original?.pitchSemitones ?: 0f).roundToInt())
-                    CEActionButton("−", ContinuousEditorAction.SetOriginalPitch(((original?.pitchSemitones ?: 0f) - 1).coerceAtLeast(-24f)), state, ContinuousCapability.ORIGINAL_PITCH, onAction,
-                        Modifier.semantics { contentDescription = decrease; stateDescription = pitchValue }, tag = "ce-source-pitch-down")
-                    CEActionButton("+", ContinuousEditorAction.SetOriginalPitch(((original?.pitchSemitones ?: 0f) + 1).coerceAtMost(24f)), state, ContinuousCapability.ORIGINAL_PITCH, onAction,
-                        Modifier.semantics { contentDescription = increase; stateDescription = pitchValue }, tag = "ce-source-pitch-up")
+                    val label = stringResource(Res.string.ce_song_key)
+                    val pitch = original?.pitchSemitones ?: 0f
+                    Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(Res.string.ce_semitones, (if (pitch >= 0) "+" else "") + pitch.roundToInt()), Modifier.weight(1f), fontSize = 14.sp)
+                    val decrease = stringResource(Res.string.ce_decrease, label)
+                    val increase = stringResource(Res.string.ce_increase, label)
+                    val pitchValue = if (state.permits(ContinuousCapability.ORIGINAL_PITCH))
+                        stringResource(Res.string.ce_a11y_semitones, pitch.roundToInt())
+                    else CEReason(state, ContinuousCapability.ORIGINAL_PITCH)
+                    CEActionButton("−", ContinuousEditorAction.SetOriginalPitch((pitch - 1).coerceAtLeast(-24f)), state, ContinuousCapability.ORIGINAL_PITCH, onAction,
+                        Modifier.semantics { contentDescription = decrease; stateDescription = pitchValue }, tag = "ce-source-pitch-down", additionallyEnabled = pitch > -24f)
+                    CEActionButton("+", ContinuousEditorAction.SetOriginalPitch((pitch + 1).coerceAtMost(24f)), state, ContinuousCapability.ORIGINAL_PITCH, onAction,
+                        Modifier.semantics { contentDescription = increase; stateDescription = pitchValue }, tag = "ce-source-pitch-up", additionallyEnabled = pitch < 24f)
                 }
             } else FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CEActionButton(stringResource(Res.string.ce_top), ContinuousEditorAction.PlayOriginalFromStart, state, ContinuousCapability.ORIGINAL_SEEK, onAction)
@@ -691,7 +699,7 @@ import kotlin.math.roundToLong
                 val prior = current()
                 val released = prior.release()
                 preview = released
-                if (rangeEnabled && original != null && released.latest != prior.latest) {
+                if (rangeEnabled && released.latest != prior.latest) {
                     val selection = released.latest
                     val predecessor = prior.submitted.lastOrNull()?.let {
                         ContinuousRangeOrigin(original.id, it.start, it.end, state.sourceRangeRejections)
@@ -732,15 +740,23 @@ import kotlin.math.roundToLong
     onValue: (Float) -> Unit, semitones: Boolean = false, modifier: Modifier = Modifier, maximum: Float = 2f) {
     val decrease = stringResource(Res.string.ce_decrease, label)
     val increase = stringResource(Res.string.ce_increase, label)
+    val description = when {
+        !state.permits(capability) -> CEReason(state, capability)
+        semitones -> stringResource(Res.string.ce_a11y_semitones, value.roundToInt())
+        else -> stringResource(Res.string.ce_percent, (value * 100).roundToInt())
+    }
     Column(modifier.heightIn(min = 88.dp).clip(RoundedCornerShape(8.dp)).background(CEColor.Tan).border(1.dp, CEColor.Border, RoundedCornerShape(8.dp)).padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, fontSize = 12.sp, lineHeight = 16.sp)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(if (semitones) stringResource(Res.string.ce_semitones, (if (value >= 0) "+" else "") + value.roundToInt()) else stringResource(Res.string.ce_percent, (value * 100).roundToInt()),
+            Text(if (semitones) stringResource(Res.string.ce_semitones, (if (value >= 0) "+" else "") + value.roundToInt())
+                else stringResource(Res.string.ce_percent, (value * 100).roundToInt()),
                 Modifier.weight(1f, fill = false).widthIn(min = 56.dp), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             CEButton("−", { onValue(if (semitones) (value - 1).coerceAtLeast(-24f) else (value - .05f).coerceAtLeast(0f)) },
-                enabled = state.permits(capability) && value > (if (semitones) -24f else 0f), reason = CEReason(state, capability), modifier = Modifier.semantics { contentDescription = decrease })
+                enabled = state.permits(capability) && value > (if (semitones) -24f else 0f),
+                modifier = Modifier.semantics { contentDescription = decrease; stateDescription = description })
             CEButton("+", { onValue(if (semitones) (value + 1).coerceAtMost(24f) else (value + .05f).coerceAtMost(maximum)) },
-                enabled = state.permits(capability) && value < (if (semitones) 24f else maximum), reason = CEReason(state, capability), modifier = Modifier.semantics { contentDescription = increase })
+                enabled = state.permits(capability) && value < (if (semitones) 24f else maximum),
+                modifier = Modifier.semantics { contentDescription = increase; stateDescription = description })
         }
     }
 }
@@ -749,10 +765,11 @@ import kotlin.math.roundToLong
     diagnostics: (() -> ContinuousDiagnostics?)?) {
     @Composable fun SaveCard(audio: Boolean, modifier: Modifier) {
         val foreground = if (audio) CEColor.Cream else CEColor.Ink
+        val detail = if (audio) CEColor.Tan else CEColor.Ink
         Column(modifier.clip(RoundedCornerShape(8.dp)).background(if (audio) CEColor.Ink else CEColor.Tan)
             .border(1.dp, CEColor.Border, RoundedCornerShape(8.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Text(stringResource(if (audio) Res.string.ce_save_audio else Res.string.ce_save_edit), fontSize = 21.sp, fontWeight = FontWeight.Bold, color = foreground)
-            Text(stringResource(if (audio) Res.string.ce_save_audio_hint else Res.string.ce_save_edit_hint), fontSize = 14.sp, color = if (audio) CEColor.Tan else CEColor.Border)
+            Text(stringResource(if (audio) Res.string.ce_save_audio_hint else Res.string.ce_save_edit_hint), fontSize = 14.sp, color = detail)
             if (audio) {
                 com.choplab.ui.mixer.CEExportOptions(state, onAction)
                 if (state.unavailable[ContinuousCapability.EXPORT_WAV] == ContinuousUnavailable.NO_SONG)
@@ -762,7 +779,7 @@ import kotlin.math.roundToLong
                 if (audio) ContinuousEditorAction.ExportWav else ContinuousEditorAction.SaveProject,
                 state, if (audio) ContinuousCapability.EXPORT_WAV else ContinuousCapability.SAVE_PROJECT,
                 onAction, Modifier.fillMaxWidth(), primary = true, tag = if (audio) "ce-export" else "ce-save")
-            Text(stringResource(if (audio) Res.string.ce_wav_format else Res.string.ce_project_format), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = if (audio) CEColor.Tan else CEColor.Border)
+            Text(stringResource(if (audio) Res.string.ce_wav_format else Res.string.ce_project_format), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = detail)
             if (audio) {
                 Text(stringResource(Res.string.ce_export_monitor_hint), fontSize = 13.sp, color = CEColor.Tan)
                 Text(stringResource(Res.string.mixer_stem_point), fontSize = 14.sp, color = CEColor.Tan)

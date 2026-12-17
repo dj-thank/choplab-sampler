@@ -6,7 +6,7 @@
     <string name="mixer_choose">編集する音: %1$s</string>
     <string name="mixer_draft_hint">値は「適用」でまとめて確定します。取消で元に戻り、適用1回をUndoで戻せます。</string>
     <string name="mixer_gain">トラック音量 (%)</string>
-    <string name="mixer_pan">左右 (−100 左 / 100 右)</string>
+    <string name="mixer_pan">左右 (-100 左 / 100 右)</string>
     <string name="mixer_mute">ミュート</string>
     <string name="mixer_solo">ソロ</string>
     <string name="mixer_eq">EQ</string>
@@ -39,7 +39,7 @@
     <string name="mixer_decay">リバーブ減衰 (秒)</string>
     <string name="mixer_damping">ダンピング (%)</string>
     <string name="mixer_reverb_return">リバーブ戻り音量 (%)</string>
-    <string name="mixer_master_boundary">曲の最終出力は −1 dBFS の sample peak 上限です。原曲・HAND・ガイドクリックの試聴音は書き出しに入りません。</string>
+    <string name="mixer_master_boundary">曲の最終出力は -1 dBFS の sample peak 上限です。原曲・HAND・ガイドクリックの試聴音は書き出しに入りません。</string>
     <string name="mixer_range">範囲 %1$s〜%2$s</string>
     <string name="mixer_cancel">取消</string>
     <string name="mixer_apply">適用</string>

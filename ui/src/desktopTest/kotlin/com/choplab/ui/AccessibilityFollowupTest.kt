@@ -160,6 +160,99 @@ class AccessibilityFollowupTest {
         } finally { scene.close() }
     }
 
+    @Test fun adjustmentSignsStayDistinctWithLargeTextAndOnBothBackgrounds() = runSceneTest {
+        val actions = listOf("−" to "縮小", "+" to "拡大")
+        for (scale in listOf(1f, 2f)) {
+            val scene = ImageComposeScene(240, 160, Density(1f, scale), coroutineContext = coroutineContext) {
+                CETheme { Column {
+                    for (dark in listOf(false, true)) Row {
+                        for ((sign, name) in actions) {
+                            CEButton(sign, {}, Modifier.semantics { contentDescription = name },
+                                dark = dark, tag = "$name-$dark")
+                        }
+                    }
+                } }
+            }
+            try {
+                scene.settle()
+                val bytes = scene.render(System.nanoTime()).use { it.encodeToData()!!.use { it.bytes } }
+                val image = ImageIO.read(ByteArrayInputStream(bytes))
+                for (dark in listOf(false, true)) for ((sign, name) in actions) {
+                    val button = scene.node("$name-$dark")
+                    val bounds = button.boundsInWindow
+                    val context = "$name dark=$dark scale=$scale bounds=$bounds"
+                    assertTrue(bounds.height >= 48 && bounds.width >= 48, context)
+                    assertEquals(listOf(name), button.config[SemanticsProperties.ContentDescription], context)
+                    // A missing font glyph may still report the correct text. Check the actual strokes.
+                    fun painted(x: Int, y: Int): Boolean {
+                        val rgb = image.getRGB(bounds.center.x.toInt() + x, bounds.center.y.toInt() + y)
+                        val red = (rgb ushr 16) and 255
+                        return if (dark) red > 160 else red < 100
+                    }
+                    assertTrue((-6..5).all { painted(it, 0) }, context)
+                    for (y in listOf(-5, 4)) assertEquals(sign == "+", painted(0, y), context)
+                }
+            } finally { scene.close() }
+        }
+    }
+
+    @Test fun compactMonitoringKeepsTheGainVisibleBesidePlay() = runSceneTest {
+        val previous = Locale.getDefault()
+        try {
+            for (locale in listOf(Locale.JAPAN, Locale.US)) for (scale in listOf(1f, 2f)) {
+                Locale.setDefault(locale)
+                val scene = ImageComposeScene(390, 844, Density(1f, scale), coroutineContext = coroutineContext) {
+                    ContinuousEditor(ContinuousEditorFixture.state().copy(originalMonitorGain = .93f), {}, ContinuousEditorFixture::readout)
+                }
+                try {
+                    scene.settle()
+                    val slider = scene.node("ce-source-monitor")
+                    assertEquals("93%", slider.config[SemanticsProperties.StateDescription])
+                    val value = scene.nodes().single { node ->
+                        node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "93%" } == true
+                    }
+                    for (node in listOf(slider, value, scene.node("ce-original-play"))) {
+                        val bounds = node.boundsInWindow
+                        assertEquals(node.size.width.toFloat(), bounds.width, .5f, "$locale $scale $bounds")
+                        assertEquals(node.size.height.toFloat(), bounds.height, .5f, "$locale $scale $bounds")
+                    }
+                    assertTrue(slider.size.width >= 48 && slider.size.height >= 48)
+                } finally { scene.close() }
+            }
+        } finally { Locale.setDefault(previous) }
+    }
+
+    @Test fun wideOriginalPitchStopsAtEitherLimitAndReportsAnUnavailableSource() = runSceneTest {
+        val base = ContinuousEditorFixture.state(ContinuousStage.CAPTURE)
+        val state = mutableStateOf(base)
+        val actions = mutableListOf<ContinuousEditorAction>()
+        val scene = ImageComposeScene(1440, 1024, Density(1f), coroutineContext = coroutineContext) {
+            ContinuousEditor(state.value, actions::add, ContinuousEditorFixture::readout)
+        }
+        try {
+            for (pitch in listOf(-24f, 24f)) {
+                state.value = base.copy(original = requireNotNull(base.original).copy(pitchSemitones = pitch))
+                scene.settle()
+                val atLimit = if (pitch < 0) "down" else "up"
+                val allowed = if (pitch < 0) "up" else "down"
+                val button = scene.node("ce-source-pitch-$atLimit")
+                assertTrue(button.config.contains(SemanticsProperties.Disabled))
+                assertTrue(button.config[SemanticsProperties.StateDescription].contains(pitch.toInt().toString()))
+                scene.invoke("ce-source-pitch-$allowed")
+                assertEquals(ContinuousEditorAction.SetOriginalPitch(if (pitch < 0) -23f else 23f), actions.last())
+            }
+            state.value = base.copy(original = null, capabilities = base.capabilities - ContinuousCapability.ORIGINAL_PITCH,
+                unavailable = mapOf(ContinuousCapability.ORIGINAL_PITCH to ContinuousUnavailable.NO_SOURCE))
+            scene.settle()
+            for (tag in listOf("ce-source-pitch-down", "ce-source-pitch-up")) {
+                val node = scene.node(tag)
+                assertTrue(node.config.contains(SemanticsProperties.Disabled))
+                val reason = node.config[SemanticsProperties.StateDescription]
+                assertTrue(reason.isNotBlank() && '0' !in reason, reason)
+            }
+        } finally { scene.close() }
+    }
+
     @Test fun legalHighGainsStayMonotonicAndTheirLimitsDisableTheCorrectButton() = runSceneTest {
         val state = ContinuousEditorFixture.state()
         val value = mutableStateOf(4f)
@@ -174,14 +267,20 @@ class AccessibilityFollowupTest {
             it.children.any { child -> child.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == label } == true } }
         try {
             scene.settle()
+            assertEquals("400%", scene.node("gain").config[SemanticsProperties.StateDescription])
+            assertEquals("400%", sign("−").config[SemanticsProperties.StateDescription])
             assertEquals(4f, scene.node("gain").config[SemanticsProperties.ProgressBarRangeInfo].current)
             assertEquals(0f..8f, scene.node("gain").config[SemanticsProperties.ProgressBarRangeInfo].range)
             sign("+").config[SemanticsActions.OnClick].action!!.invoke(); scene.settle()
             assertEquals(4.05f, changes.single())
+            assertEquals("405%", scene.node("gain").config[SemanticsProperties.StateDescription])
             sign("−").config[SemanticsActions.OnClick].action!!.invoke(); scene.settle()
             assertEquals(4f, changes.last())
             value.value = 8f; scene.settle(); assertTrue(sign("+").config.contains(SemanticsProperties.Disabled))
+            assertEquals("800%", sign("+").config[SemanticsProperties.StateDescription])
+            assertEquals("800%", scene.node("gain").config[SemanticsProperties.StateDescription])
             value.value = 0f; scene.settle(); assertTrue(sign("−").config.contains(SemanticsProperties.Disabled))
+            assertEquals("0%", sign("−").config[SemanticsProperties.StateDescription])
         } finally { scene.close() }
     }
 

@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -25,6 +26,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,7 +90,24 @@ internal object CEColor {
             disabledContainerColor = if (dark) CEColor.Empty else CEColor.Tan,
             disabledContentColor = if (dark) CEColor.Tan.copy(alpha = .65f) else CEColor.Ink.copy(alpha = .55f))) {
         if (choiceSelected == true) Text("✓", Modifier.padding(end = 6.dp).clearAndSetSemantics { }, fontWeight = FontWeight.Bold)
-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (label == "−" || label == "+") AdjustmentSign(label)
+        else Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+/** Some system fonts draw a missing-glyph box for U+2212. Keep the button's localized name and text. */
+@Composable private fun AdjustmentSign(label: String) {
+    val color = LocalContentColor.current
+    val side = with(LocalDensity.current) { 16.sp.toDp().coerceIn(16.dp, 22.dp) }
+    Canvas(Modifier.size(side).semantics { text = AnnotatedString(label) }) {
+        val stroke = size.minDimension * .15f
+        val radius = (size.minDimension - stroke) / 2f
+        val x = Offset(radius, 0f)
+        drawLine(color, center - x, center + x, stroke, StrokeCap.Round)
+        if (label == "+") {
+            val y = Offset(0f, radius)
+            drawLine(color, center - y, center + y, stroke, StrokeCap.Round)
+        }
     }
 }
 
@@ -96,7 +115,7 @@ internal object CEColor {
     capability: ContinuousCapability, onAction: (ContinuousEditorAction) -> Unit, modifier: Modifier = Modifier,
     primary: Boolean = false, dark: Boolean = false, tag: String? = null, additionallyEnabled: Boolean = true) {
     CEButton(label, { onAction(action) }, modifier, state.permits(capability) && additionallyEnabled, primary, dark,
-        CEReason(state, capability), tag)
+        if (state.permits(capability)) "" else CEReason(state, capability), tag)
 }
 
 @Composable internal fun CEValueSlider(label: String, value: Float, state: ContinuousEditorState,
@@ -111,20 +130,25 @@ internal object CEColor {
     var pending by remember(value) { mutableStateOf<Float?>(null) }
     LaunchedEffect(state.status) { if (state.status == ContinuousStatus.FAILED) pending = null }
     val shown = pending ?: value
+    val percent = stringResource(Res.string.ce_percent, (shown * 100).roundToInt())
     @Composable fun RowScope.SliderAndValue() {
         val enabled = state.permits(capability)
         val interaction = remember { MutableInteractionSource() }
         val colors = SliderDefaults.colors(thumbColor = CEColor.Orange, activeTrackColor = CEColor.Orange,
             inactiveTrackColor = CEColor.Tan, activeTickColor = CEColor.Tan, inactiveTickColor = CEColor.Tan)
         EditorValueSlider(shown.coerceIn(range.start, range.endInclusive), { next -> if (commitOnRelease) pending = next else onValue(next) },
-            Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag).semantics { contentDescription = label },
+            Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag).semantics {
+                contentDescription = label
+                // Clip gain can reach 800%. Its fraction of the slider range is not its gain.
+                stateDescription = percent
+            },
             enabled = enabled, valueRange = range, interactionSource = interaction,
             onValueChangeFinished = { if (commitOnRelease) pending?.let(onValue) },
             colors = colors,
             // Material's default thumb is 44 dp tall; the actual input and semantics rectangle must reach 48 dp.
             thumb = { SliderDefaults.Thumb(interaction, colors = colors, enabled = enabled,
                 thumbSize = androidx.compose.ui.unit.DpSize(4.dp, 48.dp)) })
-        Text(stringResource(Res.string.ce_percent, (shown * 100).roundToInt()), color = foreground,
+        Text(percent, color = foreground,
             fontSize = 12.sp, fontFamily = FontFamily.Monospace, softWrap = false)
     }
     if (stacked) Column(modifier) {

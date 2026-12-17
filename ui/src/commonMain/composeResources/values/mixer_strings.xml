@@ -6,7 +6,7 @@
     <string name="mixer_choose">Channel: %1$s</string>
     <string name="mixer_draft_hint">Apply commits these values together as one Undo. Cancel keeps the original mix.</string>
     <string name="mixer_gain">Channel gain (%)</string>
-    <string name="mixer_pan">Pan (−100 left / 100 right)</string>
+    <string name="mixer_pan">Pan (-100 left / 100 right)</string>
     <string name="mixer_mute">Mute</string>
     <string name="mixer_solo">Solo</string>
     <string name="mixer_eq">EQ</string>
@@ -39,7 +39,7 @@
     <string name="mixer_decay">Reverb decay (seconds)</string>
     <string name="mixer_damping">Damping (%)</string>
     <string name="mixer_reverb_return">Reverb return (%)</string>
-    <string name="mixer_master_boundary">The final music output has a −1 dBFS sample-peak ceiling. SOURCE, HAND and the monitor click stay out of exports.</string>
+    <string name="mixer_master_boundary">The final music output has a -1 dBFS sample-peak ceiling. SOURCE, HAND and the monitor click stay out of exports.</string>
     <string name="mixer_range">Range %1$s–%2$s</string>
     <string name="mixer_cancel">Cancel</string>
     <string name="mixer_apply">Apply</string>
