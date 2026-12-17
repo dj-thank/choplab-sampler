@@ -382,6 +382,53 @@ class EditorBackendTest {
         } finally { third.shutdown(); dir.toFile().deleteRecursively() }
     }
 
+    @Test fun shutdownKeepsTheDecoderAliveUntilAnInterruptedImportReleasesItsFiles() = runBlocking<Unit> {
+        val dir = directory()
+        val entered = CompletableDeferred<Unit>()
+        val unwind = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val order = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val decoder = object : OriginalAudioDecoder {
+            override fun inspect(path: Path, hash: String, cancelled: () -> Boolean): WavInfo = error("Unexpected inspect")
+            override fun decode(path: Path, hash: String, cancelled: () -> Boolean): WavAudio = error("Unexpected decode")
+            override fun close() { order += "decoder" }
+        }
+        val backend = EditorBackend.create(dir, ::silentEngine, { assets, compiler ->
+            val files = CountingFiles().services(assets, compiler)
+            HostFileServices(object : ImportPort {
+                override suspend fun import(location: Location): Asset {
+                    entered.complete(Unit)
+                    try { awaitCancellation() }
+                    finally {
+                        unwind.complete(Unit)
+                        withContext(NonCancellable) { release.await() }
+                        order += "input"
+                    }
+                }
+            }, files.projects, files.exporter)
+        }, decoder)
+        var closing: Deferred<Unit>? = null
+        try {
+            assertTrue(backend.studio.dispatch(Action.Import(Location("synthetic"))).accepted)
+            withTimeout(5_000) { entered.await() }
+            val stop = async { backend.shutdown(flush = false) }
+            closing = stop
+            withTimeout(5_000) { unwind.await() }
+            // Keep the provider blocked beyond the grace period. Neither the device nor
+            // the editor should remain open and the decoder still belongs to the worker.
+            withTimeout(10_000) { stop.await() }
+            assertEquals(DriverPhase.CLOSED, backend.engine.status.value.phase)
+            assertTrue(order.isEmpty())
+            release.complete(Unit)
+            waitUntil { order.size == 2 }
+            assertEquals(listOf("input", "decoder"), order.toList())
+        } finally {
+            release.complete(Unit)
+            if (closing == null) backend.shutdown(flush = false) else closing.join()
+            dir.toFile().deleteRecursively()
+        }
+    }
+
     @Test fun firstEditAfterRecoveryAutosavesWithoutASecondActionOrFlush() = runBlocking<Unit> {
         val profile = directory()
         val store = AutosaveStore(profile.resolve("autosave"), FileAssetStore(profile.resolve("assets")))

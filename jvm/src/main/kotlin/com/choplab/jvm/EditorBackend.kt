@@ -222,9 +222,23 @@ class EditorBackend private constructor(
     suspend fun shutdown(flush: Boolean = true) {
         try { if (flush) flushAutosave(); studio.dispatch(Action.Stop); studio.dispatch(Action.Close) }
         finally {
-            audition.close()
-            try { withContext(Dispatchers.IO) { engine.close() } }
-            finally { pcm.close(); decoder?.close(); scope.cancel() }
+            // A host file picker can outlive cancellation. Stop output immediately, then give
+            // imports and autosaves a bounded chance to release the decoder before returning.
+            withContext(NonCancellable + Dispatchers.IO) {
+                val owner = scope.coroutineContext.job
+                owner.cancel()
+                try {
+                    try { audition.close() } finally { engine.close() }
+                } finally {
+                    // This worker owns cleanup even if a blocking provider outlives the
+                    // grace period. No nested runBlocking on an IO dispatcher worker.
+                    val closing = CoroutineScope(Dispatchers.IO + CoroutineName("ChopLab profile cleanup")).async {
+                        try { pcm.shutdown() }
+                        finally { owner.join(); decoder?.close() }
+                    }
+                    withTimeoutOrNull(2_000) { closing.await() }
+                }
+            }
         }
     }
 

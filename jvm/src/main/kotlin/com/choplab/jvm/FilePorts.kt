@@ -90,12 +90,15 @@ class WavPcmPort(private val assets: FileAssetStore, val cache: PcmAssetCache = 
     private val prefetch = PcmPrefetchWorker()
     private val legacy = java.util.concurrent.ConcurrentLinkedQueue<PcmLease>()
     private val closed = java.util.concurrent.atomic.AtomicBoolean()
-    override fun close() {
+    internal suspend fun shutdown() {
         if (!closed.compareAndSet(false, true)) return
-        cache.close()
-        while (true) (legacy.poll() ?: break).close()
-        kotlinx.coroutines.runBlocking { memory.releaseOwner(this@WavPcmPort, prefetch::close) }
+        withContext(kotlinx.coroutines.NonCancellable) {
+            cache.shutdown()
+            while (true) (legacy.poll() ?: break).close()
+            memory.releaseOwner(this@WavPcmPort, prefetch::shutdown)
+        }
     }
+    override fun close() = kotlinx.coroutines.runBlocking { shutdown() }
     override fun residentBytes(asset: Asset): Long = PcmResidency.bytes(asset)
     override suspend fun prefetch(pcm: PcmAsset, firstFrame: Int, endFrame: Int) = prefetch.prefetch(pcm, firstFrame, endFrame)
     override suspend fun <T> prepared(windows: List<PcmWindow>, render: () -> T): T = prefetch.prepared(windows, render)

@@ -26,7 +26,7 @@ class PcmMemoryBudget(val limitBytes: Long = EngineFormat.MAX_RESIDENT_BYTES) {
     private val used = AtomicLong()
     private val peak = AtomicLong()
     private val entries = mutableListOf<Entry>()
-    private val closing = mutableMapOf<Any, () -> Unit>()
+    private val closing = mutableMapOf<Any, suspend () -> Unit>()
     private var clock = 0L
     private var reaper: Job? = null
     init { require(limitBytes in 8..EngineFormat.MAX_RESIDENT_BYTES) }
@@ -79,7 +79,7 @@ class PcmMemoryBudget(val limitBytes: Long = EngineFormat.MAX_RESIDENT_BYTES) {
         PcmMemoryStats(used.get(), peak.get(), limitBytes, entries.size, entries.count { it.pcm.leaseCount > 0 })
     }
     /** A closing host can leave leases with a late preparation; the worker finishes disposal after it returns. */
-    suspend fun releaseOwner(owner: Any, afterLastAsset: () -> Unit) = withContext(NonCancellable + Dispatchers.IO) {
+    suspend fun releaseOwner(owner: Any, afterLastAsset: suspend () -> Unit) = withContext(NonCancellable + Dispatchers.IO) {
         guard.withLock {
             closing[owner] = afterLastAsset
             collectClosed()
