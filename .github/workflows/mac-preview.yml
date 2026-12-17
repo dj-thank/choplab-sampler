@@ -125,7 +125,14 @@ jobs:
             --tests com.choplab.jvm.ai.SourceVocalPreviewTest
 
       - name: Package the linked editor as a local ad-hoc Mac app
+        env:
+          CHOPLAB_LONG_CODEC_TEST: '1'
         run: |
+          set -euo pipefail
+          CHOPLAB_TEST_FFMPEG="$(command -v ffmpeg)"
+          CHOPLAB_MEDIA_TOOLS="$(dirname "$CHOPLAB_TEST_FFMPEG")"
+          export CHOPLAB_TEST_FFMPEG CHOPLAB_MEDIA_TOOLS
+          test -x "$CHOPLAB_MEDIA_TOOLS/ffprobe"
           ./gradlew --no-daemon --stacktrace \
             :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
@@ -153,7 +160,8 @@ jobs:
               --tests 'com.choplab.ui.ContinuousEditorTest.onlyAnActiveExport*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.recordingReadoutAndPending*' \
             :core:desktopTest --tests com.choplab.core.StudioTest --tests com.choplab.core.OutputLifecycleTest --tests com.choplab.core.vocal.RecordingAlignmentTest \
-            :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
+            :desktop:test --rerun --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
+              --tests com.choplab.desktop.next.LongOriginalAudioDecoderTest \
               --tests 'com.choplab.desktop.next.NextLyricsTest.closingCancels*' \
               --tests 'com.choplab.desktop.next.NextBackendTest.autosaveRestores*' \
               --tests com.choplab.desktop.next.NextEmptyRecordingTest --tests com.choplab.desktop.next.NextNoteRepeatTest \
@@ -163,13 +171,20 @@ jobs:
               --tests com.choplab.desktop.next.LiveChopCompletionHostTest \
               --tests com.choplab.desktop.next.NextDisplaySettingsTest \
               --tests 'com.choplab.desktop.next.VocalPitchHostIntegrationTest.normalVocalEntry*' \
-            --tests com.choplab.desktop.next.JavaSoundMicInputTest \
-            --tests com.choplab.desktop.next.NextMacAudioTest \
-            --tests com.choplab.desktop.next.NextStartupTest \
-            --tests com.choplab.desktop.next.NextProfileLeaseTest \
-            --tests com.choplab.desktop.next.NextQuickStartHostTest \
-            --tests com.choplab.desktop.next.NextDesktopFilesTest \
+              --tests com.choplab.desktop.next.JavaSoundMicInputTest \
+              --tests com.choplab.desktop.next.NextMacAudioTest \
+              --tests com.choplab.desktop.next.NextStartupTest \
+              --tests com.choplab.desktop.next.NextProfileLeaseTest \
+              --tests com.choplab.desktop.next.NextQuickStartHostTest \
+              --tests com.choplab.desktop.next.NextDesktopFilesTest \
             :desktop:prepareMacAudioTools :desktop:packageMacLinkedPreview
+          python3 - <<'PYTHON'
+          from xml.etree import ElementTree
+          suite = ElementTree.parse("desktop/build/test-results/test/TEST-com.choplab.desktop.next.LongOriginalAudioDecoderTest.xml").getroot()
+          if int(suite.get("tests")) < 1 or any(int(suite.get(key)) for key in ("failures", "errors", "skipped")):
+              raise SystemExit("The 400-second FLAC fixture did not run successfully")
+          print("Verified 400-second FLAC import, reverse, save and reopen")
+          PYTHON
 
       - name: Archive and check the app, manifest and installer
         run: |
