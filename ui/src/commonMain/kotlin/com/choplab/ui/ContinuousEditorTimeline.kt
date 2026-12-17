@@ -93,9 +93,13 @@ private data class CEPlacementTarget(val visible: Rect, val origin: Offset, val 
                 .semantics {
                     contentDescription = dividerLabel
                     progressBarRangeInfo = ProgressBarRangeInfo(fraction, minimum..maximum)
-                    setProgress { onAction(ContinuousEditorAction.ResizePanes(it.coerceIn(minimum, maximum))); true }
+                    setProgress {
+                        if (!it.isFinite()) return@setProgress false
+                        onAction(ContinuousEditorAction.ResizePanes(it.coerceIn(minimum, maximum)))
+                        true
+                    }
                 }.onKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) false else when (event.key) {
+                    if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) false else when (event.key) {
                         Key.DirectionLeft -> { onAction(ContinuousEditorAction.ResizePanes((fraction - .02f).coerceAtLeast(minimum))); true }
                         Key.DirectionRight -> { onAction(ContinuousEditorAction.ResizePanes((fraction + .02f).coerceAtMost(maximum))); true }
                         else -> false
@@ -574,7 +578,7 @@ internal fun ceGridLines(tempo: Tempo, grid: ContinuousGrid, pxPerSecond: Float,
         .border(if (focused) 2.dp else 0.dp, if (focused) CEColor.Cream else Color.Transparent, RoundedCornerShape(6.dp))
         .onFocusChanged { focused = it.isFocused }
         .onKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown) false else when (event.key) {
+            if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) false else when (event.key) {
                 Key.Enter, Key.Spacebar -> { latestAction(ContinuousEditorAction.SelectClip(clip.id)); true }
                 Key.DirectionLeft, Key.DirectionRight -> if (state.permits(ContinuousCapability.MOVE_CLIP)) {
                     latestAction(ContinuousEditorAction.NudgeClip(clip.id, forward = event.key == Key.DirectionRight)); true

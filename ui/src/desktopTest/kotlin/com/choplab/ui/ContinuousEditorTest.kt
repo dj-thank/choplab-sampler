@@ -29,6 +29,48 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class ContinuousEditorTest {
+    @Test fun repeatPadRestartsAfterReconnectAndCancelsAHeldHitOnDisconnect() = runBlocking<Unit> {
+        val online = ContinuousEditorFixture.state().copy(noteRepeat = ContinuousNoteRepeat.SIXTEENTH)
+        val offline = online.copy(capabilities = online.capabilities - ContinuousCapability.PAD_AUDITION)
+        val state = mutableStateOf(offline)
+        val actions = mutableListOf<ContinuousEditorAction>()
+        val scene = ImageComposeScene(width = 600, height = 600, coroutineContext = coroutineContext) {
+            CETheme { CEPads(state.value, actions::add, hit = { 200L }) }
+        }
+        val tag = "ce-pad-1"
+        try {
+            scene.settle()
+            scene.click(tag)
+            assertTrue(actions.isEmpty())
+            assertNull(requireNotNull(scene.tag(tag)).config.getOrNull(SemanticsActions.OnClick))
+            state.value = online
+            scene.settle()
+            scene.click(tag)
+            assertEquals(1, actions.filterIsInstance<ContinuousEditorAction.HoldPad>().size)
+            assertFalse(actions.filterIsInstance<ContinuousEditorAction.EndHit>().single().cancelled)
+            assertEquals(1, actions.filterIsInstance<ContinuousEditorAction.ReleasePad>().size)
+            actions.clear()
+            val center = requireNotNull(scene.tag(tag)).boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, center, type = PointerType.Mouse,
+                buttons = PointerButtons(isPrimaryPressed = true), button = PointerButton.Primary)
+            scene.settle()
+            val press = actions.filterIsInstance<ContinuousEditorAction.BeginHit>().single().gesture
+            assertEquals(ContinuousEditorAction.HoldPad(1), actions.last())
+            state.value = offline
+            scene.settle()
+            val end = actions.filterIsInstance<ContinuousEditorAction.EndHit>().single()
+            assertSame(press, end.gesture)
+            assertTrue(end.cancelled)
+            assertEquals(listOf(ContinuousEditorAction.ReleasePad(1)), actions.filterIsInstance<ContinuousEditorAction.ReleasePad>())
+            actions.clear()
+            scene.sendPointerEvent(PointerEventType.Release, center, type = PointerType.Mouse,
+                buttons = PointerButtons(), button = PointerButton.Primary)
+            scene.settle()
+            scene.click(tag)
+            assertTrue(actions.isEmpty())
+        } finally { scene.close() }
+    }
+
     @Test fun preciseSourceRangeRejectsInvalidInputAndAppliesExactNativeFramesOnce() = runBlocking<Unit> {
         val actions = mutableListOf<ContinuousEditorAction>()
         val base = ContinuousEditorFixture.state(ContinuousStage.CHOP)

@@ -34,6 +34,9 @@ class AccessibilityFollowupTest {
         try {
             scene.settle()
             scene.node("ce-clip-${clip.id}").config[SemanticsActions.RequestFocus].action!!.invoke()
+            scene.sendKeyEvent(KeyEvent(Key.Backspace, KeyEventType.KeyDown, isMetaPressed = true))
+            scene.sendKeyEvent(KeyEvent(Key.Backspace, KeyEventType.KeyUp, isMetaPressed = true))
+            assertTrue(actions.none { it is ContinuousEditorAction.DeleteClip })
             scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyDown))
             scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyUp)); scene.settle()
             assertEquals(ContinuousEditorAction.MoveClip(clip.id, "drums", 288_001), actions.last())
@@ -74,7 +77,13 @@ class AccessibilityFollowupTest {
                 assertTrue(actions.isEmpty(), "Resizing the window must preserve the stored preference")
                 assertTrue(scene.node("ce-divider").config[SemanticsActions.RequestFocus].action!!.invoke())
                 scene.settle()
+                val progress = requireNotNull(scene.node("ce-divider").config[SemanticsActions.SetProgress].action)
+                assertFalse(progress(Float.NaN))
+                assertFalse(progress(Float.POSITIVE_INFINITY))
                 val key = if (preferred > .5f) Key.DirectionLeft else Key.DirectionRight
+                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown, isMetaPressed = true))
+                scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp, isMetaPressed = true))
+                assertTrue(actions.isEmpty())
                 scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
                 scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
                 scene.settle()
