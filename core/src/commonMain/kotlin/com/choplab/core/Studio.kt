@@ -33,6 +33,9 @@ sealed interface Action {
     data class Export(val request: ExportRequest, val target: PlaybackTarget? = null) : Action
     data class ExportStems(val request: StemExportRequest, val target: PlaybackTarget? = null) : Action
     data object CancelWork : Action
+    /** A transport stop interrupts loading and preparation, never a file the user asked us to write. */
+    data object InterruptPlaybackWork : Action
+    data class CancelExport(val jobId: Long) : Action
     data class Trigger(val padId: Int, val velocity: Float = 1f) : Action
     data class StartLoopOverdub(val take: com.choplab.engine.LoopOverdub) : Action
     data class StartNoteRepeat(val padId: Int, val ticks: Int, val durationFrames: Int? = null) : Action
@@ -213,11 +216,15 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
                 }
             }
         }
-        Action.CancelWork -> {
-            val operation = _work.value.operation
-            cancelAllWork()
-            // An edit's preparation reports its own cancel, to the one waiting for it and as a notice: say it once.
-            operation?.takeIf { it != Operation.EDIT }?.let { notice(Notice.Cancelled(it)) }; ActionResult(true)
+        Action.CancelWork -> cancelWithNotice()
+        Action.InterruptPlaybackWork -> when (_work.value.operation) {
+            Operation.SAVE, Operation.EXPORT -> { cancelPreparation(); ActionResult(true) }
+            else -> cancelWithNotice()
+        }
+        is Action.CancelExport -> {
+            val work = _work.value
+            if (work.operation == Operation.EXPORT && work.jobId == action.jobId) cancelWithNotice()
+            else ActionResult(false)
         }
         is Action.Trigger -> {
             require(action.padId in 0..127 && session.project.pads[action.padId].assetHash != null)
@@ -351,6 +358,13 @@ class Studio(scope: CoroutineScope, private val services: Services, initial: Pro
     }
     private fun clearPreparationWork(pending: Preparation) {
         _work.value = if (_work.value.jobId == pending.workJobId) WorkState() else _work.value.copy(preparationId = null)
+    }
+    private fun cancelWithNotice(): ActionResult {
+        val operation = _work.value.operation
+        cancelAllWork()
+        // An edit's preparation already notifies its caller and the notice stream.
+        operation?.takeIf { it != Operation.EDIT }?.let { notice(Notice.Cancelled(it)) }
+        return ActionResult(true)
     }
     private fun cancelAllWork() { cancelPreparation(); worker?.cancel(); worker = null; _work.value = WorkState() }
 
