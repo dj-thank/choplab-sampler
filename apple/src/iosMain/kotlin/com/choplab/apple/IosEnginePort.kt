@@ -55,10 +55,22 @@ internal class IosEnginePort(
     private val acknowledgementMillis: Long = 1_000,
     private val memory: PcmAdmission = PcmAdmission(),
 ) : EnginePort, AutoCloseable {
-    private class EngineView(val engine: EngineCore, val offset: Long) {
-        val identity = Any()
+    internal class EngineView(val engine: EngineCore, val offset: Long) {
         // A first contended read after reconnect must preserve the inherited monitor levels.
-        val initial = EngineSnapshot().also { check(engine.readout.copyInto(it)) }
+        var completed = EngineSnapshot().also { check(engine.readout.copyInto(it)) }
+
+        // Capture one engine for both the read and the conversion to the host clock. The owner
+        // can replace it during the read and the replacement already includes this engine's frames.
+        inline fun transport(read: (EngineView) -> EngineSnapshot, attached: (EngineView) -> Boolean): TransportState {
+            val snapshot = read(this)
+            return TransportState(snapshot.frame + offset, snapshot.sequencePlaying, snapshot.programRevision,
+                snapshot.activeVoices, snapshot.eventOverflows, attached(this),
+                sequenceFrame = snapshot.sequenceFrame, sequencePaused = snapshot.sequencePaused, scratchFrame = snapshot.scratchFrame,
+                metronomeEnabled = snapshot.metronomeEnabled, countInBeatsRemaining = snapshot.countInBeatsRemaining,
+                recordingStartFrame = if (snapshot.recordingStartFrame < 0) -1 else snapshot.recordingStartFrame + offset,
+                recordingStartSequenceFrame = snapshot.recordingStartSequenceFrame,
+                recordingStartedFrame = if (snapshot.recordingStartedFrame < 0) -1 else snapshot.recordingStartedFrame + offset)
+        }
     }
     private class AcknowledgedReadout(val generation: EngineView) { val snapshot = EngineSnapshot() }
     private class Pending(val command: EngineCommand, val wireCommand: EngineCommand, val generation: EngineView) {
@@ -87,7 +99,7 @@ internal class IosEnginePort(
     @Volatile private var ownerStopped = false
     private val outputLifecycle = OutputLifecycle()
     @Volatile private var requestedMonitorGain = 1f
-    @Volatile private var engineView: EngineView? = null
+    @Volatile private var engineView: EngineView
     @Volatile private var acknowledgedReadout: AcknowledgedReadout? = null
     @Volatile private var confirmedProgram = EngineProgram.EMPTY
     @Volatile private var attached: IosAudioOutput? = null
@@ -99,8 +111,6 @@ internal class IosEnginePort(
     private val renderNanos = IntArray(RENDER_WINDOW)
     @Volatile private var renderedBlocks = 0L
     private val readLock = HostLock()
-    private var lastCompleted = EngineSnapshot()
-    private var lastIdentity: Any? = null
     private val driverBuffers = memory.reserve(MixerDsp.PCM_BYTES + 1024 * 1024)
 
     init {
@@ -166,7 +176,7 @@ internal class IosEnginePort(
             if (closed) return Outcome.REFUSED
             val last = lastClientOrder[client]
             if (command.orderId < last || (command.orderId == last && !retry)) return Outcome.REFUSED
-            val current = engineView ?: return Outcome.REFUSED
+            val current = engineView
             val pending = Pending(command, command.relativeTo(current.offset, ++nextWireOrder), current)
             val accepted = requestLock.withLock { if (requests.size >= 64 || closed) false else { requests.addLast(pending); true } }
             if (!accepted) { pending.releasePcm(); return Outcome.REFUSED }
@@ -193,29 +203,18 @@ internal class IosEnginePort(
         }
     }
 
-    override fun snapshot(): TransportState {
-        val snapshot = readout()
-        val current = engineView
-        return TransportState(snapshot.frame + (current?.offset ?: 0), snapshot.sequencePlaying, snapshot.programRevision,
-            snapshot.activeVoices, snapshot.eventOverflows, sourceOutputSession() != null,
-            sequenceFrame = snapshot.sequenceFrame, sequencePaused = snapshot.sequencePaused, scratchFrame = snapshot.scratchFrame,
-            metronomeEnabled = snapshot.metronomeEnabled, countInBeatsRemaining = snapshot.countInBeatsRemaining,
-            recordingStartFrame = if (snapshot.recordingStartFrame < 0) -1 else snapshot.recordingStartFrame + (current?.offset ?: 0),
-            recordingStartSequenceFrame = snapshot.recordingStartSequenceFrame,
-            recordingStartedFrame = if (snapshot.recordingStartedFrame < 0) -1 else snapshot.recordingStartedFrame + (current?.offset ?: 0))
-    }
+    override fun snapshot(): TransportState = engineView.transport(
+        read = { readout(it) },
+        attached = { sourceOutputSession() != null && it === engineView },
+    )
 
-    /** A coherent readout of the current engine; a read colliding with the owner's publication keeps the last one. */
-    private fun readout(): EngineSnapshot = readLock.withLock {
-        val current = engineView
-        if (lastIdentity !== current?.identity) {
-            lastIdentity = current?.identity
-            lastCompleted = current?.initial ?: EngineSnapshot()
-        }
+    /** Only control readers take this lock. A collision keeps this engine's last completed block. */
+    private fun readout(current: EngineView = engineView): EngineSnapshot = readLock.withLock {
         val candidate = EngineSnapshot()
-        if (current?.engine?.readout?.copyInto(candidate) == true) lastCompleted = candidate
-        else acknowledgedReadout?.takeIf { it.generation === current && it.snapshot.frame >= lastCompleted.frame }?.let { lastCompleted = it.snapshot }
-        lastCompleted
+        if (current.engine.readout.copyInto(candidate)) current.completed = candidate
+        else acknowledgedReadout?.takeIf { it.generation === current && it.snapshot.frame >= current.completed.frame }
+            ?.let { current.completed = it.snapshot }
+        current.completed
     }
 
     fun playingPads(): Set<Int> {
@@ -225,10 +224,10 @@ internal class IosEnginePort(
             bits and (1L shl (id and 63)) != 0L
         }
     }
-    fun copyMixer(target: MixerSnapshot): Boolean = engineView?.engine?.mixerReadout?.copyInto(target) == true
+    fun copyMixer(target: MixerSnapshot): Boolean = engineView.engine.mixerReadout.copyInto(target)
     fun originalPlayback(): OriginalPlayback = readout().let { OriginalPlayback(it.originalLoaded, it.originalPlaying, it.originalSourceFrame, it.originalMonitorGain) }
     fun originalPlaybackProbe(): OriginalPlaybackProbe {
-        val current = engineView ?: return OriginalPlaybackProbe.Unavailable
+        val current = engineView
         val session = sourceOutputSession() ?: return OriginalPlaybackProbe.Unavailable
         val snapshot = EngineSnapshot()
         val copied = current.engine.readout.copyInto(snapshot)
@@ -295,7 +294,7 @@ internal class IosEnginePort(
             outputSession = Any()
             output?.close()
             output = null
-            val offset = requireNotNull(engineView).offset + activeEngine.frame
+            val offset = engineView.offset + activeEngine.frame
             activeEngine.close()
             activeEngine = EngineCore(confirmedProgram, monitorGains = MonitorGains(originalMonitorTarget, songMonitorTarget, handMonitorTarget))
             engineView = EngineView(activeEngine, offset)
@@ -322,7 +321,7 @@ internal class IosEnginePort(
                     renderedBlocks = 0
                     outputSession = request
                     attached = opened
-                    writtenFrame = requireNotNull(engineView).offset + activeEngine.frame
+                    writtenFrame = engineView.offset + activeEngine.frame
                     statusValue.value = DriverStatus(DriverPhase.ATTACHED, faults = faults, connectionId = ++lastConnectionId)
                 }
             }
@@ -419,7 +418,7 @@ internal class IosEnginePort(
                 // This long-lived NSThread has no UIKit run loop to drain temporary
                 // Objective-C objects created while scheduling AVAudioPlayerNode buffers.
                 if (!autoreleasepool { route.write(floats, count) }) { resetToEditingOnly(DriverFault.WRITE_FAILED); continue }
-                writtenFrame = requireNotNull(engineView).offset + activeEngine.frame
+                writtenFrame = engineView.offset + activeEngine.frame
             }
         } catch (_: Throwable) {
             statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, DriverFault.WRITE_FAILED, ++faults)
