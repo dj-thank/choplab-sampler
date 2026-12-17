@@ -11,7 +11,7 @@
   "mounts": [
     "source=choplab-gradle-cache,target=/home/vscode/.gradle,type=volume"
   ],
-  "postCreateCommand": "bash scripts/dev-setup.sh",
+  "postCreateCommand": "bash scripts/dev-setup.sh --check || echo 'To configure Android, open a terminal and run bash scripts/dev-setup.sh && source build/dev-tools/env.sh'",
   "customizations": {
     "vscode": {
       "extensions": [

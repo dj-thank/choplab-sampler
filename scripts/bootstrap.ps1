@@ -32,7 +32,7 @@ if ($InstallSdk) {
         if (Test-Path -LiteralPath $Candidate -PathType Leaf) { $SdkManager = $Candidate }
     }
     if (-not $SdkManager) { throw "sdkmanager is missing. Install Android command-line tools or use Android Studio SDK Manager." }
-    & $SdkManager "platform-tools" "platforms;android-37.1" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+    & $SdkManager "platform-tools" "platforms;android-37.1" "build-tools;36.0.0"
     if ($LASTEXITCODE -ne 0) { throw "sdkmanager failed" }
 }
 

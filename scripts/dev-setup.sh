@@ -28,7 +28,7 @@ if $check_only; then
   echo 'JDK21 and project SDK detected; no files changed'
   exit 0
 fi
-[[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]] || { echo 'Automatic downloads support Linux x64. On Windows use JDK21 and Android Studio SDK Manager; see docs/TESTING.md.' >&2; exit 1; }
+[[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]] || { echo 'Automatic downloads support Linux x64. See CONTRIBUTING.md for Mac and Windows setup.' >&2; exit 1; }
 mkdir -p "$tools/downloads"
 fetch() {
   local url="$1" checksum="$2" target="$3"

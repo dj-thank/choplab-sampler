@@ -48,7 +48,7 @@ if $INSTALL_SDK; then
       exit 1
     fi
   fi
-  yes | sdkmanager --licenses >/dev/null || true
+  sdkmanager --licenses
   sdkmanager \
     "platform-tools" \
     "platforms;android-37.1" \

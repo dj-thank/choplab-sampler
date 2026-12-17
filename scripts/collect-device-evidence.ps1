@@ -3,20 +3,33 @@ param(
     [string]$Serial,
     [switch]$InstallAndTest,
     [string]$EvidenceRoot = "work/device-evidence",
-    [string]$JavaHome = "F:\CodexData\ChopLab\tools\jdk17\jdk-17.0.20+8",
-    [string]$AndroidSdk = "F:\CodexData\ChopLab\tools\android-sdk",
-    [string]$GradleHome = "F:\CodexData\ChopLab\tools\gradle-home"
+    [string]$JavaHome = $env:JAVA_HOME,
+    [string]$AndroidSdk = $env:ANDROID_SDK_ROOT,
+    [string]$GradleHome = $env:GRADLE_USER_HOME
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if (-not $AndroidSdk) { $AndroidSdk = $env:ANDROID_HOME }
+$localProperties = Join-Path $repoRoot "local.properties"
+if (-not $AndroidSdk -and (Test-Path -LiteralPath $localProperties -PathType Leaf)) {
+    $sdkLine = Get-Content -LiteralPath $localProperties | Where-Object { $_ -like "sdk.dir=*" } | Select-Object -First 1
+    if ($sdkLine) { $AndroidSdk = $sdkLine.Substring(8).Trim().Replace("\:", ":").Replace("\\", "\") }
+}
+if (-not $AndroidSdk) { throw "Set ANDROID_SDK_ROOT or pass -AndroidSdk before collecting evidence." }
+if (-not $JavaHome -or -not (Test-Path -LiteralPath (Join-Path $JavaHome "bin\javac.exe") -PathType Leaf)) {
+    throw "Set JAVA_HOME to JDK 21 or pass -JavaHome."
+}
 $adb = Join-Path $AndroidSdk "platform-tools\adb.exe"
-$apksigner = Join-Path $AndroidSdk "build-tools\35.0.0\apksigner.bat"
+$apksigner = Join-Path $AndroidSdk "build-tools\36.0.0\apksigner.bat"
 $apkanalyzer = Join-Path $AndroidSdk "cmdline-tools\latest\bin\apkanalyzer.bat"
-$env:JAVA_HOME = $JavaHome
-$env:ANDROID_HOME = $AndroidSdk
-$env:ANDROID_SDK_ROOT = $AndroidSdk
-$env:GRADLE_USER_HOME = $GradleHome
+foreach ($tool in @($adb, $apksigner, $apkanalyzer)) {
+    if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) { throw "Missing Android SDK tool: $tool" }
+}
+$previousJavaHome = $env:JAVA_HOME
+$previousAndroidHome = $env:ANDROID_HOME
+$previousAndroidRoot = $env:ANDROID_SDK_ROOT
+$previousGradleHome = $env:GRADLE_USER_HOME
 
 function Invoke-NativeChecked {
     param(
@@ -108,6 +121,10 @@ $restoreRotation = $null
 $restoreVolume = $null
 Push-Location $repoRoot
 try {
+    $env:JAVA_HOME = $JavaHome
+    $env:ANDROID_HOME = $AndroidSdk
+    $env:ANDROID_SDK_ROOT = $AndroidSdk
+    if ($GradleHome) { $env:GRADLE_USER_HOME = $GradleHome }
     $head = (& git rev-parse HEAD).Trim()
     $tree = (& git rev-parse "HEAD^{tree}").Trim()
     $trackedStatus = (& git status --porcelain=v1 --untracked-files=no) -join "`n"
@@ -349,5 +366,9 @@ try {
         Restore-DeviceStateBestEffort -TargetSerial $restoreSerial -TargetDirectory $restoreDirectory `
             -Foreground $restoreForeground -Rotation $restoreRotation -Volume $restoreVolume
     }
+    $env:JAVA_HOME = $previousJavaHome
+    $env:ANDROID_HOME = $previousAndroidHome
+    $env:ANDROID_SDK_ROOT = $previousAndroidRoot
+    $env:GRADLE_USER_HOME = $previousGradleHome
     Pop-Location
 }
