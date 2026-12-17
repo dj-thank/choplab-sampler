@@ -108,7 +108,9 @@ jobs:
               --tests com.choplab.jvm.SourceAuditionControllerTest --tests com.choplab.jvm.AcknowledgedTransportTest \
               --tests com.choplab.jvm.StreamFileServicesTest --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.AssetStagingRecoveryTest --tests com.choplab.jvm.ai.SourceVocalPreviewTest \
             :ui:compileAndroidMain :shared:compileAndroidMain \
-            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest --tests com.choplab.ui.ContinuousEditorTest \
+            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest \
+              --tests com.choplab.ui.ProjectTransitionUiTest --tests com.choplab.ui.onboarding.QuickStartGuideTest \
+              --tests com.choplab.ui.ContinuousPcmIdleTest --tests com.choplab.ui.ContinuousEditorTest \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.rejectedSourceRange*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.recoveredPadAudio*' \
@@ -139,6 +141,7 @@ jobs:
               --tests com.choplab.desktop.next.AutoChopHostTest \
               --tests com.choplab.desktop.next.LiveChopCompletionHostTest \
               --tests com.choplab.desktop.next.NextDisplaySettingsTest \
+              --tests com.choplab.desktop.next.NextDesktopFilesTest \
               --tests 'com.choplab.desktop.next.VocalPitchHostIntegrationTest.normalVocalEntry*' \
               --tests com.choplab.desktop.next.NextProfileLeaseTest --tests com.choplab.desktop.next.NextStartupTest \
               --tests com.choplab.desktop.next.JavaSoundMicInputTest --tests com.choplab.desktop.next.NextMacAudioTest \

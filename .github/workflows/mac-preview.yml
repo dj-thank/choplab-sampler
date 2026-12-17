@@ -136,7 +136,9 @@ jobs:
           export CHOPLAB_TEST_FFMPEG CHOPLAB_MEDIA_TOOLS
           test -x "$CHOPLAB_MEDIA_TOOLS/ffprobe"
           ./gradlew --no-daemon --stacktrace \
-            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest \
+            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest \
+              --tests com.choplab.ui.ProjectTransitionUiTest --tests com.choplab.ui.onboarding.QuickStartGuideTest \
+              --tests com.choplab.ui.ContinuousPcmIdleTest \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.rejectedSourceRange*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.recoveredPadAudio*' \
