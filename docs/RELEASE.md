@@ -19,6 +19,8 @@ iPadOS対応の再開は [ADR10](adr/ADR-0010-ipad-native-support.md) に従う�
 
 ## 配布サイズの測定境界
 
+通常の[検証CI](../.github/workflows/ci.yml)は既定の未署名Release APKとWindows通常版ZIPを `--measurement-only` で測ります。「Inspect final release APK」と「Verify EXE version」のログでバイト数、SHA-256、内訳、`sizeGate` を確認できます。CIが成功しても `FAIL` の対象はサイズ条件未達です。NEXTのサイズ候補は別のワークフローで上限を超えた時点で停止します。
+
 正式Android APKはarm64-v8aのみ、R8とresource shrinkingを有効にして50,000,000 bytes以下を検査します。debug/Previewはemulator ABIを含む別経路です。Previewの明示 `-PchoplabNewPipeR8Probe=true` は縮小時の互換確認用であり、正式署名・実機受入の代わりにはなりません。ORT JNI、YoutubeDLのJackson mapper、NewPipeのRhino/timeago/protobufの動的参照は保持規則の対象です。上流native bytesの固定値は引き続き検査し、codecや機能を外してサイズを通しません。
 
 NEXTの50MB候補は `-PchoplabNextSizeProbe=true` で既存Previewのarm64/R8/resource shrinkingを明示して作ります。通常Preview、正式release、署名・application ID・NEXTの保存先は変更しません。releaseのsource setにはNEXTがないため、そのAPKのサイズをNEXTへ転用しません。候補の採用判断は同じ制作機能を含む統合treeと対象Androidでの受入後です。
@@ -107,7 +109,11 @@ Mac NEXTのCI ZIPにはappと同じsource/bytesのmanifest、Python 3用installe
 
 導入直後の一時的なOS読取も含め、bundle内の全open handleがなくなったことを確認してから更新します。idle確認は既存の30秒上限全体を共有して再観測し、使用が続く・検査が失敗する・timeoutする場合は更新を拒否します。process名による除外や強制終了は行いません。
 
-ONNX Runtimeのテレメトリはアプリのプロセス内で停止する。非Windowsは[公式の初期化前要件](https://github.com/microsoft/onnxruntime/blob/main/docs/Privacy.md#disabling-telemetry)に従い、native ORTを読む前に`ORT_DISABLE_TELEMETRY=1`を設定する。MacのLaunchServices用plistと直接起動するdesktop入口、AndroidのApplication初期化、GradleのJavaExec/Test、同梱Javaを直接実行するMac受入scriptを対象にする。Javaの`setTelemetry(false)`も両分離モデルで呼ぶが、非Windowsの初期1DS uploaderを防ぐ代わりにはしない。WindowsはこのORT APIでETWを停止し、OS全体の設定は変更しない。モデル・推論設定は維持し、固定モデルの同じPCMとプロセスの自然終了を確認する。既存配布物への一時環境変数による診断は、修正を含むfresh packageの受入と区別する。
+ONNX Runtimeを更新する場合は、Gradleの版、[デスクトップの原本と同梱分](../config/desktop-onnxruntime.json)、[AndroidのAARとABI別の同梱分](../scripts/android_runtime_pins.json)、NOTICEを同時に確認します。1.30.0と1.32.0のMaven署名には失効した鍵が使われており、有効な署名による発行者の確認はできません。取得先のチェックサムだけに頼らず、別ミラーとの照合、固定したSHA-256、配布ファイルの中身と推論結果を確認します。正式公開の判断は別途行います。
+
+デスクトップの配布前に、実行用とWindows用の依存をすべて解決したうえで、CycloneDXの一覧と縮小前の外部JARを照合します。集約版とデスクトップ版のいずれでも依存先の参照切れ、重複、到達できない部品があると検査を停止します。配布用に加工したONNX Runtimeは別に原本と照合します。
+
+ONNX Runtimeのテレメトリはアプリのプロセス内で停止する。[公式の初期化前要件](https://github.com/microsoft/onnxruntime/blob/v1.32.0/docs/Privacy.md#disabling-telemetry)に従い、native ORTを読む前に `ORT_DISABLE_TELEMETRY=1` を設定する。Windowsの公式ビルドも1DSの対象に含まれる。desktopの直接起動時はWindowsでWin32のプロセス環境、MacでCの環境変数を設定して読み戻す。MacのLaunchServices用plist、AndroidのApplication初期化、GradleのJavaExec/Test、同梱Javaを実行するMac・Windowsの受入scriptでも設定する。両分離モデルでJavaの `setTelemetry(false)` も呼び、WindowsのETWを含むイベントを停止する。OS全体の設定は変更しない。モデル・推論設定は維持し、固定モデルの同じPCMとプロセスの自然終了を確認する。既存配布物への一時環境変数による診断は、修正を含むfresh packageの受入と区別する。
 
 ## 鍵と設定の区分
 

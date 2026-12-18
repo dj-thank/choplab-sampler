@@ -108,6 +108,40 @@ def verify_installed_libraries(root: dict[str, Any], components: list[dict[str, 
     return checked
 
 
+def verify_dependency_graph(root: dict[str, Any], components: list, dependencies: list) -> None:
+    """Require a complete graph for the Gradle-generated direct and aggregate BOMs."""
+    refs: set[str] = set()
+    for item in [root, *components]:
+        ref = item.get("bom-ref") if isinstance(item, dict) else None
+        if not isinstance(ref, str) or not ref.strip() or ref in refs:
+            raise ValueError("Expected a unique, non-empty bom-ref for each component")
+        refs.add(ref)
+
+    graph: dict[str, list[str]] = {}
+    for item in dependencies:
+        ref = item.get("ref") if isinstance(item, dict) else None
+        if not isinstance(ref, str) or ref not in refs or ref in graph:
+            raise ValueError("Expected one dependency entry per component")
+        targets = item.get("dependsOn", [])
+        if not isinstance(targets, list) or any(not isinstance(t, str) or t not in refs for t in targets):
+            raise ValueError(f"Invalid dependency targets for {ref}")
+        if len(targets) != len(set(targets)):
+            raise ValueError(f"Duplicate dependency target for {ref}")
+        graph[ref] = targets
+    if graph.keys() != refs:
+        raise ValueError("Missing dependency entries for components")
+
+    visited: set[str] = set()
+    pending = [root["bom-ref"]]
+    while pending:
+        ref = pending.pop()
+        if ref not in visited:
+            visited.add(ref)
+            pending.extend(graph[ref])
+    if visited != refs:
+        raise ValueError(f"{len(refs - visited)} components are unreachable from the release")
+
+
 def verify_sbom(
     path: Path,
     *,
@@ -119,12 +153,15 @@ def verify_sbom(
     installed_libs: Path | None = None,
 ) -> dict[str, int | str]:
     data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    if data.get("bomFormat") != "CycloneDX":
+    if not isinstance(data, dict) or data.get("bomFormat") != "CycloneDX":
         raise ValueError("SBOM format must be CycloneDX")
     if data.get("specVersion") not in {"1.6", "1.7"}:
         raise ValueError(f"Unsupported CycloneDX specVersion: {data.get('specVersion')!r}")
 
-    component = data.get("metadata", {}).get("component", {})
+    metadata = data.get("metadata")
+    component = metadata.get("component") if isinstance(metadata, dict) else None
+    if not isinstance(component, dict):
+        raise ValueError("Expected an SBOM metadata.component object")
     expected = {
         "group": expected_group,
         "name": expected_name,
@@ -144,6 +181,7 @@ def verify_sbom(
     if not isinstance(dependencies, list) or not dependencies:
         raise ValueError("SBOM must contain a dependency graph")
 
+    verify_dependency_graph(component, components, dependencies)
     result: dict[str, int | str] = {
         "spec_version": str(data["specVersion"]),
         "component_count": len(components),
