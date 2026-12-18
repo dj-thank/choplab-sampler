@@ -1,33 +1,33 @@
 {
   "schemaVersion": 1,
   "upstream": {
-    "coordinate": "com.microsoft.onnxruntime:onnxruntime:1.30.0",
-    "url": "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime/1.30.0/onnxruntime-1.30.0.jar",
-    "bytes": 55572031,
-    "sha256": "57d8cedf6f0c8fd6d50ed65c17bf9939f55a4512f4a1f3e732023d258f262ac6",
-    "publishedSha1": "a18c77f0320a8231fa2935fc75e7ce8f746cf152",
-    "sourceUrl": "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime/1.30.0/onnxruntime-1.30.0-sources.jar",
-    "sourceBytes": 89031,
-    "sourceSha256": "cd5fea391b8f46d1e217f89b21b187032779d417f60e71d8a21aaf9bddd41114",
-    "licenseUrl": "https://github.com/microsoft/onnxruntime/blob/v1.30.0/LICENSE",
+    "coordinate": "com.microsoft.onnxruntime:onnxruntime:1.32.0",
+    "url": "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime/1.32.0/onnxruntime-1.32.0.jar",
+    "bytes": 55729095,
+    "sha256": "5f14563a52ac9dd5166c18b18ce837fd7589d4834e76e4e552c7b053d4b0538c",
+    "publishedSha1": "32a00b711f1c6443f0d3d44acd41587baa4179e9",
+    "sourceUrl": "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime/1.32.0/onnxruntime-1.32.0-sources.jar",
+    "sourceBytes": 92576,
+    "sourceSha256": "a92332829278d33b77bba574ee53f8b055b82733fc596c882803c293c4c9fe1f",
+    "licenseUrl": "https://github.com/microsoft/onnxruntime/blob/v1.32.0/LICENSE",
     "licenseSha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
   },
   "windows": {
-    "filename": "onnxruntime-1.30.0.jar",
+    "filename": "onnxruntime-1.32.0.jar",
     "target": "win-x64",
-    "bytes": 17186806,
-    "sha256": "b221718064ae92b1754571c0165b529471c5e89ee1b45333a927be61379a3eef",
-    "entryCount": 72,
-    "entriesSha256": "63db2fe37aa4f67a8854329c4a17f4cc1719159819d4b1880dcbc84d8b92c7e4",
+    "bytes": 21350979,
+    "sha256": "7105f3078cd9748809be49dfac79720593d33cbf000435459f5c171759f6f5d2",
+    "entryCount": 79,
+    "entriesSha256": "15f661274068d918e4f7d2d0bb944790bd21f6b121815ec5db242f885c7a3fde",
     "format": "ZIP_STORED; sorted entries; 1980-01-01; Unix 0644"
   },
   "mac": {
-    "filename": "onnxruntime-1.30.0.jar",
+    "filename": "onnxruntime-1.32.0.jar",
     "target": "osx-aarch64",
-    "bytes": 44560514,
-    "sha256": "ba79d02b3d957035b0420b061641f82f3306735411fcab80610d3a8466648ddc",
-    "entryCount": 71,
-    "entriesSha256": "b7524937a9eceb2c2676ffac0e980c57a9efcb8f2e1f94d99329f458413ffef5",
+    "bytes": 48322511,
+    "sha256": "eeef917b6d60559941bc1356c68381b50f3f30d59bc2a8f14261ea41df77e10e",
+    "entryCount": 78,
+    "entriesSha256": "11b0c0d8ddfa1ebc35be5700966d2a390e2160c83e539521b316b44c17c02181",
     "format": "ZIP_STORED; sorted entries; 1980-01-01; Unix 0644"
   }
 }

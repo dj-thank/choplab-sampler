@@ -2,6 +2,7 @@ from io import BytesIO
 import json
 from pathlib import Path, PurePosixPath
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -19,14 +20,15 @@ class DesktopRuntimeTest(unittest.TestCase):
                 "META-INF/maven/pom.xml": b"provenance",
                 "ThirdPartyNotices.txt": b"attribution unchanged",
                 "ai/onnxruntime/native/win-x64/onnxruntime.dll": b"windows unchanged",
+                "ai/onnxruntime/native/win-x64/onnxruntime4j_jni.dll": b"windows JNI",
+                "ai/onnxruntime/native/win-x64/onnxruntime_providers_shared.dll": b"windows providers",
                 "ai/onnxruntime/native/linux-x64/libonnxruntime.so": b"other platform",
                 "ai/onnxruntime/native/osx-aarch64/libonnxruntime.dylib": b"Mac unchanged",
                 "ai/onnxruntime/native/osx-aarch64/libonnxruntime4j_jni.dylib": b"JNI unchanged",
                 "ai/onnxruntime/native/osx-aarch64/libonnxruntime.dylib.dSYM/Contents/Resources/DWARF/libonnxruntime.dylib": b"debug",
             }.items(): archive.writestr(name, data)
-        rows = runtime.selected_entries(source, platform)
-        derived = directory / "sample.jar"; runtime.write_jar(rows, derived)
-        entries = runtime.entry_manifest(rows)
+        derived = directory / "sample.jar"
+        entries = runtime.write_jar(source, platform, derived)
         pins = {"upstream": {"bytes": source.stat().st_size, "sha256": runtime.sha256(source.read_bytes())},
                 platform: {"filename": "onnxruntime-test.jar", "bytes": derived.stat().st_size,
                             "sha256": runtime.sha256(derived.read_bytes()), "entryCount": len(entries),
@@ -50,6 +52,20 @@ class DesktopRuntimeTest(unittest.TestCase):
                 runtime.derive(source, output, receipt, pins, "windows")
             self.assertEqual(before, output.read_bytes(), "Refusal preserves the prior valid output")
 
+    def test_derivation_streams_each_entry_and_preserves_output_on_bad_manifest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            source, pins = self.fixture(directory)
+            output, receipt = directory / "derived.jar", directory / "receipt.json"
+            with patch.object(Path, "read_bytes", side_effect=AssertionError("whole JAR read")), \
+                    patch.object(zipfile.ZipFile, "read", side_effect=AssertionError("whole entry read")):
+                runtime.derive(source, output, receipt, pins, "windows")
+            existing = output.read_bytes(), receipt.read_bytes()
+            pins["windows"]["entriesSha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "entries changed"):
+                runtime.derive(source, output, receipt, pins, "windows")
+            self.assertEqual(existing, (output.read_bytes(), receipt.read_bytes()))
+
     def test_runtime_scanner_binds_bytes_and_entry_receipt_to_the_repository_pin(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary); source, pins = self.fixture(directory)
@@ -66,15 +82,45 @@ class DesktopRuntimeTest(unittest.TestCase):
                 self.assertTrue(packaged_runtime_digest_findings(archive, entry, changed, len(changed), "fixture"))
                 self.assertTrue(packaged_runtime_digest_findings(archive, entry.with_name("onnxruntime-other.jar"), output.read_bytes(), output.stat().st_size, "fixture"))
 
+    def test_pins_match_the_gradle_artifact_and_redistributed_license(self):
+        pins = json.loads(runtime.PINS.read_bytes())
+        catalog = tomllib.loads((runtime.ROOT / "gradle/libs.versions.toml").read_text(encoding="utf-8"))
+        library = catalog["libraries"]["onnxruntime-desktop"]
+        version = catalog["versions"][library["version"]["ref"]]
+        upstream = pins["upstream"]
+        self.assertEqual(f'{library["module"]}:{version}', upstream["coordinate"])
+        filename = f"onnxruntime-{version}.jar"
+        for target in ("windows", "mac"):
+            self.assertEqual(filename, pins[target]["filename"])
+        maven = f"https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime/{version}"
+        self.assertEqual(f"{maven}/{filename}", upstream["url"])
+        self.assertEqual(f"{maven}/onnxruntime-{version}-sources.jar", upstream["sourceUrl"])
+        self.assertEqual(f"https://github.com/microsoft/onnxruntime/blob/v{version}/LICENSE", upstream["licenseUrl"])
+        license_text = (runtime.ROOT / "licenses/onnxruntime-LICENSE.txt").read_bytes()
+        self.assertEqual(runtime.sha256(license_text), upstream["licenseSha256"])
+
+    def test_windows_requires_the_core_jni_and_provider_libraries_without_extras(self):
+        for library in runtime.WINDOWS_LIBRARIES | {runtime.NATIVE + "win-x64/unexpected.dll"}:
+            with self.subTest(changed=library), tempfile.TemporaryDirectory() as temporary:
+                path = Path(temporary) / "bad.jar"
+                with zipfile.ZipFile(path, "w") as archive:
+                    for name in runtime.WINDOWS_LIBRARIES ^ {library}:
+                        archive.writestr(name, b"fixture")
+                with self.assertRaisesRegex(ValueError, "Windows native"):
+                    with zipfile.ZipFile(path) as archive:
+                        runtime.selected_entries(archive, "windows")
+
     def test_missing_target_and_duplicate_or_signed_entries_fail(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "bad.jar"
             with zipfile.ZipFile(path, "w") as archive: archive.writestr("test.class", b"fixture")
             with self.assertRaisesRegex(ValueError, "Windows native"):
-                runtime.selected_entries(path, "windows")
+                with zipfile.ZipFile(path) as archive:
+                    runtime.selected_entries(archive, "windows")
             with zipfile.ZipFile(path, "w") as archive: archive.writestr("META-INF/SIGNER.SF", b"fixture")
             with self.assertRaisesRegex(ValueError, "Signed JAR"):
-                runtime.selected_entries(path, "windows")
+                with zipfile.ZipFile(path) as archive:
+                    runtime.selected_entries(archive, "windows")
 
     def mac_fixture(self, root):
         source, pins = self.fixture(root, "mac")
@@ -167,4 +213,5 @@ class DesktopRuntimeTest(unittest.TestCase):
                         archive.writestr(name, b"fixture")
                     archive.writestr(missing + ".dSYM/Contents/Resources/DWARF/" + Path(missing).name, b"debug")
                 with self.assertRaisesRegex(ValueError, "Mac native"):
-                    runtime.selected_entries(path, "mac")
+                    with zipfile.ZipFile(path) as archive:
+                        runtime.selected_entries(archive, "mac")

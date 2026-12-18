@@ -3,6 +3,7 @@ package com.choplab.desktop
 import ai.onnxruntime.OrtEnvironment
 import com.sun.jna.Native
 import com.sun.jna.Platform
+import com.sun.jna.platform.win32.Kernel32Util
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
@@ -35,14 +36,14 @@ object OrtLifecycleChild {
         check(System.getenv("ORT_DISABLE_TELEMETRY") == inherited)
         prepareDesktopOnnxRuntime()
         if (Platform.isWindows()) {
-            check(System.getenv("ORT_DISABLE_TELEMETRY") == inherited)
+            check(Kernel32Util.getEnvironmentVariable("ORT_DISABLE_TELEMETRY") == "1")
         } else {
             check(Native.load(Platform.C_LIBRARY_NAME, OrtProcessEnvironment::class.java)
                 .getenv("ORT_DISABLE_TELEMETRY") == "1")
         }
-        // This is deliberately the first ORT access, after checking the real C getenv value.
+        // This is deliberately the first ORT access, after checking the native process environment.
         val environment = OrtEnvironment.getEnvironment().also { it.setTelemetry(false) }
-        check(environment.version == "1.30.0")
+        check(environment.version == "1.32.0")
         environment.close()
         println("ORT_LIFECYCLE_PASS version=${environment.version}")
     }

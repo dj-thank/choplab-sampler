@@ -111,11 +111,12 @@ class WindowsAcceptanceTest(unittest.TestCase):
     def test_environment_isolated_from_existing_profiles_and_tool_overrides(self):
         ambient = {key: 'ambient' for key in ('LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'HOME', 'TEMP', 'TMP',
                    'PATH', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'CHOPLAB_MEDIA_TOOLS',
-                   'CHOPLAB_SEPARATOR_MODELS', 'PYTHONPATH', 'PYTHONHOME')}
+                   'CHOPLAB_SEPARATOR_MODELS', 'PYTHONPATH', 'PYTHONHOME', 'ORT_DISABLE_TELEMETRY')}
         with patch.dict(os.environ, dict(ambient, SystemRoot=str(self.root / 'Windows'))):
             environment = acceptance.isolated_environment(self.root / 'profile')
         for key in ambient:
             self.assertNotEqual('ambient', environment.get(key))
+        self.assertEqual('1', environment['ORT_DISABLE_TELEMETRY'])
         self.assertEqual(str(self.root / 'profile/Local'), environment['LOCALAPPDATA'])
         self.assertEqual(str(self.root / 'Windows/System32'), environment['PATH'])
 

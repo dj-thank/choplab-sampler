@@ -37,7 +37,7 @@ class OnnxFourStemInference(model: Path, private val memory: PcmMemoryBudget = P
         available.refusal()?.let { throw SeparationException(it) }
         FourStemModelStore.verify(model, check)
         check()
-        // Hosts disable non-Windows 1DS before native initialization; the API also disables Windows ETW.
+        // Hosts disable 1DS before native initialization. The API also disables Windows ETW.
         environment = OrtEnvironment.getEnvironment().also { it.setTelemetry(false) }
         val opened = OrtSession.SessionOptions().use { options ->
             options.setIntraOpNumThreads(1); options.setInterOpNumThreads(1)

@@ -3,14 +3,21 @@ package com.choplab.desktop
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Platform
+import com.sun.jna.platform.win32.Kernel32
+import com.sun.jna.platform.win32.Kernel32Util
 
 /** Run before any ORT class initializes, including direct execution of the packaged launcher. */
 internal fun prepareDesktopOnnxRuntime() {
-    if (Platform.isWindows()) return // Windows uses ORT's per-environment ETW API, not 1DS.
-    val process = Native.load(Platform.C_LIBRARY_NAME, OrtProcessEnvironment::class.java)
-    // Java's cached System.getenv map does not change native getenv. ORT reads the latter.
-    check(process.setenv("ORT_DISABLE_TELEMETRY", "1", 1) == 0 &&
-        process.getenv("ORT_DISABLE_TELEMETRY") == "1") { "Cannot disable ONNX Runtime telemetry before initialization" }
+    // ORT 1DS reads GetEnvironmentVariableW on Windows and getenv elsewhere, before the
+    // Java telemetry API is available. System.getenv can retain a cached startup value.
+    val name = "ORT_DISABLE_TELEMETRY"
+    val disabled = if (Platform.isWindows()) {
+        Kernel32.INSTANCE.SetEnvironmentVariable(name, "1") && Kernel32Util.getEnvironmentVariable(name) == "1"
+    } else {
+        val process = Native.load(Platform.C_LIBRARY_NAME, OrtProcessEnvironment::class.java)
+        process.setenv(name, "1", 1) == 0 && process.getenv(name) == "1"
+    }
+    check(disabled) { "Cannot disable ONNX Runtime telemetry before initialization" }
 }
 
 internal interface OrtProcessEnvironment : Library {
