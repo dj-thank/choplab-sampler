@@ -6,11 +6,11 @@
 
 ## Macで試す
 
-Apple Silicon（M1以降）向けの **ChopLab NEXT** は試用版です。アプリはローカル署名で、Appleの公証は受けていません。導入にはPython 3、ダウンロードにはGitHubへのログインが必要です。
+**ChopLab NEXT** は、Apple Silicon（M1以降）を搭載したMac向けの試用版です。現行のビルドはmacOS 15と26で導入を検査します。Intel Macには対応していません。アプリはローカル署名で、Appleの公証は受けていません。導入にはPython 3、ダウンロードにはGitHubへのログインが必要です。
 
 1. [Mac用ビルド](https://github.com/dj-thank/choplab-sampler/actions/workflows/mac-preview.yml) で `main` の成功した実行を開き、**Artifacts** から `choplab-mac-next-preview` を取得します。保存期間は7日です。
 2. 外側のZIPを展開し、内側の `ChopLab-mac-next-preview.zip` と同じ場所で `shasum -a 256 -c ChopLab-mac-next-preview.zip.sha256` を実行します。`OK` を確認して内側のZIPを展開してください。
-3. 「はじめに.txt」で必要なmacOSのバージョンを確認します。編集中の曲を保存し、起動中のアプリを終了して「インストール.command」を開きます。アプリと検証情報を更新し、旧版をバックアップします。
+3. 「はじめに.txt」で必要なmacOSのバージョンを確認します。過去のビルドはmacOS 26以降が必要な場合があります。編集中の曲を保存し、起動中のアプリを終了して「インストール.command」を開きます。アプリと検証情報を更新し、旧版をバックアップします。
 4. ホームフォルダの `Applications` から `ChopLab NEXT.app` を開きます。起動にJavaやPythonの追加導入は不要です。録音にはマイクの使用許可が必要です。
 
 ### 最初のビートを作る

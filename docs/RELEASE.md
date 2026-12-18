@@ -97,6 +97,10 @@ Mac NEXT preview（`:desktop:packageMacLinkedPreview`、workflow `mac-preview.ym
 
 Mac NEXTでは、`jpackage` が作成した一時領域のONNX Runtimeだけを署名前にApple Silicon向けに絞ります。開発用の `installDist` とGradleキャッシュは完全な上流JARを保持します。`config/desktop-onnxruntime.json` にある上流・派生JARのサイズとSHA-256、保持したファイルの一覧と各ハッシュを照合します。圧縮後とインストール後にも派生JARと `Contents/app/onnxruntime-mac.json` を検査し、同梱モデルで分離を実行します。別のバージョンに更新する場合は、各OSの必要なライブラリと第三者表示を再確認してください。
 
+Mac NEXTの配布用ZIPはApple SiliconのmacOS 15で作ります。Homebrewのツールも含め、実際のバイナリから判定した最低OSが15.0を超えたら配布検査を止めます。macOS 26の別の環境でそのZIPをダウンロードし、ビルド時のSHA-256、同梱のチェックサム、検査対象のコミットを照合してから、同じ導入・更新・制作再開を試します。両方のジョブが成功した実行を使ってください。インストーラーはNEXTに必要なCPUと最低OSを旧アプリの置き換え前に確認します。Intel Macでは導入できません。Apple Silicon上でPythonだけがRosetta経由でも導入できます。
+
+[macOS 15の実行環境の廃止予定](https://github.com/actions/runner-images/issues/15456)に先立ち、対応するツールのビルド方法と最低OSを再評価します。環境を更新しても署名後の最低OSを手作業で引き下げません。
+
 Mac NEXTのCI ZIPにはappと同じsource/bytesのmanifest、Python 3用installer、最低macOS版を記載した導入手順を含めます。最終ZIPを展開し、隔離したApplicationsへ新規導入→同じpackageで更新→導入先の全制作・通常終了再開を検査します。appだけのbuild出力で成功しても、この配布経路の成功へ置き換えません。インストール先は標準で利用者のホーム内Applications、以前のapp/manifestは同所の `.choplab-backups` に保存し、制作profileは変更しません。
 
 更新時はmacOSのファイルロックで同時実行を防ぎます。処理が強制終了した場合は、同じZIPから再実行できます。旧版の空フォルダによるロックは自動で解除しません。再起動後、インストーラを開く前に同梱の「はじめに.txt」で対処手順を確認してください。
