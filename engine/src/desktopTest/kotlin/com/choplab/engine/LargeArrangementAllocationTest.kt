@@ -12,8 +12,7 @@ class LargeArrangementAllocationTest {
         bean.isThreadAllocatedMemoryEnabled = true
         assertTrue(bean.isCurrentThreadCpuTimeSupported)
         bean.isThreadCpuTimeEnabled = true
-        val thread = Thread.currentThread().id
-        repeat(100_000) { bean.getThreadAllocatedBytes(thread); System.nanoTime() }
+        repeat(100_000) { bean.currentThreadAllocatedBytes; System.nanoTime() }
         val source = PcmAsset.fromInterleaved(FloatArray(131_072 * 2) {
             if (it % 2 == 0) .005f * kotlin.math.cos(it * .0031f) else -.002f * kotlin.math.sin(it * .0043f)
         })
@@ -30,31 +29,31 @@ class LargeArrangementAllocationTest {
             val output = FloatArray(192 * 2)
             val stems = FloatArray(192 * MixerProgram.STEM_COUNT * 2)
             val times = LongArray(10_000)
+            val bytes = LongArray(times.size)
             try {
                 assertEquals(OfferResult.ACCEPTED, engine.controls.offer(EngineCommand.StartSequence(0, 1)))
                 // Prime both ends and the finite FX tail, avoiding one-sided JIT branch profiles.
                 while (engine.frame < program.arrangement!!.durationFrames + mixer.tailFrames) engine.render(output, stemOutput = stems)
                 assertEquals(OfferResult.ACCEPTED, engine.controls.offer(EngineCommand.StartSequence(engine.frame, 2)))
                 engine.prepareOfflineBlock(192)
-                repeat(10_000) { engine.render(output, stemOutput = stems) }
-                var allocated = 0L
-                var first = -1
+                // Warm the exact measured path, including the clock and allocation counters.
+                // Every block in the second pass counts, including the first one.
+                renderFxBlocks(bean, engine, output, stems, times, bytes)
                 val cpuBefore = bean.currentThreadCpuTime
-                for (block in times.indices) {
-                    val bytesBefore = bean.getThreadAllocatedBytes(thread)
-                    val started = System.nanoTime()
-                    engine.render(output, stemOutput = stems)
-                    times[block] = System.nanoTime() - started
-                    val delta = bean.getThreadAllocatedBytes(thread) - bytesBefore
-                    check(bytesBefore >= 0 && delta >= 0)
-                    allocated += delta
-                    if (delta != 0L && first < 0) first = block
-                }
+                val before = bean.currentThreadAllocatedBytes
+                renderFxBlocks(bean, engine, output, stems, times, bytes)
+                val wholeLoop = bean.currentThreadAllocatedBytes - before
                 val cpuNs = bean.currentThreadCpuTime - cpuBefore
-                check(cpuBefore >= 0 && cpuNs >= 0)
+                check(cpuBefore >= 0 && cpuNs >= 0 && before >= 0 && wholeLoop >= 0)
+                val allocated = bytes.sum()
+                val first = bytes.indexOfFirst { it != 0L }
+                val last = bytes.indexOfLast { it != 0L }
+                val count = bytes.count { it != 0L }
+                val largest = bytes.max()
                 times.sort()
                 val context = "LARGE_ARRANGEMENT tracks=$tracks simultaneous=32 clips=1024 fullFx=true stemChannels=${MixerProgram.STEM_COUNT} " +
                     "block=192 warmup=10000 blocks=10000 renderAllocatedBytes=$allocated firstAllocatingBlock=$first " +
+                    "lastAllocatingBlock=$last allocatingBlocks=$count largestBlockBytes=$largest wholeLoopBytes=$wholeLoop " +
                     "p99ns=${times[9899]} maxNs=${times.last()} p99BlockFraction=${times[9899] / 4_000_000.0} " +
                     "threadCpuNs=$cpuNs mixerPcmBytes=${MixerDsp.PCM_BYTES} residentPcmBytes=${program.residentBytes} " +
                     "java=${System.getProperty("java.runtime.version")} os=${System.getProperty("os.name")}/${System.getProperty("os.arch")}; synthetic JVM only"
@@ -66,6 +65,19 @@ class LargeArrangementAllocationTest {
             } finally { engine.close() }
         }
     }
+    private fun renderFxBlocks(bean: ThreadMXBean, engine: EngineCore, output: FloatArray, stems: FloatArray,
+                               times: LongArray, bytes: LongArray) {
+        for (block in times.indices) {
+            val before = bean.currentThreadAllocatedBytes
+            val start = System.nanoTime()
+            engine.render(output, stemOutput = stems)
+            times[block] = System.nanoTime() - start
+            val delta = bean.currentThreadAllocatedBytes - before
+            check(before >= 0 && delta >= 0)
+            bytes[block] = delta
+        }
+    }
+
     @Test fun maximumDistinctAssetsReuseLeasesAndRenderWithoutAllocation() {
         val bean = assertIs<ThreadMXBean>(ManagementFactory.getThreadMXBean())
         assertTrue(bean.isThreadAllocatedMemorySupported && bean.isCurrentThreadCpuTimeSupported)
