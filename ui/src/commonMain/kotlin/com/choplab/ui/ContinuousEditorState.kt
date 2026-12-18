@@ -39,10 +39,10 @@ enum class ContinuousCapability {
     /** Recording what the PADs play into the song while it plays. */
     RECORD_HITS,
 }
-enum class ContinuousUnavailable { NOT_CONNECTED, BUSY, NO_SOURCE, EMPTY_PAD, NO_CLIP, NO_OUTPUT, NO_SONG, RECORDING }
+enum class ContinuousUnavailable { NOT_CONNECTED, BUSY, NO_SOURCE, EMPTY_PAD, NO_CLIP, NO_OUTPUT, NO_SONG, RECORDING, LIVE_CHOP }
 enum class ContinuousStatus {
     LOADING, SAVING, SAVED, EXPORTING, EXPORTED, CANCELLED, FAILED, NO_OUTPUT, COPIED,
-    IMPORT_FAILED, OPEN_FAILED, SAVE_FAILED, EXPORT_FAILED, OUTPUT_UNAVAILABLE, BUSY, SOURCE_STOP_FAILED, SPLIT_POSITION,
+    IMPORT_FAILED, OPEN_FAILED, SAVE_FAILED, SAVE_CONFLICT, EXPORT_FAILED, OUTPUT_UNAVAILABLE, BUSY, SOURCE_STOP_FAILED, SPLIT_POSITION,
     /**
      * A voice take went to a BANK D PAD and onto the song; with BANK D full, onto the song only; to the PAD only when
      * the song refused it; it stopped at its length limit, or because the microphone went away.
@@ -190,6 +190,7 @@ enum class ContinuousScratchSensitivity { FINE, NORMAL, WIDE }
     val autosaveFailed: Boolean = false,
     val pendingRecording: Boolean = false,
     val pendingRecordingApplied: Boolean = false,
+    val pendingRecordingBusy: Boolean = false,
     val pendingPadPass: Boolean = false,
     val pendingRecordingCanRecoverSource: Boolean = false,
     val assetWaveforms: Map<String, WaveformLoadState> = emptyMap(),
@@ -273,6 +274,7 @@ enum class ContinuousScratchSensitivity { FINE, NORMAL, WIDE }
         require(milliBpm in 40_000..240_000 && swingPermille in 500..750)
     }
     fun permits(capability: ContinuousCapability) = capability in capabilities
+    val confirmingProjectSwitch: Boolean get() = newProjectRevision != null || openProjectRevision != null
     val selectedPad: ContinuousPad? get() = pads.firstOrNull { it.id == selectedPadId }
     val selectedClip: ContinuousClip? get() = clips.firstOrNull { it.id == selectedClipId }
 }
@@ -416,8 +418,11 @@ sealed interface ContinuousEditorAction {
     data class CapturePad(val padId: Int, val gesture: ContinuousChopGesture) : ContinuousEditorAction
     data object AutoChop : ContinuousEditorAction
     data object CloseAutoChop : ContinuousEditorAction
-    data class AssignSourceSlice(val slice: Int, val padId: Int, val assetHash: String, val startFrame: Long, val endFrame: Long) : ContinuousEditorAction
-    data class AssignSourceRange(val padId: Int) : ContinuousEditorAction
+    data class AssignSourceSlice(val slice: Int, val padId: Int, val assetHash: String, val startFrame: Long, val endFrame: Long,
+        val expectedRevision: Long? = null) : ContinuousEditorAction
+    /** UI saves bind both the selected destination and the source range shown when the button was pressed. */
+    data class AssignSourceRange(val padId: Int, val expectedRevision: Long? = null,
+        val origin: ContinuousRangeOrigin? = null) : ContinuousEditorAction
     data class SelectBank(val bankId: Int) : ContinuousEditorAction
     data class SelectPad(val padId: Int) : ContinuousEditorAction
     data class TapPad(val padId: Int) : ContinuousEditorAction

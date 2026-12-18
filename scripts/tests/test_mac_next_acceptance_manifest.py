@@ -1,4 +1,6 @@
+from contextlib import redirect_stdout
 import hashlib
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -12,12 +14,15 @@ class MacNextAcceptanceManifestTest(unittest.TestCase):
     def test_raw_java_fixture_disables_telemetry_before_starting_its_process(self):
         with patch('scripts.run_mac_next_acceptance.verify_package', return_value={}), \
                 patch('scripts.run_mac_next_acceptance.run', side_effect=RuntimeError('first fixture')) as launch, \
-                patch.dict(os.environ, {'ORT_DISABLE_TELEMETRY': '0', 'JAVA_TOOL_OPTIONS': '-Dinjected=true'}):
+                patch.dict(os.environ, {'ORT_DISABLE_TELEMETRY': '0', 'JAVA_TOOL_OPTIONS': '-Dinjected=true',
+                                          'CHOPLAB_MEDIA_TOOLS': 'external', 'CHOPLAB_SEPARATOR_MODELS': 'external',
+                                          'PYTHONHOME': 'external', 'PYTHONPATH': 'external'}):
             with self.assertRaisesRegex(RuntimeError, 'first fixture'):
                 verify(Path('ChopLab NEXT.app'), Path('jdk'))
             environment = launch.call_args.kwargs['environment']
             self.assertEqual('1', environment['ORT_DISABLE_TELEMETRY'])
-            self.assertNotIn('JAVA_TOOL_OPTIONS', environment)
+            for key in ('JAVA_TOOL_OPTIONS', 'CHOPLAB_MEDIA_TOOLS', 'CHOPLAB_SEPARATOR_MODELS', 'PYTHONHOME', 'PYTHONPATH'):
+                self.assertNotIn(key, environment)
             self.assertEqual('/usr/bin:/bin', environment['PATH'])
             self.assertIn('com.choplab.desktop.next.NextSelfTest', launch.call_args.args)
 
@@ -37,11 +42,15 @@ class MacNextAcceptanceManifestTest(unittest.TestCase):
             default = root / 'manifest.json'
             app, expected = self.fixture(root, default)
             explicit = root / '.choplab-manifests/ChopLab NEXT.app.json'
-            with patch('scripts.run_mac_next_acceptance.run') as signing:
+            with patch('scripts.run_mac_next_acceptance.run') as signing, \
+                    patch('scripts.run_mac_next_acceptance.verify_mac_runtime',
+                          return_value={'sha256': 'a' * 64, 'entryCount': 71}) as runtime, redirect_stdout(StringIO()):
                 self.assertEqual(expected, verify_package(app))
                 explicit.parent.mkdir(exist_ok=True)
                 default.rename(explicit)
                 self.assertEqual(expected, verify_package(app, explicit))
+                self.assertEqual(2, runtime.call_count)
+                runtime.assert_called_with(app / "Contents/app")
                 self.assertEqual(2, signing.call_count)
                 signing.assert_called_with('codesign', '--verify', '--deep', '--strict', app)
 

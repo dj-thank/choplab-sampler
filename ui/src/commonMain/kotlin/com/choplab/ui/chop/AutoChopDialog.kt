@@ -3,7 +3,7 @@ package com.choplab.ui.chop
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import com.choplab.ui.CEAlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -26,7 +26,7 @@ import org.jetbrains.compose.resources.stringResource
     val scope = rememberCoroutineScope()
     fun act(action: AutoChopAction) { scope.launch { controller.dispatch(action) } }
     val settings = state.settings
-    AlertDialog(onDismissRequest = close, modifier = Modifier.testTag("ce-auto-chop-panel"),
+    CEAlertDialog(protectsEdits = true, onDismissRequest = close, modifier = Modifier.testTag("ce-auto-chop-panel"),
         containerColor = CEColor.Cream, titleContentColor = CEColor.Ink, textContentColor = CEColor.Ink,
         title = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(Res.string.chop_auto_title), fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -97,7 +97,8 @@ import org.jetbrains.compose.resources.stringResource
 }
 
 /** Saved native cuts remain visible and individually assignable after closing the proposal or reopening a project. */
-@Composable internal fun CEChopSlices(source: ContinuousSource, padId: Int, enabled: Boolean, onAction: (ContinuousEditorAction) -> Unit) {
+@Composable internal fun CEChopSlices(source: ContinuousSource, padId: Int, revision: Long, enabled: Boolean,
+    onAction: (ContinuousEditorAction) -> Unit) {
     if (source.markers.isEmpty()) return
     val ends = listOf(source.rangeStartFrame) + source.markers + source.rangeEndFrame
     var selected by remember(source.id, source.rangeStartFrame, source.rangeEndFrame, source.markers) { mutableIntStateOf(0) }
@@ -109,7 +110,7 @@ import org.jetbrains.compose.resources.stringResource
             CEButton(stringResource(Res.string.chop_auto_next), { selected++ }, Modifier.weight(1f), enabled = selected < ends.size - 2, tag = "ce-chop-slice-next")
         }
         CEButton(stringResource(Res.string.chop_auto_assign, ('A' + padId / 16).toString(), padId % 16 + 1),
-            { onAction(ContinuousEditorAction.AssignSourceSlice(selected, padId, source.id, ends[selected], ends[selected + 1])) },
+            { onAction(ContinuousEditorAction.AssignSourceSlice(selected, padId, source.id, ends[selected], ends[selected + 1], revision)) },
             Modifier.fillMaxWidth(), enabled = enabled, tag = "ce-chop-assign-slice")
     }
 }

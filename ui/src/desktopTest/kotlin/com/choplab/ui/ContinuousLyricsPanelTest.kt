@@ -10,12 +10,11 @@ import androidx.compose.ui.unit.Density
 import com.choplab.core.model.*
 import com.choplab.core.lyrics.LrcFormat
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.test.*
 
 class ContinuousLyricsPanelTest {
-    @Test fun bothExportsResolveTextLineAndWordDraftsWithoutDiscardingOnKeepOrSavedExport() = runBlocking {
+    @Test fun bothExportsResolveTextLineAndWordDraftsWithoutDiscardingOnKeepOrSavedExport() = runSceneTest {
         for ((tag, value) in listOf("ce-lyric-text" to "draft", "ce-lyric-time-start" to "10", "ce-lyric-word-0-start" to "10"))
             for (format in LrcFormat.entries) {
                 val line = LyricLine("one", "a b", 0, 1920, frozenListOf(LyricWord("a", 0, 960), LyricWord(" b", 960, 1920)))
@@ -42,35 +41,44 @@ class ContinuousLyricsPanelTest {
             }
     }
 
-    @Test fun unappliedTextAndWordTimesRequireExplicitDiscardBeforeLeaving() = runBlocking<Unit> {
+    @Test fun unappliedTextAndWordTimesRequireExplicitDiscardBeforeLeaving() = runSceneTest {
         val line = LyricLine("one", "a b", 0, 1920, frozenListOf(LyricWord("a", 0, 960), LyricWord(" b", 960, 1920)))
         val state = mutableStateOf(ContinuousEditorState(lyrics = ContinuousLyricsState(open = true,
             lines = listOf(line, LyricLine("two", "next", 1920, 3840)), selectedId = "one"), capabilities = setOf(ContinuousCapability.LYRICS_EDIT)))
         val actions = mutableListOf<ContinuousEditorAction>()
+        val dialogs = EditorDialogs()
         val scene = ImageComposeScene(width = 1200, height = 1000, coroutineContext = coroutineContext) {
-            CETheme { CELyricsPanel(state.value, actions::add, { ContinuousEditorReadout() }, 0) }
+            dialogs.Host {
+                CETheme { CELyricsPanel(state.value, actions::add, { ContinuousEditorReadout() }, 0) }
+            }
         }
         fun click(tag: String) { scene.tag(tag)!!.config[SemanticsActions.OnClick].action!!.invoke() }
         try {
             scene.settle()
+            assertTrue(dialogs.open && dialogs.protectsEdits)
             scene.tag("ce-lyric-text")!!.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("draft")); scene.settle()
             click("ce-lyric-two"); scene.settle(); assertTrue(actions.isEmpty())
+            assertTrue(dialogs.open && dialogs.protectsEdits)
             click("ce-lyrics-keep-editing"); scene.settle()
+            assertTrue(dialogs.open && dialogs.protectsEdits, "Closing a nested prompt must not re-enable native commands")
             assertEquals("draft", scene.tag("ce-lyric-text")!!.config[SemanticsProperties.EditableText].text)
             click("ce-lyrics-close"); scene.settle(); assertTrue(actions.isEmpty())
             click("ce-lyrics-discard-draft"); assertEquals(ContinuousEditorAction.Lyrics(LyricAction.Close), actions.single())
             // Simulate a close/reopen and verify word drafts receive the same protection.
             state.value = state.value.copy(lyrics = state.value.lyrics.copy(open = false)); scene.settle()
+            assertFalse(dialogs.open || dialogs.protectsEdits)
             state.value = state.value.copy(lyrics = state.value.lyrics.copy(open = true)); scene.settle(); actions.clear()
             scene.tag("ce-lyric-word-0-start")!!.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("12")); scene.settle()
             click("ce-lyric-select-word-1"); scene.settle(); assertTrue(actions.isEmpty())
             assertNotNull(scene.tag("ce-lyrics-keep-editing"))
             click("ce-lyrics-keep-editing"); scene.settle()
             assertEquals("12", scene.tag("ce-lyric-word-0-start")!!.config[SemanticsProperties.EditableText].text)
+            assertTrue(dialogs.open && dialogs.protectsEdits)
         } finally { scene.close() }
+        assertFalse(dialogs.open || dialogs.protectsEdits)
     }
 
-    @Test fun lyricDeleteConfirmationResetsWhenTheDisplayedRevisionChanges() = runBlocking<Unit> {
+    @Test fun lyricDeleteConfirmationResetsWhenTheDisplayedRevisionChanges() = runSceneTest {
         val line = LyricLine("one", "first", 0, 1920)
         val state = mutableStateOf(ContinuousEditorState(documentRevision = 1, lyrics = ContinuousLyricsState(open = true,
             lines = listOf(line), selectedId = "one"), capabilities = setOf(ContinuousCapability.LYRICS_EDIT)))
@@ -90,7 +98,7 @@ class ContinuousLyricsPanelTest {
     }
 
 
-    @Test fun beatEntryOpensAndClosesTheEditorAndReflectsEditingAvailability() = runBlocking<Unit> {
+    @Test fun beatEntryOpensAndClosesTheEditorAndReflectsEditingAvailability() = runSceneTest {
         val state = mutableStateOf(ContinuousEditorFixture.state().copy(capabilities = ContinuousCapability.entries.toSet()))
         val actions = mutableListOf<ContinuousEditorAction>()
         val scene = ImageComposeScene(width = 1440, height = 1024, density = Density(1f), coroutineContext = coroutineContext) {
@@ -116,7 +124,7 @@ class ContinuousLyricsPanelTest {
         } finally { scene.close() }
     }
 
-    @Test fun currentNextTapEditingAndImportConfirmationRemainReachableAtLargeText() = runBlocking<Unit> {
+    @Test fun currentNextTapEditingAndImportConfirmationRemainReachableAtLargeText() = runSceneTest {
         val lines = listOf(LyricLine("one", "音楽", 0, 1920, frozenListOf(LyricWord("音", 0, 960), LyricWord("楽", 960, 1920))),
             LyricLine("two", "歌おう", 1920, 3840))
         for ((width, height, font) in listOf(Triple(1200, 1000, 1f), Triple(390, 844, 2f))) {

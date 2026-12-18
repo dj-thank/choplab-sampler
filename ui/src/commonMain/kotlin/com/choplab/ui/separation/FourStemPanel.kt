@@ -9,8 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.choplab.ui.CEDialog
 import com.choplab.core.separation.*
 import com.choplab.ui.CEButton
 import com.choplab.ui.resources.*
@@ -23,7 +22,7 @@ import org.jetbrains.compose.resources.stringResource
     val state by controller.state.collectAsState()
     val canClose = state.phase != FourStemPhase.APPLYING
     val close = { if (canClose) { controller.close(); onClose() } }
-    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog(close, protectsEdits = true) {
         Surface(Modifier.fillMaxWidth(.96f).widthIn(max = 860.dp).fillMaxHeight(.94f).testTag("four-stem-dialog")) {
             Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

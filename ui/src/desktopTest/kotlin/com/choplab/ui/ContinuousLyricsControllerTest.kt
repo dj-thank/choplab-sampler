@@ -10,6 +10,34 @@ import kotlinx.coroutines.*
 import kotlin.test.*
 
 class ContinuousLyricsControllerTest {
+    @Test fun reopeningRetainsOnlyASelectionThatStillExistsAfterUndoOrSongChanges() = runBlocking<Unit> {
+        val h = Harness()
+        try {
+            suspend fun checkSelection(expected: String?) {
+                val revision = h.studio.document.value.revision
+                assertTrue(h.editor.dispatch(LyricAction.Open))
+                assertEquals(expected, h.editor.view.value.selectedId)
+                assertTrue(h.editor.dispatch(LyricAction.Close))
+                assertEquals(revision, h.studio.document.value.revision)
+            }
+            val first = LyricLine("first", "Verse", 0, 960)
+            val second = LyricLine("second", "Chorus", 960, 1920)
+            assertTrue(h.studio.dispatch(Action.Edit(Intent.SetLyrics(frozenListOf(first)))).accepted)
+            assertTrue(h.studio.dispatch(Action.Edit(Intent.SetLyrics(frozenListOf(first, second)))).accepted)
+            assertTrue(h.editor.dispatch(LyricAction.Open))
+            assertTrue(h.editor.dispatch(LyricAction.Select(second.id)))
+            assertTrue(h.editor.dispatch(LyricAction.Close))
+            checkSelection(second.id)
+            assertTrue(h.studio.dispatch(Action.Undo).accepted)
+            checkSelection(first.id)
+            val other = Project(id = "other", lyrics = frozenListOf(LyricLine("intro", "Intro", 0, 960), second))
+            assertTrue(h.studio.dispatch(Action.New(other)).accepted)
+            checkSelection("intro")
+            assertTrue(h.studio.dispatch(Action.New(Project())).accepted)
+            checkSelection(null)
+        } finally { h.close() }
+    }
+
     @Test fun textAndOldWordDraftsCannotSilentlyDropEitherEditInAnUnorderedBatch() = runBlocking {
         val h = Harness()
         try {

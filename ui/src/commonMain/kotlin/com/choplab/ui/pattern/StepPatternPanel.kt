@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import com.choplab.ui.CEAlertDialog
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -26,7 +27,7 @@ fun StepPatternPanel(controller: StepPatternController, onClose: () -> Unit, mod
     val scope = rememberCoroutineScope()
     fun dispatch(action: PatternAction) { scope.launch { controller.dispatch(action) } }
     fun requestClose(discard: Boolean = false) { scope.launch { if (controller.requestClose(discard)) onClose() } }
-    if (state.closeConfirmation) AlertDialog(onDismissRequest = { scope.launch { controller.keepEditing() } },
+    if (state.closeConfirmation) CEAlertDialog(onDismissRequest = { scope.launch { controller.keepEditing() } },
         title = { Text(stringResource(Res.string.pattern_close_draft_title)) },
         text = { Text(stringResource(Res.string.pattern_close_draft_hint)) },
         confirmButton = { TextButton({ requestClose(discard = true) }, modifier = Modifier.heightIn(min = 48.dp).testTag("pattern-close-discard")) {

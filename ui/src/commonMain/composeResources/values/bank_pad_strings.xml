@@ -2,7 +2,8 @@
     <string name="bp_bank_edit">BANK name, color &amp; role</string>
     <string name="bp_pad_edit">PAD pan &amp; envelope</string>
     <string name="bp_bank_title">BANK %1$s</string>
-    <string name="bp_bank_description">BANK %1$s, %2$s, role: %3$s</string>
+    <string name="bp_bank_description">Bank %1$s, role %2$s</string>
+    <string name="bp_bank_samples">samples</string>
     <string name="bp_pad_title">PAD %1$s</string>
     <string name="bp_name">Name</string>
     <string name="bp_color">Color</string>
@@ -11,7 +12,7 @@
     <string name="bp_color_hint">Six hexadecimal digits, for example #4477AA</string>
     <string name="bp_role_hint">A label of your choice, up to 48 characters. It does not change routing.</string>
     <string name="bp_pan">Pan (%)</string>
-    <string name="bp_pan_hint">−100 = left · 0 = center · 100 = right</string>
+    <string name="bp_pan_hint">-100 = left · 0 = center · 100 = right</string>
     <string name="bp_attack">Attack (ms)</string>
     <string name="bp_decay">Decay (ms)</string>
     <string name="bp_sustain">Sustain (%)</string>

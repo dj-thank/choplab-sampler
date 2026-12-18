@@ -162,6 +162,195 @@ class SourceVocalPreviewTest {
         } finally { f.close() }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun aFastReattachBeforeTheNextPollCannotLookLikeSuccessfulCompletion() = runBlocking<Unit> {
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
+        val previewScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val f = Fixture(previewScope)
+        try {
+            f.open()
+            val before = f.studio.document.value
+            for (fault in listOf(false, true)) {
+                assertIs<TtsResult.Success<Unit>>(f.preview.start(f.guide, before.revision))
+                waitUntil {
+                    dispatcher.scheduler.runCurrent()
+                    f.preview.state.value.phase == VocalPreviewPhase.PLAYING
+                }
+                val route = assertNotNull(f.engine.sourceOutputSession())
+                // Leave the next poll queued ahead of the driver's notifications.
+                dispatcher.scheduler.advanceTimeBy(25)
+                if (fault) f.lost.set(true) else assertTrue(f.engine.releaseOutput())
+                waitUntil { f.engine.status.value.phase == DriverPhase.EDITING_ONLY }
+                f.lost.set(false)
+                assertTrue(f.engine.reattach())
+                waitUntil { f.engine.status.value.phase == DriverPhase.ATTACHED }
+                assertNotSame(route, f.engine.sourceOutputSession())
+                assertEquals(VocalPreviewPhase.PLAYING, f.preview.state.value.phase)
+                waitUntil {
+                    dispatcher.scheduler.runCurrent()
+                    if (f.preview.state.value.phase == VocalPreviewPhase.PLAYING) dispatcher.scheduler.advanceTimeBy(25)
+                    !f.preview.state.value.ownsSource
+                }
+                assertEquals(TtsProblem.FAILED, f.preview.state.value.failure?.problem)
+                assertFalse(f.engine.originalPlayback().playing)
+                assertEquals(5_000L, f.audition.nativeFrame())
+                assertEquals(.25f, f.engine.originalPlayback().gain)
+                assertEquals(before, f.studio.document.value)
+            }
+        } finally { f.lost.set(false); f.close(); previewScope.cancel(); dispatcher.scheduler.runCurrent() }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun aFailedRestoreIsRetriedEvenIfTheCollectorMissesTheDetachedState() = runBlocking<Unit> {
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
+        val previewScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val f = Fixture(previewScope)
+        try {
+            f.open()
+            val before = f.studio.document.value
+            for (stopWhileDetached in listOf(false, true)) {
+                assertIs<TtsResult.Success<Unit>>(f.preview.start(f.guide, before.revision))
+                waitUntil {
+                    dispatcher.scheduler.runCurrent()
+                    f.preview.state.value.phase == VocalPreviewPhase.PLAYING
+                }
+                val first = f.engine.status.value
+                suspend fun detach() {
+                    assertTrue(f.engine.releaseOutput())
+                    waitUntil { f.engine.status.value.phase == DriverPhase.EDITING_ONLY }
+                }
+                if (stopWhileDetached) detach() else f.refuseRestoredGain.set(true)
+                assertIs<TtsResult.Failure>(f.preview.stop())
+                assertEquals(VocalPreviewPhase.FAILED, f.preview.state.value.phase)
+                assertTrue(f.preview.state.value.ownsSource)
+                f.refuseRestoredGain.set(false)
+
+                // Do not run the collector until the same format is already attached again.
+                // A failed preview has no playback poll that could release it for us.
+                if (!stopWhileDetached) detach()
+                assertTrue(f.engine.reattach())
+                waitUntil { f.engine.status.value.phase == DriverPhase.ATTACHED }
+                val second = f.engine.status.value
+                assertTrue(second.connectionId > first.connectionId)
+                assertEquals(first.copy(connectionId = second.connectionId), second)
+                assertTrue(f.preview.state.value.ownsSource)
+                val mark = f.commands.size
+                waitUntil {
+                    dispatcher.scheduler.runCurrent()
+                    !f.preview.state.value.ownsSource
+                }
+                assertEquals(1, f.commands.drop(mark).count { it is EngineCommand.SeekOriginalSource })
+                assertFalse(f.commands.drop(mark).any { it is EngineCommand.PlayOriginalSource })
+                assertEquals(OriginalPlayback(true, false, 5_000, .25f), f.engine.originalPlayback())
+                assertEquals(6f, f.pitch())
+                assertEquals(before, f.studio.document.value)
+            }
+        } finally { f.close(); previewScope.cancel(); dispatcher.scheduler.runCurrent() }
+    }
+
+    @Test fun replacementAfterAcknowledgedSeekRequiresACompleteRestorationOnTheNewRoute() = runBlocking<Unit> {
+        val f = Fixture()
+        try {
+            f.open()
+            val before = f.studio.document.value
+            assertIs<TtsResult.Success<Unit>>(f.preview.start(f.guide, before.revision))
+            waitUntil { f.preview.state.value.phase == VocalPreviewPhase.PLAYING }
+            val session = assertNotNull(f.engine.sourceOutputSession())
+            val start = f.commands.size
+            f.replaceAfterSeek.set(true)
+            assertIs<TtsResult.Success<Unit>>(f.preview.stop())
+            assertFalse(f.replaceAfterSeek.get())
+            assertNotSame(session, assertNotNull(f.engine.sourceOutputSession()))
+            assertEquals(2, f.commands.drop(start).count { it is EngineCommand.SeekOriginalSource && it.sourceFrame == 5_000L })
+            assertFalse(f.commands.drop(start).any { it is EngineCommand.PlayOriginalSource })
+            assertEquals(OriginalPlayback(true, false, 5_000, .25f), f.engine.originalPlayback())
+            assertEquals(6f, f.pitch())
+            assertFalse(f.preview.state.value.ownsSource)
+            assertEquals(before, f.studio.document.value)
+        } finally { f.close() }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun reattachingBeforeALateDecodeCannotStartThePreviewOnTheReplacement() = runBlocking<Unit> {
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
+        val previewScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val f = Fixture(previewScope)
+        try {
+            f.open()
+            val before = f.studio.document.value
+            f.delayGuide.set(true)
+            val start = f.commands.size
+            assertIs<TtsResult.Success<Unit>>(f.preview.start(f.guide, before.revision))
+            waitUntil { dispatcher.scheduler.runCurrent(); f.decodeEntered.isCompleted }
+            assertEquals(VocalPreviewPhase.LOADING, f.preview.state.value.phase)
+            val session = assertNotNull(f.engine.sourceOutputSession())
+            assertTrue(f.engine.releaseOutput())
+            waitUntil { f.engine.status.value.phase == DriverPhase.EDITING_ONLY }
+            assertTrue(f.engine.reattach())
+            waitUntil { f.engine.status.value.phase == DriverPhase.ATTACHED }
+            assertNotSame(session, f.engine.sourceOutputSession())
+            f.decodeRelease.complete(Unit)
+            withTimeout(5_000) { f.decodeReturned.await() }
+            waitUntil {
+                dispatcher.scheduler.runCurrent()
+                !f.preview.state.value.ownsSource
+            }
+            assertEquals(TtsProblem.FAILED, f.preview.state.value.failure?.problem)
+            assertFalse(f.commands.drop(start).any { it is EngineCommand.PlayOriginalSource })
+            assertEquals(OriginalPlayback(true, false, 5_000, .25f), f.engine.originalPlayback())
+            assertEquals(6f, f.pitch())
+            assertEquals(before, f.studio.document.value)
+        } finally {
+            f.decodeRelease.complete(Unit)
+            f.close()
+            previewScope.cancel()
+            dispatcher.scheduler.runCurrent()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun delayedNaturalEndCannotRestoreOverAnIdenticalReplacement() = runBlocking<Unit> {
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
+        val previewScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val f = Fixture(previewScope)
+        suspend fun awaitPlayback() = waitUntil {
+            dispatcher.scheduler.runCurrent()
+            f.preview.state.value.phase == VocalPreviewPhase.PLAYING
+        }
+        try {
+            f.open()
+            val before = f.studio.document.value
+            assertIs<TtsResult.Success<Unit>>(f.preview.start(f.guide, before.revision))
+            awaitPlayback()
+            val original = f.preview.state.value
+            // Stop at the engine, without notifying the owner. Its next 25 ms poll sees the
+            // same stopped readout as a natural end. Queue B ahead of that poll's restore.
+            assertTrue(f.audition.pause())
+            val controls = SourcePreviewController::class.java.getDeclaredField("controls").run {
+                isAccessible = true
+                get(f.preview) as kotlinx.coroutines.sync.Mutex
+            }
+            val offset = f.commands.size
+            controls.lock()
+            val replacement = try {
+                val waiting = async(start = CoroutineStart.UNDISPATCHED) { f.preview.start(f.guide, before.revision) }
+                assertFalse(waiting.isCompleted)
+                dispatcher.scheduler.advanceTimeBy(100)
+                waiting
+            } finally { controls.unlock() }
+            assertIs<TtsResult.Success<Unit>>(replacement.await())
+            awaitPlayback()
+            assertNotSame(original, f.preview.state.value)
+            assertTrue(f.engine.originalPlayback().playing)
+            assertEquals(1f, f.engine.originalPlayback().gain)
+            assertFalse(f.commands.drop(offset).any { it is EngineCommand.SetOriginalPitch && it.semitones == 6f })
+            assertIs<TtsResult.Success<Unit>>(f.preview.stop())
+            assertEquals(5_000L, f.audition.nativeFrame())
+            assertEquals(.25f, f.engine.originalPlayback().gain)
+            assertEquals(before, f.studio.document.value)
+        } finally { f.close(); previewScope.cancel(); dispatcher.scheduler.runCurrent() }
+    }
+
     @Test fun queuedStopFromAnOlderPreviewCannotRestoreOverTheNewExplicitPreview() = runBlocking<Unit> {
         val queued = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
         val dispatcher = object : CoroutineDispatcher() {
@@ -250,6 +439,7 @@ class SourceVocalPreviewTest {
         val loaded = CopyOnWriteArrayList<String>()
         val commands = CopyOnWriteArrayList<EngineCommand>()
         val delayGuide = AtomicBoolean(); val lost = AtomicBoolean(); val refuseRestoredGain = AtomicBoolean()
+        val replaceAfterSeek = AtomicBoolean()
         val decodeEntered = CompletableDeferred<Unit>(); val decodeRelease = CompletableDeferred<Unit>(); val decodeReturned = CompletableDeferred<Unit>()
         private val pcm = object : PcmPort {
             override suspend fun load(asset: Asset): PcmAsset {
@@ -271,7 +461,16 @@ class SourceVocalPreviewTest {
         } })
         val audition = SourceAuditionController(engine, pcm, scope, send = { command ->
             commands += command
-            if (command is EngineCommand.SetOriginalMonitorGain && command.gain == .25f && refuseRestoredGain.get()) false else engine.applyMonitoring(command)
+            val accepted = if (command is EngineCommand.SetOriginalMonitorGain && command.gain == .25f && refuseRestoredGain.get()) false
+                else engine.applyMonitoring(command)
+            if (accepted && command is EngineCommand.SeekOriginalSource && command.sourceFrame == 5_000L &&
+                replaceAfterSeek.compareAndSet(true, false)) {
+                assertTrue(engine.releaseOutput())
+                waitUntil { engine.status.value.phase == DriverPhase.EDITING_ONLY }
+                assertTrue(engine.reattach())
+                waitUntil { engine.status.value.phase == DriverPhase.ATTACHED }
+            }
+            accepted
         })
         private val project = Project(assets = frozenListOf(source), source = Source(source.hash, FrameRange(0, 480_000), pitchSemitones = 6.0))
         val studio = Studio(scope, Services(object : AssetStore {

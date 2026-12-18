@@ -46,12 +46,14 @@
     <string name="ce_system_empty">No system audio was recorded. Play recordable audio in another app and try again. This app excludes its own sound.</string>
     <string name="ce_device_record">Record device audio</string>
     <string name="ce_chop_start">Start chopping</string>
+    <string name="ce_chop_busy">Stop chopping before editing the cut.</string>
     <string name="ce_chop_stop">Stop chopping</string>
-    <string name="ce_chop_live_hint">Tap a pad in time with the sound to cut from that moment.</string>
+    <string name="ce_chop_live_hint">Tap an empty PAD to cut from that moment. Tapping a filled PAD replaces its sound.</string>
     <string name="ce_chop_pad_action">Cut here</string>
     <string name="ce_play_from_start">Play from start</string>
     <string name="ce_add_audio">Add audio</string>
-    <string name="ce_chop_hint">Chop with a pad while playing. Hold an assigned pad for fine adjustment.</string>
+    <string name="ce_chop_replace_hint">Save cut replaces the sound on %1$s with the selected range.</string>
+    <string name="ce_chop_hint">Save cut assigns the selected range to %1$s.</string>
     <string name="ce_range">Cut range  %1$s — %2$s</string>
     <string name="ce_save_cut">Save cut</string>
     <string name="ce_auto_chop">Split into cuts</string>
@@ -61,6 +63,7 @@
     <string name="ce_bank_oneshot">One-shot</string>
     <string name="ce_bank_voice">Voice</string>
     <string name="ce_empty">Empty</string>
+    <string name="ce_pad_sample">Sample</string>
     <string name="ce_pad_help">Tap to listen · drag into your song</string>
     <string name="ce_pad_details_show">%1$s controls</string>
     <string name="ce_pad_details_hide">Hide %1$s controls</string>
@@ -123,7 +126,7 @@
     <string name="ce_scratch_back">Scratch back</string>
     <string name="ce_scratch_forward">Scratch forward</string>
     <string name="ce_scratch_cut">Cut (sound in and out)</string>
-    <string name="ce_pad_semantics">Bank %1$s, pad %2$d, %3$s, %4$s</string>
+    <string name="ce_pad_semantics">%1$s, pad %2$d, %3$s, %4$s</string>
     <string name="ce_mode_one">One shot</string>
     <string name="ce_mode_gate">Gate</string>
     <string name="ce_mode_loop">Loop</string>
@@ -174,6 +177,7 @@
     <string name="ce_save_heading">Finish and save</string>
     <string name="ce_save_summary">%1$d clips · %2$d tracks · %3$s</string>
     <string name="ce_save_hint">Listen with the song bar below, then save your project or audio.</string>
+    <string name="ce_save_empty_hint">You can save your project now. For WAV export, choose a filled PAD in Beat, open its controls, then select “Place in song”.</string>
     <string name="ce_save_edit">Continue editing later</string>
     <string name="ce_save_edit_hint">Save the original, pads, and song arrangement together.</string>
     <string name="ce_save_project">Save project</string>
@@ -183,7 +187,7 @@
     <string name="ce_cancel_export">Cancel export</string>
     <string name="ce_export_wav">Export WAV</string>
     <string name="ce_wav_format">.wav · Play in an audio player</string>
-    <string name="ce_export_monitor_hint">The bar below is for monitoring. Adjust pads, tracks, and clips to change the exported mix.</string>
+    <string name="ce_export_monitor_hint">The playback bar is for listening. Adjust existing sounds with Clip volume or Mixer &amp; FX. PAD volume applies to future placements.</string>
     <string name="ce_reopen">Open a saved project</string>
     <string name="ce_unavailable">Not connected yet</string>
     <string name="ce_busy">Wait for the current operation</string>

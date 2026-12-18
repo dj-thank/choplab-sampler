@@ -8,18 +8,17 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.Locale
 import kotlin.test.*
 
 /** The installed Mac launcher was clamped to 1440×870 outer / 1440×838 content, measured on its bundled JRE. */
 class DesktopWorkingAreaTest {
-    @Test fun allSixteenPadsAndControlsFitTheMeasuredInitialContentWithoutScrolling() = runBlocking<Unit> {
+    @Test fun allSixteenPadsAndControlsFitTheMeasuredInitialContentWithoutScrolling() = runSceneTest {
         checkEditor(font = 1f, initiallyVisible = true)
     }
 
-    @Test fun largeTextKeepsEveryPadReachableAndTransportFixedInTheMeasuredContent() = runBlocking<Unit> {
+    @Test fun largeTextKeepsEveryPadReachableAndTransportFixedInTheMeasuredContent() = runSceneTest {
         checkEditor(font = 2f, initiallyVisible = false)
     }
 

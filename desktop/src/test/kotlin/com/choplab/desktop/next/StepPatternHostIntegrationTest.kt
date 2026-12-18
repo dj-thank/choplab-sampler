@@ -44,12 +44,21 @@ class StepPatternHostIntegrationTest {
                     override suspend fun chooseSave() = backend.files.register(archive)
                     override suspend fun chooseExport(frames: Long) = ExportRequest(backend.files.register(exported), frames.toInt(), bits = 24)
                 })
-                val scene = ImageComposeScene(width = width, height = height, density = Density(1f, font), coroutineContext = coroutineContext) {
-                    val state by presenter.state.collectAsState()
-                    val patterns by presenter.stepPatterns.collectAsState()
-                    ContinuousEditor(state, presenter::onAction, presenter::readout, stepPatterns = patterns)
-                }
-                try {
+                withEditorScene(
+                    width, height, Density(1f, font),
+                    cleanup = {
+                        presenter.close()
+                        host.close()
+                        scope.cancel()
+                        backend.shutdown()
+                        directory.toFile().deleteRecursively()
+                    },
+                    content = {
+                        val state by presenter.state.collectAsState()
+                        val patterns by presenter.stepPatterns.collectAsState()
+                        ContinuousEditor(state, presenter::onAction, presenter::readout, stepPatterns = patterns)
+                    },
+                ) { scene ->
                     val source = directory.resolve("source.wav")
                     val bytes = FloatArray(9_600) { i -> (sin(i / 2 * .05) * if (i % 2 == 0) .3 else -.15).toFloat() }
                     Files.newOutputStream(source).use { WavCodec.writeFloat(it, bytes, 48_000, 2) }
@@ -168,8 +177,6 @@ class StepPatternHostIntegrationTest {
                         assertEquals(placed.project, restored.studio.document.value.project)
                         assertContentEquals(Files.readAllBytes(source), restored.assets.read(placed.project.asset(hash)))
                     } finally { restored.shutdown() }
-                } finally {
-                    scene.close(); presenter.close(); host.close(); scope.cancel(); backend.shutdown(); directory.toFile().deleteRecursively()
                 }
             }
         } finally { Locale.setDefault(previous) }

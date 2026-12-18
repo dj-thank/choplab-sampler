@@ -3,7 +3,6 @@ package com.choplab.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -35,7 +34,7 @@ internal fun ceTempoText(milli: Int): String = if (milli % 1000 == 0) (milli / 1
         val a = from.toLongOrNull()
         val b = to.toLongOrNull()
         val valid = a != null && b != null && a >= 0 && b <= total && b - a >= minimumFrames
-        AlertDialog(onDismissRequest = { open = false }, title = { Text(stringResource(Res.string.ce_exact_range)) },
+        CEAlertDialog(protectsEdits = true, onDismissRequest = { open = false }, title = { Text(stringResource(Res.string.ce_exact_range)) },
             text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(Res.string.ce_exact_range_hint, rate, total.toString()))
                 OutlinedTextField(from, { from = it }, label = { Text(stringResource(Res.string.ce_frame_start)) },
@@ -87,7 +86,7 @@ internal fun cePositionSeconds(frame: Long): String {
     }, enabled = enabled, tag = tag)
     if (open) {
         val frame = ceParsePosition(input, seconds, maximum)
-        AlertDialog(onDismissRequest = { open = false }, title = { Text(stringResource(Res.string.ce_exact_position)) },
+        CEAlertDialog(protectsEdits = true, onDismissRequest = { open = false }, title = { Text(stringResource(Res.string.ce_exact_position)) },
             text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(Res.string.ce_exact_position_hint, maximum.toString()))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

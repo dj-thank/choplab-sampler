@@ -21,11 +21,10 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 
 /** Actual Compose layout, 800 synthetic metadata records, and an explicit silent selection port. */
 class MusicBrowserUiTest {
-    @Test fun queryImeSearchUsesTheLabelledKindAndEnglishErrorsAndDurationsAreRendered() = runBlocking {
+    @Test fun queryImeSearchUsesTheLabelledKindAndEnglishErrorsAndDurationsAreRendered() = runSceneTest {
         val locale = Locale.getDefault()
         Locale.setDefault(Locale.ENGLISH)
         val requests = mutableListOf<SpotifyCatalogRequest>()
@@ -75,7 +74,7 @@ class MusicBrowserUiTest {
         } finally { Locale.setDefault(locale) }
     }
 
-    @Test fun libraryNewPagesAndQueriesStartAtTheTopAndExportSelectionDoesNotApplyAnOriginal() = runBlocking {
+    @Test fun libraryNewPagesAndQueriesStartAtTheTopAndExportSelectionDoesNotApplyAnOriginal() = runSceneTest {
         val items = (0 until 800).map { AudioLibraryItem("id$it", "Song $it", "file", 100) }
         var opened: String? = null
         var selected = emptyList<AudioLibraryItem>()
@@ -99,7 +98,7 @@ class MusicBrowserUiTest {
         } finally { scene.close() }
     }
 
-    @Test fun spotifyNewPageStartsAtTopAndCachedPreviousRestoresViewportInBothLanguages() = runBlocking {
+    @Test fun spotifyNewPageStartsAtTopAndCachedPreviousRestoresViewportInBothLanguages() = runSceneTest {
         val previous = Locale.getDefault()
         try { for (locale in listOf(Locale.JAPAN, Locale.US)) {
             Locale.setDefault(locale)
@@ -137,26 +136,29 @@ class MusicBrowserUiTest {
         } } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun reopeningLibraryCompositionRestoresItsAlbumQueryPageAndViewportWithoutUsingAudio() = runBlocking {
+    @Test fun reopeningLibraryCompositionRestoresItsAlbumQueryPageAndViewportWithoutUsingAudio() = runSceneTest {
         val items = (0 until 800).map { i -> AudioLibraryItem("id$i", "Song $i", "file", 100, "Artist", "Album") }
         val browser = LibraryBrowser()
         browser.open(browser.page(items).groups.single()); browser.open(browser.page(items).groups.single()); browser.search("Song"); browser.next(items)
         fun open() = ImageComposeScene(700, 740, density = Density(1f), coroutineContext = coroutineContext) {
             com.choplab.sampler.ui.theme.ChopLabTheme { LibraryBrowserPanel(items, true, { error("No implicit use") }, browser = browser) }
         }
-        var scene = open()
+        val initial = open()
+        val before = try {
+            settle(initial)
+            node(initial, "library-page").config[SemanticsActions.ScrollToIndex].action!!(18); settle(initial)
+            node(initial, "library-page").config[SemanticsProperties.VerticalScrollAxisRange].value()
+        } finally { initial.close() }
+        val scene = open()
         try {
             settle(scene)
-            node(scene, "library-page").config[SemanticsActions.ScrollToIndex].action!!(18); settle(scene)
-            val before = node(scene, "library-page").config[SemanticsProperties.VerticalScrollAxisRange].value()
-            scene.close(); scene = open(); settle(scene)
             assertEquals(before, node(scene, "library-page").config[SemanticsProperties.VerticalScrollAxisRange].value(), 0.01f)
             assertEquals("Artist", browser.artist); assertEquals("Album", browser.album); assertEquals("Song", browser.query)
             assertEquals(40, browser.location.offset)
         } finally { scene.close() }
     }
 
-    @Test fun rateLimitExpiryReenablesExplicitBrowsingWithoutAnAutomaticRetry() = runBlocking {
+    @Test fun rateLimitExpiryReenablesExplicitBrowsingWithoutAnAutomaticRetry() = runSceneTest {
         val requests = AtomicInteger()
         SpotifyCatalogBrowserTest().session {
             if (requests.incrementAndGet() == 1) SpotifyApiResponse(429, "", 2)
@@ -187,7 +189,7 @@ class MusicBrowserUiTest {
         }
     }
 
-    @Test fun artistsAlbumsAndSongsNavigateWithoutOpeningAudioUntilATrackIsChosen() = runBlocking {
+    @Test fun artistsAlbumsAndSongsNavigateWithoutOpeningAudioUntilATrackIsChosen() = runSceneTest {
         val items = (0 until 800).map { i -> AudioLibraryItem("id$i", "Song $i", "file", 100, "Artist ${i / 80}", "Album ${i / 20}") }
         var opened: String? = null
         val scene = ImageComposeScene(width = 960, height = 700, density = Density(1f), coroutineContext = coroutineContext) {
@@ -210,7 +212,7 @@ class MusicBrowserUiTest {
         } finally { scene.close() }
     }
 
-    @Test fun narrowLargeTextJapaneseAndEnglishKeepBrowseAndPageControlsVisible() = runBlocking {
+    @Test fun narrowLargeTextJapaneseAndEnglishKeepBrowseAndPageControlsVisible() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPANESE, Locale.ENGLISH)) {

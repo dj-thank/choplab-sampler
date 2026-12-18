@@ -1,8 +1,10 @@
 package com.choplab.desktop.next
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -22,6 +24,7 @@ import com.choplab.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.*
 import java.awt.Desktop
+import java.awt.Rectangle
 import java.awt.Window as AwtWindow
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
@@ -30,6 +33,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.swing.JOptionPane
 import javax.swing.SwingUtilities
+
+// Compose Desktop window bounds already use AWT logical units, including on Retina displays.
+@Composable internal fun rememberNextWindowState(workArea: Rectangle) = rememberWindowState(
+    position = WindowPosition(Alignment.Center),
+    width = workArea.width.coerceAtMost(1440).dp,
+    height = workArea.height.coerceAtMost(1024).dp,
+)
 
 /** Development Preview entry; the existing production/default launcher remains unchanged. */
 fun main() {
@@ -66,12 +76,24 @@ fun main() {
     try {
         // Let Compose close the window, then release recording and document ownership before JVM exit.
         application(exitProcessOnExit = false) {
+            val dialogs = remember { EditorDialogs() }
             var closing by remember { mutableStateOf(false) }
             val requestClose: () -> Unit = {
                 if (!closing) {
                     closing = true
+                    val editing = dialogs.protectsEdits || presenter.state.value.editingPanel
                     scope.launch {
                         val closed = try {
+                            if (editing) {
+                                // Cancel an owned file picker before opening a native confirmation. The
+                                // song's autosave cannot include text still being edited in a panel.
+                                presenter.prepareToClose()
+                                if (!ports.confirmDiscardPanelEdits()) {
+                                    presenter.cancelClose()
+                                    closing = false
+                                    return@launch
+                                }
+                            }
                             inception.stop()
                             val readiness = presenter.prepareForQuit()
                             if (readiness == ContinuousEditorPresenter.QuitReadiness.WRITING_FILE) {
@@ -105,8 +127,9 @@ fun main() {
             }
             val displayValue by display.preferences.collectAsState()
             val windowTitle = remember(displayValue.language) { if (Locale.getDefault().language == "ja") "おとひろい NEXT" else "Earth Song NEXT" }
+            val initialWorkArea = remember { nextWorkArea() }
             Window(title = windowTitle,
-                state = rememberWindowState(width = 1440.dp, height = 1024.dp),
+                state = rememberNextWindowState(initialWorkArea),
                 onCloseRequest = requestClose) {
                 NextDisplayEnvironment {
                 SideEffect { parent.set(window) }
@@ -145,11 +168,12 @@ fun main() {
                 val vocalPunch by presenter.vocalPunch.collectAsState()
                 val currentState by rememberUpdatedState(state)
                 val guide by quickStart.state.collectAsState()
-                val dialogOpen = editorDialogOpen || guide.open
+                val dialogOpen = editorDialogOpen || dialogs.open || guide.open || state.confirmingProjectSwitch || state.editingPanel
                 val blocked = closing || dialogOpen
                 val currentBlocked by rememberUpdatedState(blocked)
                 // Read the controller too. A native command can arrive before recomposition.
-                fun canEdit() = !currentBlocked && !quickStart.state.value.open &&
+                fun canEdit() = !currentBlocked && !dialogs.open && !quickStart.state.value.open &&
+                    !presenter.state.value.confirmingProjectSwitch && !presenter.state.value.editingPanel &&
                     window.ownedWindows.filterIsInstance<java.awt.Dialog>().none { it.isVisible }
                 val dropHelp = stringResource(Res.string.next_drop_help)
                 val dropTitle = stringResource(Res.string.ce_load_audio)
@@ -197,10 +221,12 @@ fun main() {
                         }
                     }
                 }
-                ContinuousEditor(state,
-                    ::editorAction, presenter::readout, refresh, diagnostics = presenter::diagnostics, mixerReadout = presenter::readMixer,
-                    lyricProposal = lyricProposal, stepPatterns = stepPatterns, vocalGuide = vocalGuide, fourStems = fourStems, inception = inception,
-                    autoChop = autoChop, onlineSource = onlineSource, sourceAnalysis = sourceAnalysis, vocalTakes = vocalTakes, vocalPunch = vocalPunch, vocalPractice = vocalPractice, vocalPitch = vocalPitch, vocalCoach = vocalCoach, beatStretch = beatStretch, quickStart = quickStart)
+                dialogs.Host {
+                    ContinuousEditor(state,
+                        ::editorAction, presenter::readout, refresh, diagnostics = presenter::diagnostics, mixerReadout = presenter::readMixer,
+                        lyricProposal = lyricProposal, stepPatterns = stepPatterns, vocalGuide = vocalGuide, fourStems = fourStems, inception = inception,
+                        autoChop = autoChop, onlineSource = onlineSource, sourceAnalysis = sourceAnalysis, vocalTakes = vocalTakes, vocalPunch = vocalPunch, vocalPractice = vocalPractice, vocalPitch = vocalPitch, vocalCoach = vocalCoach, beatStretch = beatStretch, quickStart = quickStart)
+                }
                 }
             }
         }

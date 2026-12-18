@@ -40,6 +40,17 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         self.assertLess(publish.index("scripts/prepare_source_notices.py"), publish.index("Scan final public archives"))
         self.assertLess(publish.index("scripts/write_release_manifest.py"), publish.index("- name: Attest build provenance"))
 
+    def test_packaged_graphics_runtime_is_bound_to_the_inventory_before_publication(self):
+        android = job_body("build-android", "build-windows")
+        self.assertIn("--require-windows-skiko", android)
+        self.assertIn("--require-windows-skiko", DESKTOP_WORKFLOW)
+        self.assertIn(":desktop:cyclonedxDirectBom", DESKTOP_WORKFLOW)
+        self.assertIn("--windows-zip $zip --installed-libs desktop/build/install/desktop/lib", DESKTOP_WORKFLOW)
+        publish = WORKFLOW.split("  publish-release:", 1)[1]
+        check = publish.index('--windows-zip "dist/ChopLab-${RELEASE_TAG}-windows-app-image.zip"')
+        self.assertLess(publish.index('--sbom "dist/ChopLab-${RELEASE_TAG}-sbom.cdx.json"'), check)
+        self.assertLess(check, publish.index("- name: Attest build provenance"))
+
     def test_android_release_runs_shared_host_contract(self) -> None:
         android = job_body("build-android", "build-windows")
 

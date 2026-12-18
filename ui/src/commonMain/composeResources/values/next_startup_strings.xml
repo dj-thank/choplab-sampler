@@ -11,6 +11,8 @@
     <string name="next_startup_preserved">Your existing project has not been replaced. You can open its folder below.</string>
     <string name="next_startup_folder_failed">The folder could not be opened. You can find it at:</string>
     <string name="next_quit_title">Quit Earth Song NEXT</string>
+    <string name="next_quit_panel">An editor is open. Quitting will discard changes that have not been applied.</string>
+    <string name="next_quit_discard">Discard changes and quit</string>
     <string name="next_quit_writing_file">A save or export is still in progress. Check the result, then quit again.</string>
     <string name="next_quit_recording">Recording could not be saved. Quitting now may lose the take and unsaved edits. Quit anyway?</string>
     <string name="next_quit_autosave">Autosave failed. Quitting now loses the changes made after the last successful autosave. Quit anyway?</string>

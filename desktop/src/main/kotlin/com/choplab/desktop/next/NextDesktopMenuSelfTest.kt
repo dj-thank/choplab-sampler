@@ -29,9 +29,11 @@ object NextDesktopMenuSelfTest {
                 recordingSource = recording)
             Window(onCloseRequest = ::exitApplication, title = "ChopLab isolated menu acceptance",
                 state = rememberWindowState(width = 640.dp, height = 480.dp)) {
-                val help by guide.state.collectAsState()
-                QuickStartGuide(guide, true, {}, { actions += ContinuousEditorAction.StopAll })
-                MenuBar { NextDesktopMenus(state, false, actions::add, dialogOpen = help.open) }
+                val dialogs = remember { EditorDialogs() }
+                dialogs.Host {
+                    QuickStartGuide(guide, true, {}, { actions += ContinuousEditorAction.StopAll })
+                }
+                MenuBar { NextDesktopMenus(state, false, actions::add, dialogOpen = dialogs.open) }
                 LaunchedEffect(window) {
                     try {
                         suspend fun awaitMenus(condition: () -> Boolean) = withTimeout(10_000) {
@@ -69,12 +71,13 @@ object NextDesktopMenuSelfTest {
                         awaitMenus { enabled(0, 0) && enabled(1, 0) }
                         assertions++
                         guide.open()
-                        awaitMenus { !enabled(0, 0) && !enabled(1, 0) }
+                        awaitMenus { dialogs.open && !enabled(0, 0) && !enabled(1, 0) }
+                        check(!dialogs.protectsEdits)
                         check(!enabled(0, 6)); assertions++
                         click(2, 0); check(actions.last() == ContinuousEditorAction.StopAll); assertions++
                         check(!enabled(1, 1)); assertions++
                         guide.dismiss()
-                        awaitMenus { enabled(0, 0) && enabled(1, 0) }
+                        awaitMenus { !dialogs.open && enabled(0, 0) && enabled(1, 0) }
                         check(enabled(0, 6)); assertions++
                     } catch (error: Throwable) { failure = error }
                     finally { exitApplication() }

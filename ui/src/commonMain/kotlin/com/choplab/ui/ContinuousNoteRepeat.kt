@@ -3,7 +3,6 @@ package com.choplab.ui
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -25,7 +24,7 @@ internal fun noteRepeatLabel(rate: ContinuousNoteRepeat) = when (rate) {
 }
 
 @Composable internal fun CENoteRepeatDialog(state: ContinuousEditorState, onAction: (ContinuousEditorAction) -> Unit, close: () -> Unit) {
-    AlertDialog(onDismissRequest = close, modifier = Modifier.testTag("ce-note-repeat-panel"),
+    CEAlertDialog(protectsEdits = true, onDismissRequest = close, modifier = Modifier.testTag("ce-note-repeat-panel"),
         title = { Text(stringResource(Res.string.ce_note_repeat)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -110,21 +110,31 @@ class AutoChopHostTest {
         val directory = Files.createTempDirectory("live-chop-readout-")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val endpoint = CountingTestSink()
-        val contend = java.util.concurrent.atomic.AtomicBoolean(false)
-        val collisions = java.util.concurrent.atomic.AtomicInteger()
+        // Only the caller opening the panel advances this synthetic device. The presenter's
+        // periodic refresh can sample it too, but cannot contribute to the measured collisions.
+        val caller = Thread.currentThread()
+        val hold = java.util.concurrent.atomic.AtomicBoolean()
+        val parked = java.util.concurrent.Semaphore(0)
+        val step = java.util.concurrent.Semaphore(0)
+        var collisions = 0
+        fun awaitBlock() = check(parked.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS)) {
+            "Output did not reach the next write"
+        }
         val backend = NextBackend.create(directory.resolve("profile"), sinkFactory = { object : AudioSink by endpoint {
             override fun bufferFrames() = 1024
+            override fun write(bytes: ByteArray, offset: Int, length: Int): Int = endpoint.write(bytes, offset, length).also {
+                if (hold.get()) {
+                    parked.release()
+                    check(step.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS)) { "Missing test step" }
+                }
+            }
             override fun pendingFrames(): Long {
-                if (contend.get()) {
-                    // Force the written-frame fence to change during every sampling attempt.
-                    // Two writes ensure the first has returned to the actual streaming driver.
-                    val first = endpoint.frames
-                    val deadline = System.nanoTime() + 5_000_000_000L
-                    while (endpoint.frames <= first + 256) {
-                        check(System.nanoTime() < deadline) { "The output stopped during the contention control" }
-                        java.util.concurrent.locks.LockSupport.parkNanos(100_000)
-                    }
-                    collisions.incrementAndGet()
+                if (hold.get() && Thread.currentThread() === caller) {
+                    // With the engine between renders each readout is coherent. Advance exactly
+                    // one whole write inside each attempt so only the written-frame fence moves.
+                    step.release()
+                    awaitBlock()
+                    collisions++
                 }
                 return 240L
             }
@@ -132,26 +142,43 @@ class AutoChopHostTest {
         val host = DesktopEditorPorts(backend) { null }
         val presenter = ContinuousEditorPresenter(backend.studio, scope, host)
         try {
-            until { backend.engine.liveChopOutput() != null && backend.studio.work.value.jobId == null }
+            suspend fun awaitOutput(): LiveChopOutput = withTimeout(15_000) {
+                var sample = backend.engine.liveChopOutput()
+                while (sample == null) {
+                    delay(5)
+                    sample = backend.engine.liveChopOutput()
+                }
+                sample
+            }
+            until { backend.studio.work.value.jobId == null }
+            awaitOutput()
             assertTrue(presenter.dispatch(ContinuousEditorAction.OpenLiveChopTiming))
-            val route = assertNotNull(backend.engine.liveChopOutput()).route
+            val route = awaitOutput().route
             val manual = LiveChopCorrection(LiveChopTimingMode.MANUAL, 37)
             assertTrue(presenter.dispatch(ContinuousEditorAction.SetLiveChopCorrection(route, manual)))
-            until { presenter.state.value.liveChopTiming.correction == manual }
+            until { presenter.state.value.liveChopTiming.let { !it.open && it.correction == manual } }
             val before = backend.studio.document.value
-            contend.set(true)
+            hold.set(true)
+            awaitBlock()
+            assertEquals(LiveChopProbe.Contended(route), host.liveChopProbe())
+            assertEquals(3, collisions, "The probe exhausted its three written-frame checks")
             assertTrue(presenter.dispatch(ContinuousEditorAction.OpenLiveChopTiming))
+            assertEquals(6, collisions, "Opening the panel sampled the same moving output three more times")
             until { presenter.state.value.liveChopTiming.open }
-            contend.set(false)
-            until { backend.engine.liveChopOutput() != null }
-            val recovered = assertNotNull(backend.engine.liveChopOutput())
+            val during = presenter.state.value.liveChopTiming
+            assertEquals(route, during.route)
+            assertEquals(manual, during.correction)
+            hold.set(false)
+            step.release()
+            // Keep the successful sample. A second independent read can legitimately be busy.
+            val recovered = awaitOutput()
             assertEquals(route, recovered.route, "The session, engine, clock, format and buffer did not change")
-            assertTrue(collisions.get() >= 3, "All three coherent sampling attempts must have collided")
             assertEquals(before, backend.studio.document.value)
             assertEquals(manual, presenter.state.value.liveChopTiming.correction,
-                "Same route after ${collisions.get()} controlled readout collisions: ${presenter.state.value.liveChopTiming}")
+                "Same route after $collisions controlled readout collisions: ${presenter.state.value.liveChopTiming}")
         } finally {
-            contend.set(false); presenter.close(); host.close(); backend.shutdown(); scope.cancel(); directory.toFile().deleteRecursively()
+            hold.set(false); step.release()
+            presenter.close(); host.close(); backend.shutdown(); scope.cancel(); directory.toFile().deleteRecursively()
         }
     }
 
@@ -189,15 +216,24 @@ class AutoChopHostTest {
                 val host = DesktopEditorPorts(backend) { null }
                 val presenter = ContinuousEditorPresenter(backend.studio, scope, host)
                 val assignments = mutableListOf<ContinuousEditorAction.AssignSourceSlice>()
-                val scene = ImageComposeScene(width = width, height = height, density = Density(1f, font), coroutineContext = coroutineContext) {
-                    val state by presenter.state.collectAsState()
-                    val chop by presenter.autoChop.collectAsState()
-                    ContinuousEditor(state, { action ->
-                        if (action is ContinuousEditorAction.AssignSourceSlice) assignments += action
-                        presenter.onAction(action)
-                    }, presenter::readout, autoChop = chop)
-                }
-                try {
+                withEditorScene(
+                    width, height, Density(1f, font),
+                    cleanup = {
+                        presenter.close()
+                        host.close()
+                        backend.shutdown()
+                        scope.cancel()
+                        directory.toFile().deleteRecursively()
+                    },
+                    content = {
+                        val state by presenter.state.collectAsState()
+                        val chop by presenter.autoChop.collectAsState()
+                        ContinuousEditor(state, { action ->
+                            if (action is ContinuousEditorAction.AssignSourceSlice) assignments += action
+                            presenter.onAction(action)
+                        }, presenter::readout, autoChop = chop)
+                    },
+                ) { scene ->
                     fun sliceText() = scene.nodes().firstOrNull {
                         it.config.getOrNull(SemanticsProperties.TestTag) == "ce-chop-slice"
                     }?.config?.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
@@ -286,18 +322,24 @@ class AutoChopHostTest {
                         presenter.state.value.original?.markers == before.project.source!!.markers && presenter.state.value.canRedo &&
                             scene.semanticsOwners.size == 1 && sliceText() == null
                     }
-                    assertTrue(presenter.dispatch(ContinuousEditorAction.Redo)); assertEquals(chopped.project, backend.studio.document.value.project)
+                    assertTrue(presenter.dispatch(ContinuousEditorAction.Redo))
+                    val restored = backend.studio.document.value
+                    assertEquals(chopped.project, restored.project)
+                    assertEquals(chopped.revision + 2, restored.revision)
                     awaitChopUi("Redo displays the first saved slice") {
                         val shown = presenter.state.value
-                        shown.original?.markers == cuts && !shown.canRedo && shown.selectedPadId == 0 &&
+                        shown.documentRevision == restored.revision && shown.original?.markers == cuts &&
+                            !shown.canRedo && shown.selectedPadId == 0 &&
                             shown.permits(ContinuousCapability.ASSIGN_SOURCE_RANGE) &&
                             sliceText() == expectedSlice(1, "0:00.25", "0:00.50")
                     }
                     scene.pointer("ce-chop-slice-next")
                     awaitChopUi("Next displays the second saved slice") { sliceText() == expectedSlice(2, "0:00.50", "0:01.50") }
                     scene.pointer("ce-chop-assign-slice")
-                    assertEquals(listOf(ContinuousEditorAction.AssignSourceSlice(1, 0, chopped.project.source!!.assetHash, 24_000, 72_000)),
-                        assignments, "$locale ${width}x$height: the single Assign click must submit the displayed native range")
+                    val expected = ContinuousEditorAction.AssignSourceSlice(1, 0, restored.project.source!!.assetHash,
+                        24_000, 72_000, expectedRevision = restored.revision)
+                    assertEquals(listOf(expected), assignments,
+                        "$locale ${width}x$height: a single Assign click must bind the displayed range and the post-Redo revision")
                     awaitChopUi("Assign stores the displayed second slice on PAD A1") {
                         backend.studio.document.value.project.pads[0].range == FrameRange(24_000, 72_000)
                     }
@@ -317,7 +359,7 @@ class AutoChopHostTest {
                     backend.flushAutosave()
                     assertEquals(final, AutosaveStore(directory.resolve("profile/autosave"), fresh).recover()!!.project)
                     assertEquals(cuts, final.source!!.markers)
-                } finally { scene.close(); presenter.close(); host.close(); backend.shutdown(); scope.cancel(); directory.toFile().deleteRecursively() }
+                }
             }
         } finally { Locale.setDefault(previous) }
     }
@@ -368,29 +410,38 @@ class AutoChopHostTest {
                         "original=${backend.engine.originalPlayback()}, originalProbe=${backend.engine.originalPlaybackProbe()}, " +
                         "probe=${backend.engine.liveChopProbe()}, output=${backend.engine.snapshot()}, driver=${backend.engine.status.value}")
                 }
-                val scene = ImageComposeScene(width = width, height = height, density = Density(1f, font), coroutineContext = coroutineContext) {
-                    val state by presenter.state.collectAsState()
-                    ContinuousEditor(state, { action ->
-                        if (action == ContinuousEditorAction.OpenLiveChopTiming || action == ContinuousEditorAction.CloseLiveChopTiming ||
-                            action is ContinuousEditorAction.SetLiveChopCorrection) {
-                            timingActions += action
-                            timingObservations += "${System.nanoTime()}: $action ui=${state.liveChopTiming} " +
-                                "probe=${backend.engine.liveChopProbe()} work=${backend.studio.work.value} driver=${backend.engine.status.value}"
-                        }
-                        if (action == ContinuousEditorAction.BeginLiveChop || action == ContinuousEditorAction.EndLiveChop ||
-                            action == ContinuousEditorAction.StopAll || action is ContinuousEditorAction.CapturePad ||
-                            action is ContinuousEditorAction.TapPad || action is ContinuousEditorAction.ReleasePad) observeLive("action=$action")
-                        presenter.onAction(action)
-                    }, {
-                        presenter.readout().also { clock ->
-                            if (liveStarted != 0L && liveReadouts.getOrDefault(livePhase, 0) < 4) {
-                                liveReadouts[livePhase] = liveReadouts.getOrDefault(livePhase, 0) + 1
-                                observeLive("readout", clock)
+                withEditorScene(
+                    width, height, Density(1f, font),
+                    cleanup = {
+                        presenter.close()
+                        host.close()
+                        backend.shutdown()
+                        scope.cancel()
+                        directory.toFile().deleteRecursively()
+                    },
+                    content = {
+                        val state by presenter.state.collectAsState()
+                        ContinuousEditor(state, { action ->
+                            if (action == ContinuousEditorAction.OpenLiveChopTiming || action == ContinuousEditorAction.CloseLiveChopTiming ||
+                                action is ContinuousEditorAction.SetLiveChopCorrection) {
+                                timingActions += action
+                                timingObservations += "${System.nanoTime()}: $action ui=${state.liveChopTiming} " +
+                                    "probe=${backend.engine.liveChopProbe()} work=${backend.studio.work.value} driver=${backend.engine.status.value}"
                             }
-                        }
-                    })
-                }
-                try {
+                            if (action == ContinuousEditorAction.BeginLiveChop || action == ContinuousEditorAction.EndLiveChop ||
+                                action == ContinuousEditorAction.StopAll || action is ContinuousEditorAction.CapturePad ||
+                                action is ContinuousEditorAction.TapPad || action is ContinuousEditorAction.ReleasePad) observeLive("action=$action")
+                            presenter.onAction(action)
+                        }, {
+                            presenter.readout().also { clock ->
+                                if (liveStarted != 0L && liveReadouts.getOrDefault(livePhase, 0) < 4) {
+                                    liveReadouts[livePhase] = liveReadouts.getOrDefault(livePhase, 0) + 1
+                                    observeLive("readout", clock)
+                                }
+                            }
+                        })
+                    },
+                ) { scene ->
                     fun timingDiagnostics(): String = "$locale ${width}x$height font=$font " +
                         "state=${presenter.state.value.liveChopTiming}, owners=${scene.semanticsOwners.size}, " +
                         "selected=${scene.nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "ce-live-timing-MANUAL" }?.config?.getOrNull(SemanticsProperties.Selected)}, " +
@@ -428,9 +479,11 @@ class AutoChopHostTest {
                     }
                     val rate = if (locale == Locale.JAPANESE) 44_100 else 96_000
                     val input = directory.resolve("native.wav")
-                    val samples = FloatArray(rate * 12 * 2) { n -> (kotlin.math.sin((n / 2) * .037) * if (n % 2 == 0) .4 else -.2).toFloat() }
-                    Files.newOutputStream(input).use { WavCodec.writeFloat(it, samples, rate, 2) }
-                    val originalBytes = Files.readAllBytes(input)
+                    val originalBytes = withContext(Dispatchers.IO) {
+                        val samples = FloatArray(rate * 12 * 2) { n -> (kotlin.math.sin((n / 2) * .037) * if (n % 2 == 0) .4 else -.2).toFloat() }
+                        Files.newOutputStream(input).use { WavCodec.writeFloat(it, samples, rate, 2) }
+                        Files.readAllBytes(input)
+                    }
                     assertTrue(backend.importAudio(input).accepted); idle(backend)
                     assertTrue(presenter.dispatch(ContinuousEditorAction.Navigate(ContinuousStage.CHOP)))
                     assertTrue(presenter.dispatch(ContinuousEditorAction.SetOriginalPitch(12f)))
@@ -440,6 +493,11 @@ class AutoChopHostTest {
                     }
                     awaitTimingDialog(true)
                     assertEquals(true, withTimeoutOrNull(15_000) { setManualDraft(); true }, "Cancel draft: ${timingDiagnostics()}")
+                    assertTrue(presenter.dispatch(ContinuousEditorAction.StopAll))
+                    scene.settle()
+                    assertTrue(presenter.state.value.liveChopTiming.open, timingDiagnostics())
+                    assertEquals(37f, scene.tag("ce-live-timing-slider").config[SemanticsProperties.ProgressBarRangeInfo].current,
+                        "Stop All must leave the manual timing draft untouched")
                     // Delay the real queued cancel at its edit lock. An enabled background control is not
                     // evidence that the modal has closed, even when a fixed number of frames has elapsed.
                     val editLock = ContinuousEditorPresenter::class.java.getDeclaredField("serialized").run {
@@ -546,15 +604,17 @@ class AutoChopHostTest {
                     assertTrue(backend.studio.dispatch(Action.Edit(Intent.FillPadPattern("pattern-1", 2, 960))).accepted)
                     assertTrue(backend.studio.dispatch(Action.Export(ExportRequest(backend.files.register(directory.resolve("beat.wav")), 24_000, bits = 24), PlaybackTarget.Pattern("pattern-1"))).accepted)
                     idle(backend)
-                    assertTrue(Files.newInputStream(directory.resolve("beat.wav")).use(WavCodec::read).samples.any { abs(it) > .01f })
-                    val final = backend.studio.document.value.project
-                    val archive = ByteArrayOutputStream().also { ArchiveCodec().write(final, backend.assets, it) }.toByteArray()
-                    val fresh = FileAssetStore(directory.resolve("fresh"))
-                    assertEquals(final, ArchiveCodec().read(ByteArrayInputStream(archive), fresh))
-                    assertContentEquals(originalBytes, fresh.read(final.asset(final.source!!.assetHash)))
-                    backend.flushAutosave()
-                    assertEquals(final, AutosaveStore(directory.resolve("profile/autosave"), fresh).recover()!!.project)
-                } finally { scene.close(); presenter.close(); host.close(); backend.shutdown(); scope.cancel(); directory.toFile().deleteRecursively() }
+                    withContext(Dispatchers.IO) {
+                        assertTrue(Files.newInputStream(directory.resolve("beat.wav")).use(WavCodec::read).samples.any { abs(it) > .01f })
+                        val final = backend.studio.document.value.project
+                        val archive = ByteArrayOutputStream().also { ArchiveCodec().write(final, backend.assets, it) }.toByteArray()
+                        val fresh = FileAssetStore(directory.resolve("fresh"))
+                        assertEquals(final, ArchiveCodec().read(ByteArrayInputStream(archive), fresh))
+                        assertContentEquals(originalBytes, fresh.read(final.asset(final.source!!.assetHash)))
+                        backend.flushAutosave()
+                        assertEquals(final, AutosaveStore(directory.resolve("profile/autosave"), fresh).recover()!!.project)
+                    }
+                }
             }
         } finally { Locale.setDefault(previous) }
     }

@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from scripts.release_metadata import load_release_metadata
+from scripts.prepare_desktop_runtime import stage_mac_runtime
 
 MODULES = 'java.base,java.desktop,java.instrument,java.logging,java.management,java.net.http,java.naming,jdk.httpserver,jdk.unsupported,jdk.crypto.ec,jdk.localedata,jdk.charsets'
 
@@ -157,6 +158,8 @@ def build(java_home, tools, signed=False, linked=False):
             *spotify_options)
         app = stage / 'image' / f'{image_name}.app'
         application = app / 'Contents/app'
+        if linked:
+            stage_mac_runtime(application)
         shutil.copytree(tools, application / 'tools')
         shutil.copytree(ROOT / 'work/separator-models', application / 'models')
         run('python3', ROOT / 'scripts/prepare_source_notices.py', '--platform', 'mac', '--out', application)

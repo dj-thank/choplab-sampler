@@ -22,8 +22,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.choplab.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToLong
@@ -32,8 +30,7 @@ import kotlin.math.roundToLong
 @Composable internal fun CEScratchPanel(state: ContinuousEditorState, onAction: (ContinuousEditorAction) -> Unit,
                                        readout: () -> ContinuousEditorReadout, refreshKey: Long) {
     val sheet = state.scratch ?: return
-    Dialog(onDismissRequest = { onAction(ContinuousEditorAction.CloseScratch) },
-        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog(onDismissRequest = { onAction(ContinuousEditorAction.CloseScratch) }) {
         BoxWithConstraints(Modifier.fillMaxWidth(.96f).widthIn(max = 1320.dp).fillMaxHeight(.94f)
             .clip(RoundedCornerShape(12.dp)).background(CEColor.Cream).padding(12.dp).testTag("ce-scratch-panel")) {
             val columns = maxWidth >= 640.dp && LocalDensity.current.fontScale <= 1.3f

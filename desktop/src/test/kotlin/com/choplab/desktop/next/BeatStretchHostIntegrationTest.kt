@@ -126,16 +126,25 @@ class BeatStretchHostIntegrationTest {
                     override suspend fun chooseExport(frames: Long) = ExportRequest(backend.files.register(exported), frames.toInt(), bits = 24)
                 })
                 val stopInputs = AtomicInteger()
-                val scene = ImageComposeScene(width = width, height = height, density = Density(1f, font), coroutineContext = coroutineContext) {
-                    val state by presenter.state.collectAsState()
-                    val stretch by presenter.beatStretch.collectAsState()
-                    ContinuousEditor(state, { action ->
-                        if (action == ContinuousEditorAction.StopAll) stopInputs.incrementAndGet()
-                        presenter.onAction(action)
-                    }, presenter::readout, beatStretch = stretch)
-                }
                 var expected: Project? = null
-                try {
+                withEditorScene(
+                    width, height, Density(1f, font),
+                    cleanup = {
+                        presenter.close()
+                        host.close()
+                        scope.cancel()
+                        backend.shutdown()
+                        if (expected == null) directory.toFile().deleteRecursively()
+                    },
+                    content = {
+                        val state by presenter.state.collectAsState()
+                        val stretch by presenter.beatStretch.collectAsState()
+                        ContinuousEditor(state, { action ->
+                            if (action == ContinuousEditorAction.StopAll) stopInputs.incrementAndGet()
+                            presenter.onAction(action)
+                        }, presenter::readout, beatStretch = stretch)
+                    },
+                ) { scene ->
                     until { backend.engine.status.value.phase == DriverPhase.ATTACHED }
                     val rate = if (width == 1440) 44_100 else 96_000
                     val sourcePath = directory.resolve("source.wav")
@@ -222,9 +231,6 @@ class BeatStretchHostIntegrationTest {
                         applied.assets.forEach { assertContentEquals(backend.assets.read(it), restored.assets.read(it)) }
                     } finally { restored.shutdown() }
                     backend.flushAutosave(); expected = applied
-                } finally {
-                    scene.close(); presenter.close(); host.close(); scope.cancel(); backend.shutdown()
-                    if (expected == null) directory.toFile().deleteRecursively()
                 }
                 try {
                     val resumed = NextBackend.create(profile, sinkFactory = { error("No native device") }, microphone = { null })

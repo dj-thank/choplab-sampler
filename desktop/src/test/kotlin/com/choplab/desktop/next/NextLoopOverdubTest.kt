@@ -47,10 +47,11 @@ class NextLoopOverdubTest {
         val backend = NextBackend.create(profile, sinkFactory = { sink }, microphone = { null })
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val host = DesktopEditorPorts(backend) { null }
-        var capture: LoopOverdubCapture? = null
+        val firstPress = 44_000L
+        sink.pauseAt = firstPress
         val ports = object : ContinuousEditorPorts by host {
             override suspend fun createLoopOverdub(startFrame: Long, frames: Int, grid: IntArray, routes: List<com.choplab.engine.LoopOverdubRoute>) =
-                host.createLoopOverdub(startFrame, frames, grid, routes).also { capture = it }
+                host.createLoopOverdub(startFrame, frames, grid, routes).also { sink.capture = it }
         }
         val presenter = ContinuousEditorPresenter(backend.studio, scope, ports)
         val saved: Project
@@ -66,25 +67,52 @@ class NextLoopOverdubTest {
             assertTrue(presenter.dispatch(ContinuousEditorAction.SetNoteRepeat(ContinuousNoteRepeat.SIXTEENTH_TRIPLET)))
             val before = backend.studio.document.value
             assertTrue(presenter.dispatch(ContinuousEditorAction.RecordLoopOverdub(1)))
-            val take = requireNotNull(capture).take
+            val take = requireNotNull(sink.capture).take
+
+            suspend fun advanceTo(frame: Long) {
+                sink.pauseAt = frame
+                await { sink.pausedAt >= frame }
+                assertTrue(sink.pausedAt in frame until frame + 256, "Expected the first block at $frame, got ${sink.pausedAt}")
+            }
+
+            // The driver acknowledges after render and before writing that block. Advance only for
+            // a waiting command. Keep diagnostics on the test thread, outside the audio owner.
+            suspend fun gesture(action: ContinuousEditorAction) = coroutineScope {
+                val beforeGesture = sink.pausedAt
+                val reply = async(start = CoroutineStart.UNDISPATCHED) { presenter.dispatch(action) }
+                await {
+                    val rendered = sink.pausedAt
+                    if (backend.engine.diagnostics().queued > 0) sink.pauseAt = rendered + 1
+                    reply.isCompleted
+                }
+                assertTrue(reply.await(), "$action refused at $beforeGesture")
+                await { sink.pausedAt > beforeGesture }
+            }
+
             assertEquals(48_000, take.frames)
             assertFalse(presenter.dispatch(ContinuousEditorAction.RecordHits))
             assertFalse(presenter.dispatch(ContinuousEditorAction.RecordVoice))
             assertFalse(presenter.dispatch(ContinuousEditorAction.SetGrid(ContinuousGrid.FREE)))
             assertFalse(presenter.dispatch(ContinuousEditorAction.Undo))
-            await { take.elapsedFrames >= 44_000 }
-            assertTrue(presenter.dispatch(ContinuousEditorAction.HoldPad(0)))
-            await { take.elapsedFrames >= 57_000 }
-            assertTrue(presenter.dispatch(ContinuousEditorAction.ReleasePad(0)))
+            advanceTo(firstPress)
+            val boundary = sink.pausedAt
+            // Simulate a late test thread. At 48 kHz this delay would put the press in the next loop.
+            delay(100)
+            assertEquals(boundary, take.elapsedFrames, "The synthetic sink ran through the first press")
+            gesture(ContinuousEditorAction.HoldPad(0))
+            assertTrue(take.elapsedFrames in 44_001L..47_419L, "First press missed the loop tail at ${take.elapsedFrames}")
+            advanceTo(57_000)
+            gesture(ContinuousEditorAction.ReleasePad(0))
             assertTrue(take.elapsedFrames > 48_000)
             val afterRelease = sink.nonzero
-            await { take.elapsedFrames >= 150_000 }
+            advanceTo(150_000)
             assertTrue(sink.nonzero > afterRelease + 8_000, "A completed phrase returns on later passes without another PAD command")
             assertTrue(presenter.dispatch(ContinuousEditorAction.SetNoteRepeat(ContinuousNoteRepeat.OFF)))
             val gateAt = take.elapsedFrames
-            assertTrue(presenter.dispatch(ContinuousEditorAction.HoldPad(0)))
-            await { take.elapsedFrames >= gateAt + 4_000 }
-            assertTrue(presenter.dispatch(ContinuousEditorAction.ReleasePad(0)))
+            gesture(ContinuousEditorAction.HoldPad(0))
+            advanceTo(gateAt + 4_000)
+            gesture(ContinuousEditorAction.ReleasePad(0))
+            sink.pauseAt = Long.MAX_VALUE
             assertEquals(2, take.acceptedPresses)
             assertEquals(before, backend.studio.document.value, "No provisional document edits")
             assertTrue(presenter.dispatch(ContinuousEditorAction.StopHits))
@@ -117,7 +145,10 @@ class NextLoopOverdubTest {
             backend.flushAutosave()
             assertTrue(backend.openProject(archive).accepted); idle(backend)
             assertEquals(saved, backend.studio.document.value.project)
-        } finally { presenter.close(); backend.shutdown(); host.close(); scope.cancel() }
+        } finally {
+            sink.pauseAt = Long.MAX_VALUE
+            presenter.close(); backend.shutdown(); host.close(); scope.cancel()
+        }
         val restarted = NextBackend.create(profile, sinkFactory = { error("No device for file readback") }, microphone = { null })
         try {
             idle(restarted)
@@ -562,6 +593,10 @@ class NextLoopOverdubTest {
     private class CountingSink : AudioSink {
         override val encoding = SinkEncoding.FLOAT32
         @Volatile var nonzero = 0L
+        @Volatile var capture: LoopOverdubCapture? = null
+        @Volatile var pauseAt = Long.MAX_VALUE
+        @Volatile var pausedAt = -1L
+            private set
         @Volatile var fail = false
         @Volatile var closed = false
         private var started = 0L
@@ -581,6 +616,16 @@ class NextLoopOverdubTest {
                 val left = deadline - System.nanoTime()
                 if (left <= 0) break
                 LockSupport.parkNanos(((left + 15_624_999) / 15_625_000) * 15_625_000)
+            }
+            val take = capture?.take
+            if (take != null && take.elapsedFrames >= pauseAt) {
+                val elapsed = take.elapsedFrames
+                val pausedSince = System.nanoTime()
+                pausedAt = elapsed
+                while (elapsed >= pauseAt && !closed && !fail) {
+                    check(System.nanoTime() - pausedSince < 10_000_000_000L) { "No test command at frame $elapsed" }
+                    LockSupport.parkNanos(1_000_000L)
+                }
             }
             return length
         }

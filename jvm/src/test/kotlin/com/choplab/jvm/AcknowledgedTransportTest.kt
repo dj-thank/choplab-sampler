@@ -38,6 +38,7 @@ class AcknowledgedTransportTest {
                 assertEquals(expectedCue, state.recordingStartFrame,
                     "APPLIED must expose its cue even when the live seqlock has no completed copy")
                 assertEquals(12_345, state.recordingStartSequenceFrame)
+                assertEquals(12_345L, withContext(reader) { driver.playback().sequenceRenderFrames })
                 assertEquals(8, state.countInBeatsRemaining)
                 assertEquals(19, state.programRevision)
                 assertTrue(state.outputAttached)
@@ -69,6 +70,7 @@ class AcknowledgedTransportTest {
             withReadoutPublishing(driver) {
                 val state = withContext(reader) { driver.snapshot() }
                 assertFalse(state.outputAttached)
+                assertEquals(0L, withContext(reader) { driver.playback().sequenceRenderFrames })
                 assertEquals(-1, state.recordingStartFrame, "An old engine's receipt cannot arm a replacement engine")
                 assertEquals(0, state.countInBeatsRemaining)
                 assertFalse(state.playing)

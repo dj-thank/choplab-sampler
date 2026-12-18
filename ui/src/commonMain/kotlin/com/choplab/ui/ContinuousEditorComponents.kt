@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -25,6 +26,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +70,7 @@ internal object CEColor {
         ContinuousUnavailable.NO_OUTPUT -> Res.string.ce_no_output
         ContinuousUnavailable.NO_SONG -> Res.string.ce_missing_song
         ContinuousUnavailable.RECORDING -> Res.string.ce_recording_busy
+        ContinuousUnavailable.LIVE_CHOP -> Res.string.ce_chop_busy
     })
 
 @Composable internal fun CEButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
@@ -88,7 +91,24 @@ internal object CEColor {
             disabledContainerColor = if (dark) CEColor.Empty else CEColor.Tan,
             disabledContentColor = if (dark) CEColor.Tan.copy(alpha = .65f) else CEColor.Ink.copy(alpha = .55f))) {
         if (choiceSelected == true) Text("✓", Modifier.padding(end = 6.dp).clearAndSetSemantics { }, fontWeight = FontWeight.Bold)
-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (label == "−" || label == "+") AdjustmentSign(label)
+        else Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+/** Some system fonts draw a missing-glyph box for U+2212. Keep the button's localized name and text. */
+@Composable private fun AdjustmentSign(label: String) {
+    val color = LocalContentColor.current
+    val side = with(LocalDensity.current) { 16.sp.toDp().coerceIn(16.dp, 22.dp) }
+    Canvas(Modifier.size(side).semantics { text = AnnotatedString(label) }) {
+        val stroke = size.minDimension * .15f
+        val radius = (size.minDimension - stroke) / 2f
+        val x = Offset(radius, 0f)
+        drawLine(color, center - x, center + x, stroke, StrokeCap.Round)
+        if (label == "+") {
+            val y = Offset(0f, radius)
+            drawLine(color, center - y, center + y, stroke, StrokeCap.Round)
+        }
     }
 }
 
@@ -96,7 +116,7 @@ internal object CEColor {
     capability: ContinuousCapability, onAction: (ContinuousEditorAction) -> Unit, modifier: Modifier = Modifier,
     primary: Boolean = false, dark: Boolean = false, tag: String? = null, additionallyEnabled: Boolean = true) {
     CEButton(label, { onAction(action) }, modifier, state.permits(capability) && additionallyEnabled, primary, dark,
-        CEReason(state, capability), tag)
+        if (state.permits(capability)) "" else CEReason(state, capability), tag)
 }
 
 @Composable internal fun CEValueSlider(label: String, value: Float, state: ContinuousEditorState,
@@ -111,20 +131,25 @@ internal object CEColor {
     var pending by remember(value) { mutableStateOf<Float?>(null) }
     LaunchedEffect(state.status) { if (state.status == ContinuousStatus.FAILED) pending = null }
     val shown = pending ?: value
+    val percent = stringResource(Res.string.ce_percent, (shown * 100).roundToInt())
     @Composable fun RowScope.SliderAndValue() {
         val enabled = state.permits(capability)
         val interaction = remember { MutableInteractionSource() }
         val colors = SliderDefaults.colors(thumbColor = CEColor.Orange, activeTrackColor = CEColor.Orange,
             inactiveTrackColor = CEColor.Tan, activeTickColor = CEColor.Tan, inactiveTickColor = CEColor.Tan)
         EditorValueSlider(shown.coerceIn(range.start, range.endInclusive), { next -> if (commitOnRelease) pending = next else onValue(next) },
-            Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag).semantics { contentDescription = label },
+            Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag).semantics {
+                contentDescription = label
+                // Clip gain can reach 800%. Its fraction of the slider range is not its gain.
+                stateDescription = percent
+            },
             enabled = enabled, valueRange = range, interactionSource = interaction,
             onValueChangeFinished = { if (commitOnRelease) pending?.let(onValue) },
             colors = colors,
             // Material's default thumb is 44 dp tall; the actual input and semantics rectangle must reach 48 dp.
             thumb = { SliderDefaults.Thumb(interaction, colors = colors, enabled = enabled,
                 thumbSize = androidx.compose.ui.unit.DpSize(4.dp, 48.dp)) })
-        Text(stringResource(Res.string.ce_percent, (shown * 100).roundToInt()), color = foreground,
+        Text(percent, color = foreground,
             fontSize = 12.sp, fontFamily = FontFamily.Monospace, softWrap = false)
     }
     if (stacked) Column(modifier) {
@@ -218,15 +243,19 @@ internal object CEColor {
         val width = ((maxWidth - 18.dp) / 4).coerceAtLeast(96.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             state.banks.forEach { bank ->
-                val fallback = when (bank.id) {
-                    0 -> stringResource(Res.string.ce_bank_melody); 1 -> stringResource(Res.string.ce_bank_drums)
-                    2 -> stringResource(Res.string.ce_bank_oneshot); 3 -> stringResource(Res.string.ce_bank_voice); else -> ""
-                }
-                CEBankMetadataButton(bank.id, bank.name.ifBlank { fallback }, bank.color, bank.role, bank.id == state.selectedBank,
+                CEBankMetadataButton(bank.id, bank.name, bank.color, bank.role, bank.id == state.selectedBank,
                     { onAction(ContinuousEditorAction.SelectBank(bank.id)) }, Modifier.width(width))
             }
         }
     }
+}
+
+/** A recorded sound may legitimately be named PAD 1. Only hide placeholders on unassigned slots. */
+@Composable internal fun ContinuousPad?.displayName(): String {
+    if (this == null || name.isBlank() || (kind == ContinuousPadKind.EMPTY && name == "PAD ${id + 1}")) {
+        return stringResource(Res.string.ce_empty)
+    }
+    return name
 }
 
 internal data class CEPaddedDrag(val padId: Int, val rootPosition: Offset)
@@ -247,6 +276,8 @@ internal data class CEPaddedDrag(val padId: Int, val rootPosition: Offset)
     val cutLabel = stringResource(Res.string.ce_chop_pad_action)
     val playLabel = stringResource(Res.string.ce_hits_pad_action)
     val repeatLabel = stringResource(Res.string.ce_note_repeat_click)
+    val bank = state.banks.firstOrNull { it.id == state.selectedBank } ?: ContinuousBank(state.selectedBank)
+    val bankDescription = bankMetadataDescription(bankLabel(bank.id, bank.name), bank.role)
     BoxWithConstraints(modifier.fillMaxWidth().testTag("ce-pad-grid")) {
         // Fill the instrument's width. Narrow windows scroll instead of making a PAD too small to play or read.
         val minimumSide = if (font > 1.5f) 80.dp else 64.dp
@@ -266,10 +297,15 @@ internal data class CEPaddedDrag(val padId: Int, val rootPosition: Offset)
                     LaunchedEffect(interaction) { interaction.interactions.collect { if (it is PressInteraction.Release || it is PressInteraction.Cancel) release() } }
                     DisposableEffect(id) { onDispose { release() } }
                     val mode = stringResource(when (pad.mode) { ContinuousPadMode.ONE_SHOT -> Res.string.ce_mode_one; ContinuousPadMode.GATE -> Res.string.ce_mode_gate; ContinuousPadMode.LOOP -> Res.string.ce_mode_loop })
-                    val name = pad.name.ifBlank { stringResource(Res.string.ce_empty) }
-                    val bank = state.banks.firstOrNull { it.id == state.selectedBank }
-                    val bankDescription = bank?.let { bankMetadataDescription(it.id, it.name, it.role) }.orEmpty()
-                    val description = stringResource(Res.string.ce_pad_semantics, ('A' + state.selectedBank).toString(), id % 16 + 1, name, mode) + " · " + bankDescription
+                    val name = pad.displayName()
+                    val kind = stringResource(when (pad.kind) {
+                        ContinuousPadKind.EMPTY -> Res.string.ce_empty
+                        ContinuousPadKind.SAMPLE -> Res.string.ce_pad_sample
+                        ContinuousPadKind.DRUM -> Res.string.ce_bank_drums
+                        ContinuousPadKind.VOICE -> Res.string.ce_bank_voice
+                    })
+                    val description = stringResource(Res.string.ce_pad_semantics, bankDescription, id % 16 + 1,
+                        if (name == kind) name else "$name · $kind", mode)
                     val selected = id == state.selectedPadId
                     val filled = pad.kind != ContinuousPadKind.EMPTY
                     val keyboardMode = capture != null || hit != null || state.noteRepeat != ContinuousNoteRepeat.OFF
@@ -374,12 +410,13 @@ internal fun ceTapBpm(taps: List<Long>): Int? {
     return if (interval <= 0) 240 else kotlin.math.round(60_000 / interval).toInt().coerceIn(40, 240)
 }
 
-/** Minutes, seconds and milliseconds, for trims a millisecond at a time. */
 internal fun ceOriginalPosition(source: ContinuousSource?, frame: Long): String = if (source == null) "–" else
     "${ceTime(frame.coerceIn(0, source.frames), source.sampleRate, true)} / ${ceTime(source.frames, source.sampleRate, true)}"
 
+/** Show the nearest millisecond. At 44.1 kHz a 1 ms nudge moves 44 whole frames. */
 internal fun ceTimeMillis(frame: Long, rate: Int): String {
-    val millis = frame.coerceAtLeast(0) * 1000 / rate.coerceAtLeast(1)
+    val hz = rate.coerceAtLeast(1)
+    val millis = (frame.coerceAtLeast(0) * 1000 + hz / 2) / hz
     return "${millis / 60_000}:${(millis / 1000 % 60).toString().padStart(2, '0')}.${(millis % 1000).toString().padStart(3, '0')}"
 }
 internal fun ceTime(frame: Long, rate: Int = CONTINUOUS_TIMELINE_RATE, precise: Boolean = false): String {

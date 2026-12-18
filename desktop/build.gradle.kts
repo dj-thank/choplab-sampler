@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+import java.util.zip.ZipFile
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.Sync
@@ -50,6 +52,107 @@ tasks.register<JavaExec>("runLinkedPreview") {
 }
 
 val macHost = System.getProperty("os.name").startsWith("Mac", ignoreCase = true)
+// We use the Gradle application distribution as jpackage input. Select the host's
+// native library at resolution time, before the macOS and Windows packages diverge.
+fun desktopArchitecture(value: String) = when (value.lowercase()) {
+    "amd64", "x86_64", "x64" -> "x64"
+    "aarch64", "arm64" -> "arm64"
+    else -> error("Unsupported desktop architecture $value")
+}
+val desktopCpu = desktopArchitecture(System.getProperty("os.arch"))
+val skikoHost = when {
+    macHost -> "macos"
+    System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> "windows"
+    System.getProperty("os.name").startsWith("Linux", ignoreCase = true) -> "linux"
+    else -> error("Unsupported desktop operating system")
+} + "-" + desktopCpu
+
+// The aggregate release SBOM is resolved on Linux for an Android APK and a Windows x64 image.
+// Resolve the Windows runtime for inventory only. Never put it on another host's classpath.
+val windowsInventory = configurations.resolvable("windowsSbomRuntimeClasspath") {
+    extendsFrom(configurations.implementation.get(), configurations.runtimeOnly.get())
+    attributes.addAllLater(configurations.runtimeClasspath.get().attributes)
+}
+// Only the application runtime and the Windows release runtime describe the desktop images.
+// Compose hot reload has its own development JVM and a different native Skiko version.
+tasks.withType<org.cyclonedx.gradle.CyclonedxDirectTask>().configureEach {
+    includeConfigs.set(listOf("^runtimeClasspath$", "^${windowsInventory.name}$"))
+}
+
+configurations.matching {
+    it.name == "runtimeClasspath" || it.name == "testRuntimeClasspath" || it.name == windowsInventory.name
+}.configureEach {
+    val platform = if (name == windowsInventory.name) "windows-x64" else skikoHost
+    val nativeModule = "org.jetbrains.skiko:skiko-awt-runtime-$platform"
+    val composeRuntime = libs.versions.androidxRuntime.get()
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.jetbrains.skiko" && requested.name == "skiko-awt-runtime-all") {
+            useTarget("$nativeModule:${requested.version}")
+            because("ChopLab packages one OS and CPU per app image")
+        }
+        // Direct and transitive requests (including 1.11.0) must resolve together.
+        // The 1.13 forwarding jars have the same file names as the actual classes.
+        if (requested.group == "org.jetbrains.compose.runtime" &&
+            requested.name.removeSuffix("-desktop") in setOf("runtime", "runtime-saveable")) {
+            val module = requested.name.removeSuffix("-desktop")
+            useTarget("androidx.compose.runtime:$module:$composeRuntime")
+            because("Resolve the Compose Multiplatform 1.13 desktop redirects before installDist")
+        }
+    }
+}
+
+// Inspect the files jpackage actually consumes. This also runs in a standalone checkout.
+tasks.named<Sync>("installDist") {
+    val host = skikoHost
+    val composeVersion = libs.versions.androidxRuntime.get()
+    val libraryName = System.mapLibraryName("skiko-$host")
+    inputs.property("skikoHost", host)
+    inputs.property("composeDesktopRuntime", composeVersion)
+    doLast {
+        val libsDir = (this as Sync).destinationDir.resolve("lib")
+        val jars = libsDir.listFiles().orEmpty().filter { it.extension == "jar" }
+        fun one(prefix: String): File {
+            val matches = jars.filter { it.name.startsWith(prefix) }
+            check(matches.size == 1) { "Expected a single $prefix jar, found ${matches.map { it.name }}" }
+            return matches.single()
+        }
+        for ((module, entry) in listOf(
+            "runtime" to "androidx/compose/runtime/Composer.class",
+            "runtime-saveable" to "androidx/compose/runtime/saveable/Saver.class",
+        )) {
+            val jar = one("$module-desktop-")
+            check(jar.name == "$module-desktop-$composeVersion.jar") { "Unexpected Compose version in ${jar.name}" }
+            ZipFile(jar).use { archive ->
+                check((archive.getEntry(entry)?.size ?: 0L) > 0) { "Missing $entry in ${jar.name}" }
+            }
+            logger.lifecycle("Verified $entry in ${jar.name}")
+        }
+        val native = one("skiko-awt-runtime-")
+        check(native.name.startsWith("skiko-awt-runtime-$host-")) { "Wrong graphics runtime ${native.name} for $host" }
+        ZipFile(native).use { archive ->
+            val entry = requireNotNull(archive.getEntry(libraryName)) { "No $libraryName in ${native.name}" }
+            val checksum = requireNotNull(archive.getEntry("$libraryName.sha256")) { "Missing Skiko checksum" }
+            val expected = archive.getInputStream(checksum).bufferedReader().use { requireNotNull(it.readLine()).trim().lowercase() }
+            val digest = MessageDigest.getInstance("SHA-256")
+            archive.getInputStream(entry).use { stream ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            check(entry.size > 0 && digest.digest().joinToString("") { "%02x".format(it) } == expected) {
+                "Skiko checksum mismatch for $libraryName"
+            }
+            if (host.startsWith("windows-")) check((archive.getEntry("icudtl.dat")?.size ?: 0L) > 0) {
+                "The Windows graphics runtime requires icudtl.dat"
+            }
+        }
+        logger.lifecycle("Verified native runtime ${native.name} ($libraryName)")
+    }
+}
+
 val macSystemAudioHelper = layout.buildDirectory.file("choplab-sck-audio")
 // ScreenCaptureKit capture is built against a stable OS baseline; bundled native tools may require newer macOS.
 val macSystemAudioTarget = "${System.getProperty("os.arch").let { if (it == "aarch64") "arm64" else it }}-apple-macos14.0"
@@ -83,7 +186,7 @@ dependencies {
     implementation(project(":jvm-core"))
     implementation(project(":jvm"))
     implementation(project(":ui"))
-    implementation(compose.desktop.currentOs)
+    implementation(libs.compose.desktop)
     implementation(libs.compose.material3)
     implementation(libs.compose.resources)
     implementation(libs.jna.core)
@@ -94,6 +197,14 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // The first frame of a coroutine test alone points at runBlocking, hiding the failed assertion.
+    testLogging {
+        events("failed", "skipped")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+    }
     // The offscreen input fixture has its own bounded, explicitly headless target.
     exclude("**/ui/DesktopLongPressUiTest*", "**/ui/DesktopUiQualityTest*", "**/ui/MusicBrowserUiTest*")
 }
@@ -176,7 +287,7 @@ val prepareWindowsRuntime = tasks.register<Exec>("prepareWindowsRuntime") {
         val upstream = tasks.installDist.get().destinationDir.resolve("lib").listFiles()!!.single {
             it.name.startsWith("onnxruntime-") && it.extension == "jar"
         }
-        commandLine("python", "scripts/prepare_windows_runtime.py", "--input", upstream.absolutePath,
+        commandLine("python", "scripts/prepare_desktop_runtime.py", "--platform", "windows", "--input", upstream.absolutePath,
             "--output", windowsRuntimeDirectory.get().file(upstream.name).asFile.absolutePath,
             "--receipt", windowsRuntimeDirectory.get().file("onnxruntime-windows.json").asFile.absolutePath)
     }
@@ -186,6 +297,15 @@ val windowsPackageDirectory=providers.gradleProperty("windowsPackageDirectory").
 require(windowsPackageDirectory.get().matches(Regex("[A-Za-z0-9_-]+"))) { "Use a directory name inside desktop/build" }
 val desktopRuntimeToolchain = javaToolchains.launcherFor {
     languageVersion.set(JavaLanguageVersion.of(21))
+}
+
+fun checkPackagingJdk(home: File, windows: Boolean) {
+    val release = home.resolve("release").readLines()
+    val architecture = release.single { it.startsWith("OS_ARCH=") }.substringAfter('=').trim('"')
+    check(desktopArchitecture(architecture) == desktopCpu) {
+        "Packaging JDK ($architecture) and Gradle ($desktopCpu) must target the same CPU for $skikoHost"
+    }
+    check(!windows || desktopCpu == "x64") { "The bundled Windows ONNX Runtime requires an x64 JDK and Gradle JVM" }
 }
 
 fun registerWindowsImage(taskName: String, imageName: String, outputFolder: org.gradle.api.provider.Provider<String>, preview: Boolean, linked: Boolean = false) {
@@ -200,7 +320,9 @@ fun registerWindowsImage(taskName: String, imageName: String, outputFolder: org.
             check(packageRoot != buildRoot && packageRoot.startsWith(buildRoot)) {
                 "Windows app image destination must stay strictly below desktop/build."
             }
-            executable(desktopRuntimeToolchain.get().metadata.installationPath.file("bin/jpackage.exe").asFile.absolutePath)
+            val jdk = desktopRuntimeToolchain.get().metadata.installationPath
+            checkPackagingJdk(jdk.asFile, windows = true)
+            executable(jdk.file("bin/jpackage.exe").asFile.absolutePath)
             val imageExecutable = destinationDir.resolve("$imageName/$imageName.exe").canonicalFile.path
             val running = ProcessHandle.allProcesses().use { handles ->
                 handles.anyMatch { it.info().command().orElse("").equals(imageExecutable, ignoreCase = true) }
@@ -285,8 +407,9 @@ listOf(Triple("packageMacPreview", false, false), Triple("packageMacSignedPrevie
         dependsOn(tasks.installDist)
         onlyIf { macHost }
         workingDir(rootProject.projectDir)
-        commandLine("python3", "scripts/package_mac_app.py", "--java-home",
-            desktopRuntimeToolchain.get().metadata.installationPath.asFile.absolutePath)
+        val jdk = desktopRuntimeToolchain.get().metadata.installationPath.asFile
+        doFirst { checkPackagingJdk(jdk, windows = false) }
+        commandLine("python3", "scripts/package_mac_app.py", "--java-home", jdk.absolutePath)
         dependsOn(prepareMacMediaTools)
         args("--tools", macMediaToolsDirectory.get().asFile.absolutePath)
         if (signed) args("--signed")

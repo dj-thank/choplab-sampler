@@ -2,6 +2,9 @@
 
 package com.choplab.ui.vocal
 
+import com.choplab.ui.CEVocalTakeDialog
+import com.choplab.ui.EditorDialogs
+import com.choplab.ui.runSceneTest
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.MotionDurationScale
@@ -27,6 +30,32 @@ import kotlin.test.*
 
 /** Synthetic stereo microphone -> real take files/Studio -> comp preview -> one Undo -> same export graph/archive. */
 class VocalTakeProductionTest {
+    @Test fun quittingProtectsAnUnappliedTakeSelectionUntilItIsDiscarded() = runSceneTest {
+        val fixture = Harness()
+        val dialogs = EditorDialogs()
+        try {
+            fixture.record("a", .25f, -.15f)
+            val controller = fixture.controller
+            val scene = ImageComposeScene(1200, 900, coroutineContext = coroutineContext) {
+                dialogs.Host { MaterialTheme { CEVocalTakeDialog(controller) {} } }
+            }
+            try {
+                scene.until { scene.tag("ce-vocal-takes-dialog") != null }
+                assertTrue(dialogs.open)
+                assertFalse(dialogs.protectsEdits)
+                assertTrue(controller.dispatch(VocalAction.WholeTake))
+                scene.until { scene.tag("vocal-replace-clip-a") != null }
+                assertTrue(controller.dispatch(VocalAction.ReplaceClip("clip-a", true)))
+                assertTrue(dialogs.protectsEdits, "Quitting would lose the take and clip choices")
+                assertTrue(controller.dispatch(VocalAction.Reload))
+                scene.until { scene.tag("vocal-replace-clip-a") == null }
+                assertTrue(dialogs.open)
+                assertFalse(dialogs.protectsEdits)
+            } finally { scene.close() }
+            assertFalse(dialogs.open || dialogs.protectsEdits)
+        } finally { fixture.close() }
+    }
+
     @Test fun studioRevisionFenceRejectsACompAfterItsFloatAssetWasPrepared() = runBlocking<Unit> {
         val reached = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -46,7 +75,7 @@ class VocalTakeProductionTest {
             assertTrue(current.project.vocalComps.isEmpty())
         } finally { release.complete(Unit); fixture.close() }
     }
-    @Test fun jaEnWideAndFontTwoPanelsKeepChoicesOriginalsUndoAndRestoredArchive() = runBlocking<Unit> {
+    @Test fun jaEnWideAndFontTwoPanelsKeepChoicesOriginalsUndoAndRestoredArchive() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(Triple(1440, 838, 1f), Triple(390, 844, 2f))) {

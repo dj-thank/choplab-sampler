@@ -57,7 +57,8 @@ sealed interface StretchAction {
 }
 
 class BeatStretchController(private val document: StateFlow<DocumentState>, private val availability: StateFlow<VocalAvailability>,
-                            private val ports: BeatStretchPorts, scope: CoroutineScope, private val target: StretchTarget) {
+                            private val ports: BeatStretchPorts, scope: CoroutineScope, private val target: StretchTarget,
+                            private val currentAvailability: () -> VocalAvailability = { availability.value }) {
     private val owner = SupervisorJob(scope.coroutineContext[Job])
     private val jobs = CoroutineScope(scope.coroutineContext + owner)
     private val mutex = Mutex()
@@ -73,8 +74,10 @@ class BeatStretchController(private val document: StateFlow<DocumentState>, priv
                 invalidate(); mutable.value = state.value.copy(phase = StretchPhase.EDITING, problem = StretchProblem.STALE, prepared = false, audition = StretchAudition.NONE)
             }
         } } }
-        jobs.launch { availability.collect { value -> mutex.withLock {
+        jobs.launch { availability.collect { mutex.withLock {
             if (!closed.value) {
+                // A notification may predate the current draft. Recheck under the edit lock.
+                val value = currentAvailability()
                 mutable.value = state.value.copy(availability = value)
                 if (value != VocalAvailability.EDITABLE && state.value.phase != StretchPhase.APPLYING) {
                     invalidate(); mutable.value = state.value.copy(phase = StretchPhase.EDITING, problem = blocked(value), prepared = false, audition = StretchAudition.NONE)
@@ -161,10 +164,11 @@ class BeatStretchController(private val document: StateFlow<DocumentState>, priv
             if (closed.value || generation.value != token) return@withLock false
             work.compareAndSet(task, null)
             if (result == null) {
+                val available = currentAvailability()
                 ports.cancelPreview(); prepared = null
                 mutable.value = state.value.copy(phase = StretchPhase.EDITING, prepared = false, audition = StretchAudition.NONE, problem = when {
                     document.value.revision != revision -> StretchProblem.STALE
-                    availability.value != VocalAvailability.EDITABLE -> blocked(availability.value)
+                    available != VocalAvailability.EDITABLE -> blocked(available)
                     else -> failure ?: StretchProblem.FAILED
                 }); false
             } else if (state.value.phase == StretchPhase.APPLYING) {
@@ -176,10 +180,11 @@ class BeatStretchController(private val document: StateFlow<DocumentState>, priv
         }
     }
     private fun guard(): Boolean {
+        val available = currentAvailability()
         val problem = when {
             closed.value -> return false
             document.value.revision != state.value.revision -> StretchProblem.STALE
-            availability.value != VocalAvailability.EDITABLE -> blocked(availability.value)
+            available != VocalAvailability.EDITABLE -> blocked(available)
             state.value.phase != StretchPhase.EDITING -> StretchProblem.BUSY
             else -> null
         }
@@ -187,13 +192,13 @@ class BeatStretchController(private val document: StateFlow<DocumentState>, priv
         return problem == null
     }
     private fun current(token: Long, revision: Long) {
-        if (closed.value || generation.value != token || document.value.revision != revision || availability.value != VocalAvailability.EDITABLE)
+        if (closed.value || generation.value != token || document.value.revision != revision || currentAvailability() != VocalAvailability.EDITABLE)
             throw CancellationException("Stretch became stale")
     }
     private fun blocked(value: VocalAvailability) = if (value == VocalAvailability.RECORDING) StretchProblem.RECORDING else StretchProblem.BUSY
     private fun snapshot(): StretchState {
         val doc = document.value
-        val state = StretchState(doc.project, doc.revision, target, availability = availability.value)
+        val state = StretchState(doc.project, doc.revision, target, availability = currentAvailability())
         return state.copy(sourceBpm = state.saved?.let { (it.sourceMilliBpm / 1000.0).toString() } ?: "")
     }
     private fun invalidate() { generation.update { it + 1 }; work.getAndUpdate { null }?.cancel(); prepared = null; ports.cancelPreview() }

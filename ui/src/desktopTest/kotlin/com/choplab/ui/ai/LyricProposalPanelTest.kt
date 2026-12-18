@@ -2,6 +2,7 @@
 
 package com.choplab.ui.ai
 
+import com.choplab.ui.runSceneTest
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
@@ -22,7 +23,7 @@ import java.util.Locale
 import kotlin.test.*
 
 class LyricProposalPanelTest {
-    @Test fun jaAndEnFormRequireConsentThenPreviewAndExplicitApplyWithReachableLargeTextControls() = runBlocking<Unit> {
+    @Test fun jaAndEnFormRequireConsentThenPreviewAndExplicitApplyWithReachableLargeTextControls() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(Triple(900, 900, 1f), Triple(390, 844, 2f))) {
@@ -101,7 +102,7 @@ class LyricProposalPanelTest {
                     scene.click("ai-close")
                     assertTrue(closed)
                     assertEquals(LyricProposalPhase.CLOSED, controller.state.value.phase)
-                } finally { scene.close(); controller.close() }
+                } finally { try { scene.close() } finally { controller.close() } }
             }
         } finally { Locale.setDefault(previous) }
     }

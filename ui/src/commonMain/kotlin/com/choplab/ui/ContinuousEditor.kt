@@ -14,6 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -149,30 +151,10 @@ import kotlin.math.roundToLong
                 else -> com.choplab.ui.mixer.MixerProblem.BUSY
             }, { onAction(ContinuousEditorAction.StopAll) }, mixerReadout)
         state.newProjectRevision?.let { revision ->
-            AlertDialog(onDismissRequest = { onAction(ContinuousEditorAction.CancelNewProject) },
-                title = { Text(stringResource(Res.string.ce_new_project)) },
-                text = { Text(stringResource(Res.string.ce_new_project_hint)) },
-                confirmButton = { CEButton(stringResource(Res.string.ce_save_then_new), {
-                    onAction(ContinuousEditorAction.ConfirmNewProject(true, revision))
-                }, enabled = state.documentRevision == revision && state.permits(ContinuousCapability.NEW_PROJECT), tag = "ce-new-save") },
-                dismissButton = { Column { CEButton(stringResource(Res.string.ce_new_without_save), {
-                    onAction(ContinuousEditorAction.ConfirmNewProject(false, revision))
-                }, enabled = state.documentRevision == revision && state.permits(ContinuousCapability.NEW_PROJECT), tag = "ce-new-discard")
-                    CEButton(stringResource(Res.string.ce_cancel), { onAction(ContinuousEditorAction.CancelNewProject) }, tag = "ce-new-cancel") } })
+            CEProjectSwitch(state, revision, opening = false, onAction)
         }
         state.openProjectRevision?.let { revision ->
-            AlertDialog(onDismissRequest = { onAction(ContinuousEditorAction.CancelOpenProject) },
-                title = { Text(stringResource(Res.string.ce_open_project)) },
-                text = { Text(stringResource(Res.string.ce_open_project_save_hint)) },
-                confirmButton = { CEButton(stringResource(Res.string.ce_save_then_open), {
-                    onAction(ContinuousEditorAction.ConfirmOpenProject(true, revision))
-                }, enabled = state.documentRevision == revision && state.permits(ContinuousCapability.NEW_PROJECT), tag = "ce-open-save") },
-                dismissButton = { Column {
-                    CEButton(stringResource(Res.string.ce_open_without_save), {
-                        onAction(ContinuousEditorAction.ConfirmOpenProject(false, revision))
-                    }, enabled = state.documentRevision == revision && state.permits(ContinuousCapability.NEW_PROJECT), tag = "ce-open-discard")
-                    CEButton(stringResource(Res.string.ce_cancel), { onAction(ContinuousEditorAction.CancelOpenProject) }, tag = "ce-open-cancel")
-                } })
+            CEProjectSwitch(state, revision, opening = true, onAction)
         }
         CELyricsPanel(state, onAction, readout, refreshKey)
         inception?.let { com.choplab.ui.inception.InceptionPanel(it) }
@@ -232,7 +214,7 @@ import kotlin.math.roundToLong
         fromBar == toBar -> stringResource(Res.string.ce_repeat_plan_one, count, fromBar)
         else -> stringResource(Res.string.ce_repeat_plan, count, fromBar, toBar)
     }
-    AlertDialog(onDismissRequest = close, modifier = Modifier.testTag("ce-repeat-panel"),
+    CEAlertDialog(protectsEdits = true, onDismissRequest = close, modifier = Modifier.testTag("ce-repeat-panel"),
         title = { Text(stringResource(Res.string.ce_repeat_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -277,7 +259,7 @@ import kotlin.math.roundToLong
                                          onAction: (ContinuousEditorAction) -> Unit, close: () -> Unit) {
     var spacing by remember { mutableStateOf(ContinuousGrid.BEAT) }
     var bars by remember { mutableIntStateOf(4) }
-    AlertDialog(onDismissRequest = close, modifier = Modifier.testTag("ce-pad-fill-panel"),
+    CEAlertDialog(protectsEdits = true, onDismissRequest = close, modifier = Modifier.testTag("ce-pad-fill-panel"),
         title = { Text(stringResource(Res.string.ce_pad_fill_title, cePadName(pad.id))) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -320,7 +302,7 @@ import kotlin.math.roundToLong
     val pad = state.selectedPad?.takeIf { state.padPlayOpen } ?: return
     val id = pad.id
     val close = { onAction(ContinuousEditorAction.ClosePadPlay) }
-    AlertDialog(onDismissRequest = close, modifier = Modifier.testTag("ce-pad-play-panel"),
+    CEAlertDialog(onDismissRequest = close, modifier = Modifier.testTag("ce-pad-play-panel"),
         title = { Text(stringResource(Res.string.ce_pad_play_title, cePadName(id))) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -334,7 +316,7 @@ import kotlin.math.roundToLong
                     @Composable fun Nudge(milliseconds: Int, modifier: Modifier) {
                         val description = stringResource(if (milliseconds < 0) Res.string.ce_pad_trim_earlier else Res.string.ce_pad_trim_later,
                             boundary, kotlin.math.abs(milliseconds))
-                        CEButton(if (milliseconds < 0) "−${-milliseconds}ms" else "+${milliseconds}ms",
+                        CEButton(if (milliseconds < 0) "${milliseconds}ms" else "+${milliseconds}ms",
                             { onAction(ContinuousEditorAction.NudgePadBoundary(id, end, milliseconds)) },
                             modifier.semantics { contentDescription = description },
                             tag = "ce-trim-${if (end) "end" else "start"}-${if (milliseconds < 0) "earlier" else "later"}-${kotlin.math.abs(milliseconds)}")
@@ -392,7 +374,7 @@ import kotlin.math.roundToLong
 }
 
 @Composable private fun CEDrumKitDialogs(state: ContinuousEditorState, onAction: (ContinuousEditorAction) -> Unit) {
-    if (state.drumKitChooserOpen) AlertDialog(onDismissRequest = { onAction(ContinuousEditorAction.DismissDrumKit) },
+    if (state.drumKitChooserOpen) CEAlertDialog(onDismissRequest = { onAction(ContinuousEditorAction.DismissDrumKit) },
         modifier = Modifier.testTag("ce-kit-chooser"), title = { Text(stringResource(Res.string.ce_kit_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -412,7 +394,7 @@ import kotlin.math.roundToLong
         },
         confirmButton = { CEButton(stringResource(Res.string.ce_close), { onAction(ContinuousEditorAction.DismissDrumKit) }, tag = "ce-kit-close") })
     state.drumKitQuestion?.let { question ->
-        AlertDialog(onDismissRequest = { onAction(ContinuousEditorAction.DismissDrumKit) },
+        CEAlertDialog(onDismissRequest = { onAction(ContinuousEditorAction.DismissDrumKit) },
             modifier = Modifier.testTag("ce-kit-question"), title = { Text(stringResource(Res.string.ce_kit_replace_title)) },
             text = { Text(stringResource(Res.string.ce_kit_replace_body, question.replacedSounds), fontSize = 14.sp, lineHeight = 20.sp) },
             confirmButton = { CEButton(stringResource(Res.string.ce_kit_replace), { onAction(ContinuousEditorAction.ConfirmDrumKit) }, primary = true, tag = "ce-kit-replace") },
@@ -502,13 +484,17 @@ import kotlin.math.roundToLong
                 CEButton(stringResource(Res.string.ce_standard_width), { onAction(ContinuousEditorAction.ResetPanes) }, Modifier.widthIn(min = 78.dp), tag = "ce-reset-panes")
             }
         }
-        if (compact) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("ce-original-controls"),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            CEActionButton(stringResource(if (state.originalPlaying) Res.string.ce_stop else Res.string.ce_play_original),
-                if (state.originalPlaying) ContinuousEditorAction.StopOriginal else ContinuousEditorAction.PlayOriginal,
-                state, ContinuousCapability.ORIGINAL_PLAYBACK, onAction, tag = "ce-original-play")
-            CEValueSlider(stringResource(Res.string.ce_source_gain), state.originalMonitorGain, state, ContinuousCapability.ORIGINAL_MONITOR_GAIN,
-                { onAction(ContinuousEditorAction.SetOriginalMonitorGain(it)) }, Modifier.width(260.dp), tag = "ce-source-monitor")
+        if (compact) BoxWithConstraints(Modifier.fillMaxWidth().testTag("ce-original-controls")) {
+            val width = maxWidth.coerceAtLeast(320.dp)
+            val stacked = LocalDensity.current.fontScale > 1.3f && width < 480.dp
+            Row(Modifier.horizontalScroll(rememberScrollState()).width(width),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CEActionButton(stringResource(if (state.originalPlaying) Res.string.ce_stop else Res.string.ce_play_original),
+                    if (state.originalPlaying) ContinuousEditorAction.StopOriginal else ContinuousEditorAction.PlayOriginal,
+                    state, ContinuousCapability.ORIGINAL_PLAYBACK, onAction, Modifier.widthIn(max = width * .48f), tag = "ce-original-play")
+                CEValueSlider(stringResource(Res.string.ce_source_gain), state.originalMonitorGain, state, ContinuousCapability.ORIGINAL_MONITOR_GAIN,
+                    { onAction(ContinuousEditorAction.SetOriginalMonitorGain(it)) }, Modifier.weight(1f), tag = "ce-source-monitor", stacked = stacked)
+            }
         }
     }
 }
@@ -553,15 +539,19 @@ import kotlin.math.roundToLong
                 }
                 Row(Modifier.weight(.45f).clip(RoundedCornerShape(8.dp)).background(CEColor.Tan).border(1.dp, CEColor.Border, RoundedCornerShape(8.dp)).padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(Res.string.ce_song_key), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(stringResource(Res.string.ce_semitones, (if ((original?.pitchSemitones ?: 0f) >= 0) "+" else "") + (original?.pitchSemitones ?: 0f).roundToInt()), Modifier.weight(1f), fontSize = 14.sp)
-                    val decrease = stringResource(Res.string.ce_decrease, stringResource(Res.string.ce_song_key))
-                    val increase = stringResource(Res.string.ce_increase, stringResource(Res.string.ce_song_key))
-                    val pitchValue = stringResource(Res.string.ce_a11y_semitones, (original?.pitchSemitones ?: 0f).roundToInt())
-                    CEActionButton("−", ContinuousEditorAction.SetOriginalPitch(((original?.pitchSemitones ?: 0f) - 1).coerceAtLeast(-24f)), state, ContinuousCapability.ORIGINAL_PITCH, onAction,
-                        Modifier.semantics { contentDescription = decrease; stateDescription = pitchValue }, tag = "ce-source-pitch-down")
-                    CEActionButton("+", ContinuousEditorAction.SetOriginalPitch(((original?.pitchSemitones ?: 0f) + 1).coerceAtMost(24f)), state, ContinuousCapability.ORIGINAL_PITCH, onAction,
-                        Modifier.semantics { contentDescription = increase; stateDescription = pitchValue }, tag = "ce-source-pitch-up")
+                    val label = stringResource(Res.string.ce_song_key)
+                    val pitch = original?.pitchSemitones ?: 0f
+                    Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(Res.string.ce_semitones, (if (pitch >= 0) "+" else "") + pitch.roundToInt()), Modifier.weight(1f), fontSize = 14.sp)
+                    val decrease = stringResource(Res.string.ce_decrease, label)
+                    val increase = stringResource(Res.string.ce_increase, label)
+                    val pitchValue = if (state.permits(ContinuousCapability.ORIGINAL_PITCH))
+                        stringResource(Res.string.ce_a11y_semitones, pitch.roundToInt())
+                    else CEReason(state, ContinuousCapability.ORIGINAL_PITCH)
+                    CEActionButton("−", ContinuousEditorAction.SetOriginalPitch((pitch - 1).coerceAtLeast(-24f)), state, ContinuousCapability.ORIGINAL_PITCH, onAction,
+                        Modifier.semantics { contentDescription = decrease; stateDescription = pitchValue }, tag = "ce-source-pitch-down", additionallyEnabled = pitch > -24f)
+                    CEActionButton("+", ContinuousEditorAction.SetOriginalPitch((pitch + 1).coerceAtMost(24f)), state, ContinuousCapability.ORIGINAL_PITCH, onAction,
+                        Modifier.semantics { contentDescription = increase; stateDescription = pitchValue }, tag = "ce-source-pitch-up", additionallyEnabled = pitch < 24f)
                 }
             } else FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CEActionButton(stringResource(Res.string.ce_top), ContinuousEditorAction.PlayOriginalFromStart, state, ContinuousCapability.ORIGINAL_SEEK, onAction)
@@ -624,6 +614,7 @@ import kotlin.math.roundToLong
     if (compact) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CEChopSource(state, onAction, readout, refreshKey, Modifier.fillMaxWidth(), 240.dp)
         CEBanks(state, onAction)
+        CEChopPadControls(state, onAction)
         CEPads(state, onAction, maximumSide = 140.dp, capture = capture)
     } else Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.weight(.58f).fillMaxHeight()) {
@@ -631,8 +622,12 @@ import kotlin.math.roundToLong
         }
         Column(Modifier.weight(.42f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CEBanks(state, onAction)
-            CEChopHint(state)
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CEPads(state, onAction, maximumSide = 160.dp, capture = capture) }
+            CEChopPadControls(state, onAction)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                // Fit all four rows when possible. At the minimum target size scroll to the remaining pads.
+                val side = ((maxHeight - 18.dp) / 4).coerceAtMost(160.dp)
+                CEPads(state, onAction, Modifier.verticalScroll(rememberScrollState()), maximumSide = side, capture = capture)
+            }
         }
     }
 }
@@ -664,7 +659,11 @@ import kotlin.math.roundToLong
         CEButton(stringResource(Res.string.chop_timing_title), { onAction(ContinuousEditorAction.OpenLiveChopTiming) },
             Modifier.fillMaxWidth(), enabled = state.permits(ContinuousCapability.LIVE_CHOP), tag = "ce-live-timing")
         CELiveChopTimingLabel(state.liveChopTiming)
-        CEChopHint(state)
+        if (original != null && !state.liveChopping) {
+            val occupied = state.selectedPad?.let { it.kind != ContinuousPadKind.EMPTY } == true
+            val hint = if (occupied) Res.string.ce_chop_replace_hint else Res.string.ce_chop_hint
+            Text(stringResource(hint, cePadName(state.selectedPadId)), fontSize = 14.sp, color = CEColor.Ink)
+        }
         val frames = original?.frames ?: 1L
         val bounds = SelectionBounds(original?.rangeStartFrame ?: 0L, original?.rangeEndFrame ?: 0L)
         val rangeEnabled = original != null && state.permits(ContinuousCapability.SOURCE_RANGE)
@@ -672,7 +671,19 @@ import kotlin.math.roundToLong
             mutableStateOf(SourceRangePreview(state.documentRevision, bounds))
         }
         fun current() = preview.reconcile(state.documentRevision, bounds)
-        val displayed = current().visible
+        fun submit(prior: SourceRangePreview) {
+            val released = prior.release()
+            preview = released
+            if (!rangeEnabled || released.latest == prior.latest) return
+            val selection = released.latest
+            val predecessor = prior.submitted.lastOrNull()?.let {
+                ContinuousRangeOrigin(original.id, it.start, it.end, state.sourceRangeRejections)
+            }
+            onAction(ContinuousEditorAction.SetSourceRange(selection.start, selection.end,
+                prior.revision + prior.submitted.size, predecessor))
+        }
+        val selection = current()
+        val displayed = selection.visible
         val rangeLabel = stringResource(Res.string.ce_a11y_source_range)
         val startLabel = stringResource(Res.string.ce_a11y_source_start)
         val endLabel = stringResource(Res.string.ce_a11y_source_end)
@@ -687,19 +698,7 @@ import kotlin.math.roundToLong
             if (rangeEnabled) preview = current().move(value, frames)
         },
             Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ce-source-range").semantics { contentDescription = rangeLabel; stateDescription = rangeState }, enabled = rangeEnabled,
-            onValueChangeFinished = {
-                val prior = current()
-                val released = prior.release()
-                preview = released
-                if (rangeEnabled && original != null && released.latest != prior.latest) {
-                    val selection = released.latest
-                    val predecessor = prior.submitted.lastOrNull()?.let {
-                        ContinuousRangeOrigin(original.id, it.start, it.end, state.sourceRangeRejections)
-                    }
-                    onAction(ContinuousEditorAction.SetSourceRange(selection.start, selection.end,
-                        prior.revision + prior.submitted.size, predecessor))
-                }
-            },
+            onValueChangeFinished = { submit(current()) },
             colors = rangeColors, startInteractionSource = startInteraction, endInteractionSource = endInteraction,
             startThumb = { SliderDefaults.Thumb(startInteraction, enabled = rangeEnabled, colors = rangeColors,
                 modifier = Modifier.testTag("ce-source-range-start").semantics { contentDescription = startLabel; stateDescription = startTime }) },
@@ -707,41 +706,97 @@ import kotlin.math.roundToLong
                 modifier = Modifier.testTag("ce-source-range-end").semantics { contentDescription = endLabel; stateDescription = endTime }) })
         original?.let { source ->
             key(source.id, state.documentRevision) {
-                CEExactRange(source.rangeStartFrame, source.rangeEndFrame, source.frames,
-                    source.sampleRate, state.permits(ContinuousCapability.SOURCE_RANGE), "ce-source-exact") { a, b ->
-                    onAction(ContinuousEditorAction.SetSourceRange(a, b, state.documentRevision))
+                CEExactRange(selection.latest.start, selection.latest.end, source.frames,
+                    source.sampleRate, rangeEnabled, "ce-source-exact") { a, b ->
+                    submit(current().copy(dragging = SelectionBounds(a, b)))
                 }
             }
         }
-        original?.let { CEChopSlices(it, state.selectedPadId, state.permits(ContinuousCapability.ASSIGN_SOURCE_RANGE), onAction) }
+        original?.let { CEChopSlices(it, state.selectedPadId, state.documentRevision,
+            state.permits(ContinuousCapability.ASSIGN_SOURCE_RANGE) && selection.dragging == null && selection.submitted.isEmpty(), onAction) }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            CEActionButton(stringResource(Res.string.ce_save_cut), ContinuousEditorAction.AssignSourceRange(state.selectedPadId), state,
-                ContinuousCapability.ASSIGN_SOURCE_RANGE, onAction, Modifier.weight(1f), tag = "ce-assign")
+            val origin = original?.let { ContinuousRangeOrigin(it.id, displayed.start, displayed.end, state.sourceRangeRejections) }
+            val assign = ContinuousEditorAction.AssignSourceRange(state.selectedPadId, selection.revision + selection.submitted.size, origin)
+            CEActionButton(stringResource(Res.string.ce_save_cut), assign, state, ContinuousCapability.ASSIGN_SOURCE_RANGE,
+                onAction, Modifier.weight(1f), tag = "ce-assign", additionallyEnabled = origin != null && selection.dragging == null)
             CEActionButton(stringResource(Res.string.ce_auto_chop), ContinuousEditorAction.AutoChop, state, ContinuousCapability.AUTO_CHOP, onAction, Modifier.weight(1f), tag = "ce-auto-chop")
             CEButton(stringResource(Res.string.ce_to_beat), { onAction(ContinuousEditorAction.Navigate(ContinuousStage.BEAT)) }, Modifier.weight(1f), primary = true)
         }
     }
 }
 
-@Composable private fun CEChopHint(state: ContinuousEditorState) {
-    if (state.liveChopping) Text(stringResource(Res.string.ce_chop_live_hint), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = CEColor.Ink)
-    else Text(stringResource(Res.string.ce_chop_hint), fontSize = 12.sp, color = CEColor.Border)
+@Composable private fun CEChopPadControls(state: ContinuousEditorState, onAction: (ContinuousEditorAction) -> Unit) {
+    if (state.liveChopping) Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+        Text(stringResource(Res.string.ce_chop_live_hint), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = CEColor.Ink)
+    } else CEActionButton(stringResource(Res.string.ce_pad_play_title, cePadName(state.selectedPadId)),
+        ContinuousEditorAction.OpenPadPlay, state, ContinuousCapability.PAD_PLAY, onAction,
+        Modifier.fillMaxWidth(), tag = "ce-chop-pad-settings")
 }
 
 @Composable internal fun CEAdjustment(label: String, value: Float, state: ContinuousEditorState, capability: ContinuousCapability,
     onValue: (Float) -> Unit, semitones: Boolean = false, modifier: Modifier = Modifier, maximum: Float = 2f) {
     val decrease = stringResource(Res.string.ce_decrease, label)
     val increase = stringResource(Res.string.ce_increase, label)
+    val description = when {
+        !state.permits(capability) -> CEReason(state, capability)
+        semitones -> stringResource(Res.string.ce_a11y_semitones, value.roundToInt())
+        else -> stringResource(Res.string.ce_percent, (value * 100).roundToInt())
+    }
     Column(modifier.heightIn(min = 88.dp).clip(RoundedCornerShape(8.dp)).background(CEColor.Tan).border(1.dp, CEColor.Border, RoundedCornerShape(8.dp)).padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, fontSize = 12.sp, lineHeight = 16.sp)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(if (semitones) stringResource(Res.string.ce_semitones, (if (value >= 0) "+" else "") + value.roundToInt()) else stringResource(Res.string.ce_percent, (value * 100).roundToInt()),
+            Text(if (semitones) stringResource(Res.string.ce_semitones, (if (value >= 0) "+" else "") + value.roundToInt())
+                else stringResource(Res.string.ce_percent, (value * 100).roundToInt()),
                 Modifier.weight(1f, fill = false).widthIn(min = 56.dp), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             CEButton("−", { onValue(if (semitones) (value - 1).coerceAtLeast(-24f) else (value - .05f).coerceAtLeast(0f)) },
-                enabled = state.permits(capability) && value > (if (semitones) -24f else 0f), reason = CEReason(state, capability), modifier = Modifier.semantics { contentDescription = decrease })
+                enabled = state.permits(capability) && value > (if (semitones) -24f else 0f),
+                modifier = Modifier.semantics { contentDescription = decrease; stateDescription = description })
             CEButton("+", { onValue(if (semitones) (value + 1).coerceAtMost(24f) else (value + .05f).coerceAtMost(maximum)) },
-                enabled = state.permits(capability) && value < (if (semitones) 24f else maximum), reason = CEReason(state, capability), modifier = Modifier.semantics { contentDescription = increase })
+                enabled = state.permits(capability) && value < (if (semitones) 24f else maximum),
+                modifier = Modifier.semantics { contentDescription = increase; stateDescription = description })
         }
+    }
+}
+
+/** Keep the safe action focused and separate the two similar save/discard choices, even at 200% text. */
+@Composable private fun CEProjectSwitch(
+    state: ContinuousEditorState, revision: Long, opening: Boolean, onAction: (ContinuousEditorAction) -> Unit,
+) {
+    val prefix = if (opening) "ce-open" else "ce-new"
+    val cancel = if (opening) ContinuousEditorAction.CancelOpenProject else ContinuousEditorAction.CancelNewProject
+    val saving = state.status == ContinuousStatus.SAVING
+    val enabled = !saving && state.documentRevision == revision && state.permits(ContinuousCapability.NEW_PROJECT)
+    val focus = remember { FocusRequester() }
+    fun choose(save: Boolean) {
+        onAction(if (opening) ContinuousEditorAction.ConfirmOpenProject(save, revision)
+            else ContinuousEditorAction.ConfirmNewProject(save, revision))
+    }
+    CEDialog(onDismissRequest = { onAction(cancel) }) {
+        Surface(Modifier.widthIn(max = 520.dp).fillMaxWidth(.94f).fillMaxHeight(.94f).wrapContentHeight(),
+            shape = RoundedCornerShape(16.dp), color = CEColor.Cream, contentColor = CEColor.Ink) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(stringResource(if (opening) Res.string.ce_open_project else Res.string.ce_new_project),
+                        Modifier.semantics { heading() }, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    val hint = when {
+                        saving -> Res.string.ce_switch_saving
+                        opening && state.status == ContinuousStatus.SAVE_CONFLICT -> Res.string.ce_save_conflict
+                        state.status == ContinuousStatus.SAVE_FAILED -> Res.string.ce_switch_save_failed
+                        opening -> Res.string.ce_open_project_save_hint
+                        else -> Res.string.ce_new_project_hint
+                    }
+                    Text(stringResource(hint), Modifier.testTag("$prefix-hint").semantics { liveRegion = LiveRegionMode.Polite })
+                    CEButton(stringResource(if (opening) Res.string.ce_save_then_open else Res.string.ce_save_then_new),
+                        { choose(true) }, Modifier.fillMaxWidth(), enabled = enabled, primary = true, tag = "$prefix-save")
+                    CEButton(stringResource(if (opening) Res.string.ce_open_without_save else Res.string.ce_new_without_save),
+                        { choose(false) }, Modifier.fillMaxWidth(), enabled = enabled, tag = "$prefix-discard")
+                }
+                CEButton(stringResource(if (saving) Res.string.ce_switch_stay else Res.string.ce_cancel), { onAction(cancel) },
+                    Modifier.fillMaxWidth().focusRequester(focus), tag = "$prefix-cancel")
+            }
+        }
+        LaunchedEffect(revision) { focus.requestFocus() }
     }
 }
 
@@ -749,10 +804,11 @@ import kotlin.math.roundToLong
     diagnostics: (() -> ContinuousDiagnostics?)?) {
     @Composable fun SaveCard(audio: Boolean, modifier: Modifier) {
         val foreground = if (audio) CEColor.Cream else CEColor.Ink
+        val detail = if (audio) CEColor.Tan else CEColor.Ink
         Column(modifier.clip(RoundedCornerShape(8.dp)).background(if (audio) CEColor.Ink else CEColor.Tan)
             .border(1.dp, CEColor.Border, RoundedCornerShape(8.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Text(stringResource(if (audio) Res.string.ce_save_audio else Res.string.ce_save_edit), fontSize = 21.sp, fontWeight = FontWeight.Bold, color = foreground)
-            Text(stringResource(if (audio) Res.string.ce_save_audio_hint else Res.string.ce_save_edit_hint), fontSize = 14.sp, color = if (audio) CEColor.Tan else CEColor.Border)
+            Text(stringResource(if (audio) Res.string.ce_save_audio_hint else Res.string.ce_save_edit_hint), fontSize = 14.sp, color = detail)
             if (audio) {
                 com.choplab.ui.mixer.CEExportOptions(state, onAction)
                 if (state.unavailable[ContinuousCapability.EXPORT_WAV] == ContinuousUnavailable.NO_SONG)
@@ -762,7 +818,7 @@ import kotlin.math.roundToLong
                 if (audio) ContinuousEditorAction.ExportWav else ContinuousEditorAction.SaveProject,
                 state, if (audio) ContinuousCapability.EXPORT_WAV else ContinuousCapability.SAVE_PROJECT,
                 onAction, Modifier.fillMaxWidth(), primary = true, tag = if (audio) "ce-export" else "ce-save")
-            Text(stringResource(if (audio) Res.string.ce_wav_format else Res.string.ce_project_format), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = if (audio) CEColor.Tan else CEColor.Border)
+            Text(stringResource(if (audio) Res.string.ce_wav_format else Res.string.ce_project_format), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = detail)
             if (audio) {
                 Text(stringResource(Res.string.ce_export_monitor_hint), fontSize = 13.sp, color = CEColor.Tan)
                 Text(stringResource(Res.string.mixer_stem_point), fontSize = 14.sp, color = CEColor.Tan)
@@ -778,8 +834,13 @@ import kotlin.math.roundToLong
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Text(stringResource(Res.string.ce_save_heading), fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text(stringResource(Res.string.ce_save_summary, state.clips.size, state.tracks.size, ceTime(state.timelineDurationFrames)), fontSize = 14.sp)
-        Text(stringResource(Res.string.ce_save_hint), fontSize = 14.sp, color = CEColor.Border)
+        // The empty song has a one-second editing clock. It is not one second of exportable audio.
+        val frames = if (state.clips.isEmpty()) 0L else state.timelineDurationFrames
+        val duration = ceTime(frames, precise = frames in 1 until CONTINUOUS_TIMELINE_RATE.toLong())
+        Text(stringResource(Res.string.ce_save_summary, state.clips.size, state.tracks.size, duration),
+            Modifier.testTag("ce-save-summary"), fontSize = 14.sp)
+        Text(stringResource(if (state.clips.isEmpty()) Res.string.ce_save_empty_hint else Res.string.ce_save_hint),
+            Modifier.testTag("ce-save-hint"), fontSize = 14.sp, color = CEColor.Border)
         state.exportJobId?.let { job ->
             CEButton(stringResource(Res.string.ce_cancel_export), { onAction(ContinuousEditorAction.CancelExport(job)) },
                 Modifier.fillMaxWidth(), tag = "ce-cancel-export")
@@ -870,9 +931,16 @@ import kotlin.math.roundToLong
             if (state.songPlaying) ContinuousEditorAction.PauseSong else ContinuousEditorAction.PlaySong,
             state, ContinuousCapability.SONG_PLAYBACK, onAction, primary = true, tag = "ce-song-play")
         if (stretch) CEActionButton(stringResource(Res.string.ce_stop), ContinuousEditorAction.StopSong, state, ContinuousCapability.SONG_PLAYBACK, onAction, dark = true, tag = "ce-song-stop")
-        Text("${ceTime(live.songFrame)} / ${ceTime(state.timelineDurationFrames)}", color = CEColor.Cream, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+        // The empty seek grid reserves an editing span. It is not part of the song.
+        val hasDuration = state.clips.isNotEmpty() || state.recordingVoice || state.recordingHits
+        val shortSong = hasDuration && state.timelineDurationFrames < CONTINUOUS_TIMELINE_RATE
+        val position = ceTime(live.songFrame, precise = shortSong)
+        val clock = if (hasDuration) "$position / ${ceTime(state.timelineDurationFrames, precise = shortSong)}" else position
+        Text(clock, color = CEColor.Cream, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
         val seekLabel = stringResource(Res.string.ce_a11y_song_position)
-        val seekState = "${ceTime(live.songFrame, precise = true)} / ${ceTime(state.timelineDurationFrames, precise = true)}"
+        val precisePosition = ceTime(live.songFrame, precise = true)
+        val seekState = if (hasDuration) "$precisePosition / ${ceTime(state.timelineDurationFrames, precise = true)}"
+            else stringResource(Res.string.ce_position, precisePosition)
         Slider((live.songFrame.toFloat() / state.timelineDurationFrames).coerceIn(0f, 1f), { onAction(ContinuousEditorAction.SeekSong((it * state.timelineDurationFrames).roundToLong())) },
             (if (stretch) Modifier.weight(1f) else Modifier.width(220.dp)).heightIn(min = 48.dp).testTag("ce-song-seek")
                 .semantics { contentDescription = seekLabel; stateDescription = seekState }, enabled = state.permits(ContinuousCapability.SONG_SEEK),
@@ -905,7 +973,7 @@ private val CE_SWINGS = listOf(500, 540, 580, 620, 660, 710)
         else stringResource(Res.string.ce_tempo_swing, ceTempoText(state.milliBpm), state.swingPermille / 10),
         { value = ceTempoText(state.milliBpm); swing = state.swingPermille; taps = emptyList(); open = true }, modifier,
         enabled = state.permits(ContinuousCapability.TEMPO), dark = true, reason = CEReason(state, ContinuousCapability.TEMPO), tag = "ce-tempo")
-    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text(stringResource(Res.string.ce_bpm)) },
+    if (open) CEAlertDialog(protectsEdits = true, onDismissRequest = { open = false }, title = { Text(stringResource(Res.string.ce_bpm)) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(Res.string.ce_tempo_hint))
             OutlinedTextField(value, { value = it }, Modifier.testTag("ce-tempo-value"), singleLine = true)
@@ -953,6 +1021,7 @@ private val CE_SWINGS = listOf(500, 540, 580, 620, 660, 710)
         ContinuousStatus.IMPORT_FAILED -> Res.string.ce_import_failed
         ContinuousStatus.OPEN_FAILED -> Res.string.ce_open_failed
         ContinuousStatus.SAVE_FAILED -> Res.string.ce_save_failed
+        ContinuousStatus.SAVE_CONFLICT -> Res.string.ce_save_conflict
         ContinuousStatus.EXPORT_FAILED -> Res.string.ce_export_failed
         ContinuousStatus.BUSY -> Res.string.ce_busy
         ContinuousStatus.SOURCE_STOP_FAILED -> Res.string.ce_source_stop_failed

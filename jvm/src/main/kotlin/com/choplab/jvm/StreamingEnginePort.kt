@@ -51,9 +51,11 @@ enum class DriverFault { NONE, NO_OUTPUT, WRITE_FAILED, ACK_TIMEOUT, ACK_CANCELL
  * output was first wanted or wanted back after a release. A failed attempt to reopen output already lost to a fault
  * is not a new loss. A watcher of the conflated status flow can miss a short reopening between two identical
  * failures; the count still tells it how many losses happened.
+ * [connectionId] changes on each successful attachment, including a fault-free return with the same encoding.
+ * It is zero while detached. A slow collector must still observe the final attachment.
  */
 data class DriverStatus(val phase: DriverPhase, val encoding: SinkEncoding? = null, val fault: DriverFault = DriverFault.NONE,
-                        val faults: Long = 0)
+                        val faults: Long = 0, val connectionId: Long = 0)
 data class DriverReceipt(
     val orderId: Long, val requestedFrame: Long, val appliedFrame: Long, val appliedLate: Boolean,
     val acknowledged: Boolean, val eventLosses: Long,
@@ -102,7 +104,12 @@ open class StreamingEnginePort(
     private val blockFrames: Int = 256,
     private val acknowledgementMillis: Long = 1_000,
 ) : EnginePort, AutoCloseable {
-    private data class EngineView(val engine: EngineCore, val offset: Long) { val identity = Any() }
+    private class EngineView(val engine: EngineCore, val offset: Long) {
+        val identity = Any()
+        // Captured before the owner can render. A replacement engine starts with
+        // the last accepted monitor levels, including mute, and no active voices.
+        val initial = EngineSnapshot().also { check(engine.readout.copyInto(it)) }
+    }
     /** Reader-local buffers never keep the replaced engine or its PCM alive. */
     private class TransportReadout {
         var identity: Any? = null
@@ -133,10 +140,7 @@ open class StreamingEnginePort(
     private val statusValue = MutableStateFlow(DriverStatus(DriverPhase.STARTING))
     val status: StateFlow<DriverStatus> = statusValue.asStateFlow()
     @Volatile private var closed = false
-    /** Host lifecycle: false while the editor is hidden and should hold no output device. */
-    @Volatile private var outputWanted = true
-    /** Set by a device failure; output stays closed until [reattach], so a broken device is never retried in a loop. */
-    private val faultLatched = AtomicBoolean(false)
+    private val outputLifecycle = OutputLifecycle()
     @Volatile private var requestedMonitorGain = 1f
     @Volatile private var engineView: EngineView? = null
     @Volatile private var acknowledgedReadout: AcknowledgedReadout? = null
@@ -165,7 +169,7 @@ open class StreamingEnginePort(
         val session = outputSession
         val device = attachedSink ?: return null
         return if (!closed && statusValue.value.phase == DriverPhase.ATTACHED &&
-            session === outputSession && device === attachedSink) session else null
+            session === outputSession && device === attachedSink && session === outputLifecycle.requested) session else null
     }
     @Volatile private var writtenFrame = -1L
     @Volatile private var completedCueBeforeReset = -1L
@@ -191,12 +195,12 @@ open class StreamingEnginePort(
      * closed. The outcome arrives in [status]: ATTACHED, or EDITING_ONLY with NO_OUTPUT while the device is
      * still unavailable.
      */
-    fun reattach(): Boolean {
-        if (closed) return false
-        val releasing = !outputWanted
-        outputWanted = true
-        if (!releasing && statusValue.value.phase != DriverPhase.EDITING_ONLY) return false
-        faultLatched.set(false)
+    fun reattach(): Boolean = requestOutput(onlyAfterFault = false)
+
+    internal fun retryLostOutput(): Boolean = requestOutput(onlyAfterFault = true)
+
+    private fun requestOutput(onlyAfterFault: Boolean): Boolean {
+        if (closed || !outputLifecycle.reattach(onlyAfterFault)) return false
         LockSupport.unpark(owner)
         return true
     }
@@ -207,7 +211,7 @@ open class StreamingEnginePort(
      */
     fun releaseOutput(): Boolean {
         if (closed) return false
-        outputWanted = false
+        outputLifecycle.release()
         LockSupport.unpark(owner)
         return true
     }
@@ -285,9 +289,9 @@ open class StreamingEnginePort(
         }
     }
 
-    override fun snapshot(): TransportState {
+    /** For UI/control reads only. Neither a failed copy nor a previous output may supply a field. */
+    private fun completedReadout(current: EngineView? = engineView): EngineSnapshot {
         val local = transportSnapshots.get()
-        val current = engineView
         if (local.identity !== current?.identity) {
             local.identity = current?.identity
             local.completed = EngineSnapshot()
@@ -295,18 +299,23 @@ open class StreamingEnginePort(
         // A bounded live read may collide with the next render publication. Its target can then be stale or
         // partially copied, including a missing count-in cue immediately after APPLIED. Use the completed
         // acknowledgement from this engine instead; never retry/spin on the audio owner or borrow a lost route's cue.
-        val snapshot = if (current?.engine?.readout?.copyInto(local.candidate) == true) {
+        return if (current?.engine?.readout?.copyInto(local.candidate) == true) {
             val previous = local.completed
             local.completed = local.candidate
             local.candidate = previous
             local.completed
         } else {
-            val acknowledged = acknowledgedReadout?.takeIf { it.generation === current }?.snapshot
+            val acknowledged = acknowledgedReadout?.takeIf { it.generation === current }?.snapshot ?: current?.initial
             // The clock may have progressed far beyond the last command: keep a newer coherent read.
             if (acknowledged != null && acknowledged.frame >= local.completed.frame) acknowledged else local.completed
         }
+    }
+
+    override fun snapshot(): TransportState {
+        val current = engineView
+        val snapshot = completedReadout(current)
         return TransportState(snapshot.frame + (current?.offset ?: 0), snapshot.sequencePlaying, snapshot.programRevision,
-            snapshot.activeVoices, snapshot.eventOverflows, statusValue.value.phase == DriverPhase.ATTACHED,
+            snapshot.activeVoices, snapshot.eventOverflows, sourceOutputSession() != null,
             sequenceFrame = snapshot.sequenceFrame, sequencePaused = snapshot.sequencePaused, scratchFrame = snapshot.scratchFrame,
             metronomeEnabled = snapshot.metronomeEnabled, countInBeatsRemaining = snapshot.countInBeatsRemaining,
             recordingStartFrame = if (snapshot.recordingStartFrame < 0) -1 else snapshot.recordingStartFrame + (current?.offset ?: 0),
@@ -325,12 +334,12 @@ open class StreamingEnginePort(
         repeat(3) {
             val generation = engineView
             val device = attachedSink ?: return null
-            if (statusValue.value.phase != DriverPhase.ATTACHED) return null
+            val session = sourceOutputSession() ?: return null
             val written = writtenFrame
             if (written < 0) return null
             val now = System.nanoTime()
             val pending = try { device.pendingFrames().coerceIn(0L, 48_000L) } catch (_: Exception) { return null }
-            if (generation === engineView && device === attachedSink && written == writtenFrame) {
+            if (generation === engineView && device === attachedSink && written == writtenFrame && session === sourceOutputSession()) {
                 val remaining = engineFrame - written + pending + MasterLimiter.LOOKAHEAD_FRAMES
                 if (remaining !in -48_000L..720_000L) return null
                 return now + remaining * 1_000_000_000L / EngineFormat.SAMPLE_RATE
@@ -382,8 +391,7 @@ open class StreamingEnginePort(
     private fun liveChopRoute(): LiveChopRoute? {
         val current = engineView ?: return null
         val device = attachedSink ?: return null
-        val session = outputSession
-        if (statusValue.value.phase != DriverPhase.ATTACHED) return null
+        val session = sourceOutputSession() ?: return null
         return try {
             val epoch = device.timingEpoch()
             val rate = device.timingSampleRate()
@@ -394,7 +402,7 @@ open class StreamingEnginePort(
             if (current !== engineView || device !== attachedSink || session !== outputSession ||
                 epoch != device.timingEpoch() || buffer != device.bufferFrames().takeIf { it > 0 } ||
                 rate != device.timingSampleRate() || channels != device.timingChannels() || encoding != device.encoding ||
-                statusValue.value.phase != DriverPhase.ATTACHED) null
+                session !== sourceOutputSession()) null
             else LiveChopRoute(session, current.identity, epoch, rate, channels, encoding == SinkEncoding.FLOAT32, buffer, blockFrames)
         } catch (_: Exception) {
             null
@@ -406,7 +414,7 @@ open class StreamingEnginePort(
     /** Output health for a diagnostics readout; allocates, and asks the device, on the caller's thread only. */
     fun health(): OutputHealth {
         val status = statusValue.value
-        val device = attachedSink.takeIf { status.phase == DriverPhase.ATTACHED }
+        val device = attachedSink.takeIf { sourceOutputSession() != null }
         fun <T> ask(question: AudioSink.() -> T): T? = try { device?.question() } catch (_: Exception) { null }
         val window = minOf(renderedBlocks, RENDER_WINDOW.toLong()).toInt()
         val times = renderNanos.copyOf(window).also { it.sort() }
@@ -421,9 +429,7 @@ open class StreamingEnginePort(
 
     /** Audio-clock readout; callers use it only in a small display subtree. */
     fun playback(): DriverPlayback {
-        val snapshot = snapshots.get()
-        val current = engineView
-        current?.engine?.readout?.copyInto(snapshot)
+        val snapshot = completedReadout()
         val ticks = snapshot.tickNumerator.toDouble() / SequenceClock.UNITS_PER_TICK
         val length = confirmedProgram.pattern?.lengthTicks ?: 1
         val arrangement = confirmedProgram.arrangement
@@ -434,37 +440,32 @@ open class StreamingEnginePort(
     }
 
     fun originalPlayback(): OriginalPlayback {
-        val snapshot = snapshots.get()
-        engineView?.engine?.readout?.copyInto(snapshot)
+        val snapshot = completedReadout()
         return OriginalPlayback(snapshot.originalLoaded, snapshot.originalPlaying, snapshot.originalSourceFrame, snapshot.originalMonitorGain)
     }
     /** Coherent SOURCE completion evidence only; no fallback to a fresh, stale or partially copied snapshot. */
     fun originalPlaybackProbe(): OriginalPlaybackProbe {
         val current = engineView ?: return OriginalPlaybackProbe.Unavailable
-        val session = outputSession
-        if (statusValue.value.phase != DriverPhase.ATTACHED) return OriginalPlaybackProbe.Unavailable
+        val session = sourceOutputSession() ?: return OriginalPlaybackProbe.Unavailable
         val snapshot = snapshots.get()
         val copied = current.engine.readout.copyInto(snapshot)
-        if (current !== engineView || session !== outputSession || statusValue.value.phase != DriverPhase.ATTACHED)
+        if (current !== engineView || session !== sourceOutputSession())
             return OriginalPlaybackProbe.Unavailable
         if (!copied) return OriginalPlaybackProbe.Contended
         return OriginalPlaybackProbe.Ready(OriginalPlayback(snapshot.originalLoaded, snapshot.originalPlaying,
             snapshot.originalSourceFrame, snapshot.originalMonitorGain))
     }
     fun pcmPlayback(): PcmPlayback {
-        val snapshot = snapshots.get()
-        engineView?.engine?.readout?.copyInto(snapshot)
+        val snapshot = completedReadout()
         return PcmPlayback(snapshot.pcmReadStatus, snapshot.pcmUnderrunFrames, snapshot.pcmDroppedRequests)
     }
     fun handPlayback(): HandPlayback {
-        val snapshot = snapshots.get()
-        engineView?.engine?.readout?.copyInto(snapshot)
+        val snapshot = completedReadout()
         return HandPlayback(snapshot.handSourceFrame, snapshot.handMonitorGain)
     }
     /** UI/control-side allocation only; masks are coherently published by render. */
     fun playingPads(): Set<Int> {
-        val snapshot = snapshots.get()
-        engineView?.engine?.readout?.copyInto(snapshot)
+        val snapshot = completedReadout()
         return (0 until 128).filterTo(mutableSetOf()) { id ->
             val bits = if (id < 64) snapshot.playingPadsLow else snapshot.playingPadsHigh
             bits and (1L shl (id and 63)) != 0L
@@ -478,36 +479,40 @@ open class StreamingEnginePort(
         var sink: AudioSink? = null
         // Until a device is adopted the owner keeps acknowledging edits silently, as in EDITING_ONLY.
         var opening: java.util.concurrent.Future<AudioSink>? = null
-        fun startOpening() {
+        var openingSession: Any? = null
+        fun startOpening(request: Any) {
+            openingSession = request
             opening = opener.submit(java.util.concurrent.Callable { try { sinkFactory() } finally { LockSupport.unpark(self) } })
         }
         fun adoptOpened(pending: java.util.concurrent.Future<AudioSink>) {
             opening = null
+            val request = requireNotNull(openingSession)
+            openingSession = null
             val opened = try { pending.get() } catch (_: Exception) { null }
             when {
+                closed || request !== outputLifecycle.requested -> {
+                    try { opened?.close() } catch (_: Exception) { }
+                    if (statusValue.value.phase == DriverPhase.STARTING) statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, faults = faults)
+                }
                 opened == null -> {
                     val retrying = statusValue.value.let { it.phase == DriverPhase.EDITING_ONLY && it.fault != DriverFault.NONE }
-                    faultLatched.set(true)
+                    outputLifecycle.fail(request)
                     statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, fault = DriverFault.NO_OUTPUT, faults = if (retrying) faults else ++faults)
-                }
-                !outputWanted || closed || faultLatched.get() -> {
-                    // Hidden while it opened, or a fault meanwhile that waits for reattach: hand the device straight back.
-                    try { opened.close() } catch (_: Exception) { }
-                    if (statusValue.value.phase == DriverPhase.STARTING) statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, faults = faults)
                 }
                 else -> {
                     sink = opened
                     // Block times describe this device only.
                     renderedBlocks = 0
                     routeGeneration++
-                    outputSession = Any()
+                    outputSession = request
                     attachedSink = opened
                     writtenFrame = requireNotNull(engineView).offset + activeEngine.frame
-                    statusValue.value = DriverStatus(DriverPhase.ATTACHED, opened.encoding, faults = faults)
+                    statusValue.value = DriverStatus(DriverPhase.ATTACHED, opened.encoding, faults = faults, connectionId = routeGeneration)
                 }
             }
         }
-        startOpening()
+        outputLifecycle.requested?.let { startOpening(it) }
+            ?: run { statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY) }
         val floats = FloatArray(blockFrames * 2)
         val bytes = ByteArray(blockFrames * 2 * 4)
         val quantizer = PcmQuantizer(0x43484f50, bits = 16, dither = true)
@@ -527,6 +532,7 @@ open class StreamingEnginePort(
             request.dropped = dropped; request.releasePcm(); request.answer.complete(accepted)
         }
         fun resetToEditingOnly(fault: DriverFault) {
+            if (fault != DriverFault.NONE) outputLifecycle.fail(if (sink != null) outputSession else openingSession)
             writtenFrame = -1
             if (activeEngine.recordingStartedFrame >= 0) completedCueBeforeReset =
                 requireNotNull(engineView).offset + activeEngine.recordingStartedFrame
@@ -544,8 +550,6 @@ open class StreamingEnginePort(
             acknowledgedReadout = null
             previousLosses = 0
             sequenceStart = 0; stoppedElapsedFrames = 0
-            // A failure needs a fresh reattach request; a lifecycle release (NONE) reopens when wanted again.
-            if (fault != DriverFault.NONE) faultLatched.set(true)
             // Published after the rebuild: a caller reacting to EDITING_ONLY must already target the new
             // engine, or its first edit is bound to the discarded one and refused. Published before the
             // refusals below, so a caller told "false" already sees why.
@@ -557,8 +561,8 @@ open class StreamingEnginePort(
             while (!closed) {
                 ownerLoops++
                 opening?.let { pending -> if (pending.isDone) adoptOpened(pending) }
-                if (sink != null && !outputWanted) resetToEditingOnly(DriverFault.NONE)
-                if (sink == null && opening == null && outputWanted && !faultLatched.get()) startOpening()
+                if (sink != null && outputSession !== outputLifecycle.requested) resetToEditingOnly(DriverFault.NONE)
+                if (sink == null && opening == null) outputLifecycle.requested?.let { startOpening(it) }
                 var work = false
                 inFlight.firstOrNull { it?.cancelled == true }?.let { resetToEditingOnly(it.cancelFault) }
                 while (true) {
@@ -654,7 +658,7 @@ open class StreamingEnginePort(
                 var offset = 0
                 var lastProgress = System.nanoTime()
                 try {
-                    while (offset < byteCount && !closed) {
+                    while (offset < byteCount && !closed && outputSession === outputLifecycle.requested) {
                         val written = output.write(bytes, offset, byteCount - offset)
                         require(written in 0..(byteCount - offset) && written % (2 * output.encoding.bytesPerSample) == 0)
                         if (written > 0) {
@@ -671,7 +675,9 @@ open class StreamingEnginePort(
                         }
                     }
                     if (offset == byteCount) writtenFrame = requireNotNull(engineView).offset + activeEngine.frame
-                } catch (_: Exception) { resetToEditingOnly(DriverFault.WRITE_FAILED) }
+                } catch (_: Exception) {
+                    resetToEditingOnly(if (outputSession === outputLifecycle.requested) DriverFault.WRITE_FAILED else DriverFault.NONE)
+                }
             }
         } catch (_: Exception) {
             statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, fault = DriverFault.WRITE_FAILED, faults = ++faults)

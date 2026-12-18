@@ -8,8 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.choplab.ui.CEDialog
 import com.choplab.core.analysis.*
 import com.choplab.ui.CEButton
 import com.choplab.ui.resources.*
@@ -21,7 +20,7 @@ import org.jetbrains.compose.resources.stringResource
     val scope = rememberCoroutineScope()
     fun dispatch(action: SourceAnalysisAction) { scope.launch { controller.dispatch(action) } }
     val canClose = state.phase != SourceAnalysisPhase.APPLYING
-    Dialog(onDismissRequest = { if (canClose) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog(onDismissRequest = { if (canClose) close() }) {
         Surface(Modifier.widthIn(max = 760.dp).fillMaxWidth(.96f).fillMaxHeight(.94f).testTag("source-analysis-dialog")) {
             Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

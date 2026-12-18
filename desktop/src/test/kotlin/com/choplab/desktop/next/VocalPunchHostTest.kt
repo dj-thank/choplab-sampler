@@ -30,13 +30,16 @@ class VocalPunchHostTest {
         try { for (locale in listOf(Locale.JAPANESE, Locale.ENGLISH)) for ((width, height, font) in listOf(Triple(1440,838,1f), Triple(390,844,2f))) {
             Locale.setDefault(locale)
             val f = Fixture()
-            val scene = ImageComposeScene(width, height, density = Density(1f, font), coroutineContext = coroutineContext) {
-                val state by f.presenter.state.collectAsState()
-                val punch by f.presenter.vocalPunch.collectAsState()
-                val takes by f.presenter.vocalTakes.collectAsState()
-                ContinuousEditor(state, f.presenter::onAction, f.presenter::readout, vocalPunch = punch, vocalTakes = takes)
-            }
-            try {
+            withEditorScene(
+                width, height, Density(1f, font),
+                cleanup = { f.close() },
+                content = {
+                    val state by f.presenter.state.collectAsState()
+                    val punch by f.presenter.vocalPunch.collectAsState()
+                    val takes by f.presenter.vocalTakes.collectAsState()
+                    ContinuousEditor(state, f.presenter::onAction, f.presenter::readout, vocalPunch = punch, vocalTakes = takes)
+                },
+            ) { scene ->
                 f.ready(); scene.settle(); scene.pointer("ce-nav-BEAT"); scene.pointer("ce-lyrics-open"); scene.pointer("ce-vocal-punch-open"); scene.awaitOwners(2)
                 scene.setText("punch-start", "0.25"); scene.setText("punch-end", "0.75")
                 repeat(3) { scene.pointer("punch-preroll") }; repeat(2) { scene.pointer("punch-countin") }
@@ -92,7 +95,7 @@ class VocalPunchHostTest {
                     assertEquals(applied.project, restored.studio.document.value.project)
                     originals.forEach { (asset, bytes) -> assertContentEquals(bytes, restored.assets.read(asset)) }
                 } finally { restored.shutdown() }
-            } finally { scene.close(); f.close() }
+            }
         } } finally { Locale.setDefault(savedLocale) }
     }
 

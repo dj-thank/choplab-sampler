@@ -23,7 +23,135 @@ import javax.imageio.ImageIO
 import kotlin.test.*
 
 class AccessibilityFollowupTest {
-    @Test fun keyboardAndNamedTrackActionsPreserveAnOffGridStart() = runBlocking<Unit> {
+    @Test fun freshProjectHasLocalizedBanksAndEmptyPadsWithoutMaskingCustomNames() = runSceneTest {
+        // Use persisted defaults. The screenshot fixture uses blank names, while real projects use A, B, PAD 1, etc.
+        val project = Project()
+        val banks = project.banks.map { ContinuousBank(it.id, it.name, it.color, it.role) }
+        val pads = project.pads.map { ContinuousPad(it.id, it.name) }
+        val previous = Locale.getDefault()
+        try {
+            for (locale in listOf(Locale.JAPAN, Locale.US)) {
+                Locale.setDefault(locale)
+                val ja = locale == Locale.JAPAN
+                val melody = if (ja) "メロディ" else "Melody"
+                val drums = if (ja) "ドラム" else "Drums"
+                val empty = if (ja) "空" else "Empty"
+                var state by mutableStateOf(ContinuousEditorState(banks = banks, pads = pads))
+                val scene = ImageComposeScene(1200, 810, Density(1f), coroutineContext = coroutineContext) {
+                    CETheme { Column { CEBanks(state, {}); CEPads(state, {}, maximumSide = 144.dp) } }
+                }
+                fun label(tag: String) = scene.node(tag).config[SemanticsProperties.ContentDescription].single()
+                fun text() = scene.nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+                try {
+                    scene.settle()
+                    assertTrue("A $melody" in text() && "B $drums" in text())
+                    assertEquals(16, text().count { it == empty })
+                    assertFalse(text().any { it == "E E" || it == "H H" })
+                    assertContains(label("ce-bank-0"), melody)
+                    assertContains(label("ce-pad-0"), melody)
+                    assertContains(label("ce-pad-0"), empty)
+                    state = state.copy(selectedBank = 1, selectedPadId = 16)
+                    scene.settle()
+                    assertContains(label("ce-pad-16"), drums)
+                    assertContains(label("ce-pad-16"), empty)
+                    state = state.copy(
+                        banks = banks.map { if (it.id == 1) it.copy(name = "Bass", role = "Low") else it },
+                        pads = pads.map { when (it.id) {
+                            16 -> it.copy(kind = ContinuousPadKind.SAMPLE)
+                            17 -> it.copy(name = "Hold")
+                            else -> it
+                        } })
+                    scene.settle()
+                    assertTrue("B Bass" in text() && "PAD 17" in text() && "Hold" in text())
+                    assertContains(label("ce-pad-16"), "Bass")
+                    assertContains(label("ce-pad-16"), "Low")
+                    assertContains(label("ce-pad-16"), "PAD 17")
+                    assertFalse(label("ce-pad-16").contains(empty))
+                    assertContains(label("ce-pad-17"), "Hold")
+                    assertContains(label("ce-pad-17"), empty)
+                } finally { scene.close() }
+            }
+        } finally { Locale.setDefault(previous) }
+    }
+
+    @Test fun saveDistinguishesAnEmptyArrangementFromOneShortDrumHit() = runSceneTest {
+        val previous = Locale.getDefault()
+        try {
+            for (locale in listOf(Locale.JAPAN, Locale.US)) {
+                Locale.setDefault(locale)
+                val drum = ContinuousEditorFixture.state(ContinuousStage.SAVE).clips.first().copy(
+                    timelineStartFrame = 0, timelineDurationFrames = 14_400)
+                var state by mutableStateOf(ContinuousEditorState(stage = ContinuousStage.SAVE,
+                    timelineDurationFrames = 48_000, capabilities = setOf(ContinuousCapability.SAVE_PROJECT),
+                    unavailable = mapOf(ContinuousCapability.EXPORT_WAV to ContinuousUnavailable.NO_SONG)))
+                val scene = ImageComposeScene(1440, 1024, Density(1f), coroutineContext = coroutineContext) {
+                    ContinuousEditor(state, {})
+                }
+                fun text(tag: String) = scene.node(tag).config[SemanticsProperties.Text].single().text
+                try {
+                    scene.settle()
+                    assertTrue(text("ce-save-summary").endsWith("0:00"))
+                    fun seekState() = scene.node("ce-song-seek").config[SemanticsProperties.StateDescription]
+                    assertEquals(if (locale == Locale.JAPAN) "位置 0:00.00" else "Position 0:00.00", seekState())
+                    state = state.copy(recordingHits = true)
+                    scene.settle()
+                    assertEquals("0:00.00 / 0:01.00", seekState())
+                    state = state.copy(recordingHits = false)
+                    scene.settle()
+                    assertContains(text("ce-save-hint"), if (locale == Locale.JAPAN) "曲に置く" else "Place in song")
+                    assertTrue(scene.node("ce-export").config.contains(SemanticsProperties.Disabled))
+                    assertFalse(scene.node("ce-save").config.contains(SemanticsProperties.Disabled))
+                    state = state.copy(clips = listOf(drum), timelineDurationFrames = drum.timelineDurationFrames,
+                        capabilities = state.capabilities + ContinuousCapability.EXPORT_WAV, unavailable = emptyMap())
+                    scene.settle()
+                    assertTrue(text("ce-save-summary").endsWith("0:00.30"))
+                    assertEquals("0:00.00 / 0:00.30", seekState())
+                    assertFalse(scene.node("ce-export").config.contains(SemanticsProperties.Disabled))
+                    assertTrue(scene.nodes().none { it.config.getOrNull(SemanticsProperties.TestTag) == "ce-export-no-song" })
+                } finally { scene.close() }
+            }
+        } finally { Locale.setDefault(previous) }
+    }
+
+    @Test fun chopSettingsTargetTheChosenPadAndStayOutOfLiveCapture() = runSceneTest {
+        val previous = Locale.getDefault()
+        try {
+            for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(
+                Triple(1440, 1024, 1f), Triple(390, 844, 2f)
+            )) {
+                Locale.setDefault(locale)
+                var state by mutableStateOf(ContinuousEditorFixture.state(ContinuousStage.CHOP))
+                val actions = mutableListOf<ContinuousEditorAction>()
+                val scene = ImageComposeScene(width, height, Density(1f, font), coroutineContext = coroutineContext) {
+                    ContinuousEditor(state, { action ->
+                        actions += action
+                        when (action) {
+                            ContinuousEditorAction.OpenPadPlay -> state = state.copy(padPlayOpen = true)
+                            ContinuousEditorAction.ClosePadPlay -> state = state.copy(padPlayOpen = false)
+                            else -> Unit
+                        }
+                    }, ContinuousEditorFixture::readout)
+                }
+                try {
+                    scene.settle()
+                    scene.invoke("ce-chop-pad-settings")
+                    scene.node("ce-pad-play-panel")
+                    scene.invoke("ce-trim-start-later-1")
+                    assertEquals(ContinuousEditorAction.NudgePadBoundary(2, end = false, milliseconds = 1), actions.last())
+                    scene.invoke("ce-pad-play-close")
+                    state = state.copy(selectedPadId = 5, capabilities = state.capabilities - ContinuousCapability.PAD_PLAY,
+                        unavailable = mapOf(ContinuousCapability.PAD_PLAY to ContinuousUnavailable.EMPTY_PAD))
+                    scene.settle()
+                    assertTrue(scene.node("ce-chop-pad-settings").config.contains(SemanticsProperties.Disabled))
+                    state = state.copy(liveChopping = true)
+                    scene.settle()
+                    assertTrue(scene.nodes().none { it.config.getOrNull(SemanticsProperties.TestTag) == "ce-chop-pad-settings" })
+                } finally { scene.close() }
+            }
+        } finally { Locale.setDefault(previous) }
+    }
+
+    @Test fun keyboardAndNamedTrackActionsPreserveAnOffGridStart() = runSceneTest {
         val base = ContinuousEditorFixture.state()
         val clip = base.selectedClip!!.copy(timelineStartFrame = 288_001)
         val state = base.copy(clips = listOf(clip))
@@ -48,7 +176,7 @@ class AccessibilityFollowupTest {
         } finally { scene.close() }
     }
 
-    @Test fun dividerFollowsWindowWidthAndKeepsThePreferredSplitUntilEdited() = runBlocking<Unit> {
+    @Test fun dividerFollowsWindowWidthAndKeepsThePreferredSplitUntilEdited() = runSceneTest {
         val width = mutableStateOf(1800.dp)
         val state = mutableStateOf(ContinuousEditorFixture.state().copy(paneFraction = .8f))
         val actions = mutableListOf<ContinuousEditorAction>()
@@ -98,7 +226,7 @@ class AccessibilityFollowupTest {
         } finally { scene.close() }
     }
 
-    @Test fun focusedClipKeepsItsKeyboardActionsWhenAnEarlierClipDisappears() = runBlocking<Unit> {
+    @Test fun focusedClipKeepsItsKeyboardActionsWhenAnEarlierClipDisappears() = runSceneTest {
         val state = mutableStateOf(ContinuousEditorFixture.state())
         val actions = mutableListOf<ContinuousEditorAction>()
         val scene = ImageComposeScene(1440, 1024, Density(1f), coroutineContext = coroutineContext) {
@@ -119,7 +247,7 @@ class AccessibilityFollowupTest {
         } finally { scene.close() }
     }
 
-    @Test fun focusedClipAndDividerPaintVisibleRingsWithoutChangingSelection() = runBlocking<Unit> {
+    @Test fun focusedClipAndDividerPaintVisibleRingsWithoutChangingSelection() = runSceneTest {
         val state = ContinuousEditorFixture.state()
         val scene = ImageComposeScene(1440, 1024, Density(1f), coroutineContext = coroutineContext) {
             ContinuousEditor(state, {}, ContinuousEditorFixture::readout)
@@ -146,7 +274,7 @@ class AccessibilityFollowupTest {
         } finally { scene.close() }
     }
 
-    @Test fun choicesExposeSelectionWithoutMarkingPrimaryActionsSelected() = runBlocking<Unit> {
+    @Test fun choicesExposeSelectionWithoutMarkingPrimaryActionsSelected() = runSceneTest {
         val base = ContinuousEditorFixture.state()
         val scene = ImageComposeScene(390, 844, Density(1f), coroutineContext = coroutineContext) {
             ContinuousEditor(base, {}, ContinuousEditorFixture::readout)
@@ -160,7 +288,100 @@ class AccessibilityFollowupTest {
         } finally { scene.close() }
     }
 
-    @Test fun legalHighGainsStayMonotonicAndTheirLimitsDisableTheCorrectButton() = runBlocking<Unit> {
+    @Test fun adjustmentSignsStayDistinctWithLargeTextAndOnBothBackgrounds() = runSceneTest {
+        val actions = listOf("−" to "縮小", "+" to "拡大")
+        for (scale in listOf(1f, 2f)) {
+            val scene = ImageComposeScene(240, 160, Density(1f, scale), coroutineContext = coroutineContext) {
+                CETheme { Column {
+                    for (dark in listOf(false, true)) Row {
+                        for ((sign, name) in actions) {
+                            CEButton(sign, {}, Modifier.semantics { contentDescription = name },
+                                dark = dark, tag = "$name-$dark")
+                        }
+                    }
+                } }
+            }
+            try {
+                scene.settle()
+                val bytes = scene.render(System.nanoTime()).use { it.encodeToData()!!.use { it.bytes } }
+                val image = ImageIO.read(ByteArrayInputStream(bytes))
+                for (dark in listOf(false, true)) for ((sign, name) in actions) {
+                    val button = scene.node("$name-$dark")
+                    val bounds = button.boundsInWindow
+                    val context = "$name dark=$dark scale=$scale bounds=$bounds"
+                    assertTrue(bounds.height >= 48 && bounds.width >= 48, context)
+                    assertEquals(listOf(name), button.config[SemanticsProperties.ContentDescription], context)
+                    // A missing font glyph may still report the correct text. Check the actual strokes.
+                    fun painted(x: Int, y: Int): Boolean {
+                        val rgb = image.getRGB(bounds.center.x.toInt() + x, bounds.center.y.toInt() + y)
+                        val red = (rgb ushr 16) and 255
+                        return if (dark) red > 160 else red < 100
+                    }
+                    assertTrue((-6..5).all { painted(it, 0) }, context)
+                    for (y in listOf(-5, 4)) assertEquals(sign == "+", painted(0, y), context)
+                }
+            } finally { scene.close() }
+        }
+    }
+
+    @Test fun compactMonitoringKeepsTheGainVisibleBesidePlay() = runSceneTest {
+        val previous = Locale.getDefault()
+        try {
+            for (locale in listOf(Locale.JAPAN, Locale.US)) for (scale in listOf(1f, 2f)) {
+                Locale.setDefault(locale)
+                val scene = ImageComposeScene(390, 844, Density(1f, scale), coroutineContext = coroutineContext) {
+                    ContinuousEditor(ContinuousEditorFixture.state().copy(originalMonitorGain = .93f), {}, ContinuousEditorFixture::readout)
+                }
+                try {
+                    scene.settle()
+                    val slider = scene.node("ce-source-monitor")
+                    assertEquals("93%", slider.config[SemanticsProperties.StateDescription])
+                    val value = scene.nodes().single { node ->
+                        node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "93%" } == true
+                    }
+                    for (node in listOf(slider, value, scene.node("ce-original-play"))) {
+                        val bounds = node.boundsInWindow
+                        assertEquals(node.size.width.toFloat(), bounds.width, .5f, "$locale $scale $bounds")
+                        assertEquals(node.size.height.toFloat(), bounds.height, .5f, "$locale $scale $bounds")
+                    }
+                    assertTrue(slider.size.width >= 48 && slider.size.height >= 48)
+                } finally { scene.close() }
+            }
+        } finally { Locale.setDefault(previous) }
+    }
+
+    @Test fun wideOriginalPitchStopsAtEitherLimitAndReportsAnUnavailableSource() = runSceneTest {
+        val base = ContinuousEditorFixture.state(ContinuousStage.CAPTURE)
+        val state = mutableStateOf(base)
+        val actions = mutableListOf<ContinuousEditorAction>()
+        val scene = ImageComposeScene(1440, 1024, Density(1f), coroutineContext = coroutineContext) {
+            ContinuousEditor(state.value, actions::add, ContinuousEditorFixture::readout)
+        }
+        try {
+            for (pitch in listOf(-24f, 24f)) {
+                state.value = base.copy(original = requireNotNull(base.original).copy(pitchSemitones = pitch))
+                scene.settle()
+                val atLimit = if (pitch < 0) "down" else "up"
+                val allowed = if (pitch < 0) "up" else "down"
+                val button = scene.node("ce-source-pitch-$atLimit")
+                assertTrue(button.config.contains(SemanticsProperties.Disabled))
+                assertTrue(button.config[SemanticsProperties.StateDescription].contains(pitch.toInt().toString()))
+                scene.invoke("ce-source-pitch-$allowed")
+                assertEquals(ContinuousEditorAction.SetOriginalPitch(if (pitch < 0) -23f else 23f), actions.last())
+            }
+            state.value = base.copy(original = null, capabilities = base.capabilities - ContinuousCapability.ORIGINAL_PITCH,
+                unavailable = mapOf(ContinuousCapability.ORIGINAL_PITCH to ContinuousUnavailable.NO_SOURCE))
+            scene.settle()
+            for (tag in listOf("ce-source-pitch-down", "ce-source-pitch-up")) {
+                val node = scene.node(tag)
+                assertTrue(node.config.contains(SemanticsProperties.Disabled))
+                val reason = node.config[SemanticsProperties.StateDescription]
+                assertTrue(reason.isNotBlank() && '0' !in reason, reason)
+            }
+        } finally { scene.close() }
+    }
+
+    @Test fun legalHighGainsStayMonotonicAndTheirLimitsDisableTheCorrectButton() = runSceneTest {
         val state = ContinuousEditorFixture.state()
         val value = mutableStateOf(4f)
         val changes = mutableListOf<Float>()
@@ -174,18 +395,24 @@ class AccessibilityFollowupTest {
             it.children.any { child -> child.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == label } == true } }
         try {
             scene.settle()
+            assertEquals("400%", scene.node("gain").config[SemanticsProperties.StateDescription])
+            assertEquals("400%", sign("−").config[SemanticsProperties.StateDescription])
             assertEquals(4f, scene.node("gain").config[SemanticsProperties.ProgressBarRangeInfo].current)
             assertEquals(0f..8f, scene.node("gain").config[SemanticsProperties.ProgressBarRangeInfo].range)
             sign("+").config[SemanticsActions.OnClick].action!!.invoke(); scene.settle()
             assertEquals(4.05f, changes.single())
+            assertEquals("405%", scene.node("gain").config[SemanticsProperties.StateDescription])
             sign("−").config[SemanticsActions.OnClick].action!!.invoke(); scene.settle()
             assertEquals(4f, changes.last())
             value.value = 8f; scene.settle(); assertTrue(sign("+").config.contains(SemanticsProperties.Disabled))
+            assertEquals("800%", sign("+").config[SemanticsProperties.StateDescription])
+            assertEquals("800%", scene.node("gain").config[SemanticsProperties.StateDescription])
             value.value = 0f; scene.settle(); assertTrue(sign("−").config.contains(SemanticsProperties.Disabled))
+            assertEquals("0%", sign("−").config[SemanticsProperties.StateDescription])
         } finally { scene.close() }
     }
 
-    @Test fun chopEmergencyStopIsFullyVisibleWithoutScrollingInBothLanguagesAndOrientations() = runBlocking<Unit> {
+    @Test fun chopEmergencyStopIsFullyVisibleWithoutScrollingInBothLanguagesAndOrientations() = runSceneTest {
         val previous = Locale.getDefault()
         val asset = Asset("a".repeat(64), "wav", 100, 48_000, 2, 48_000, "source")
         val document = MutableStateFlow(DocumentState(Project(assets = frozenListOf(asset), source = Source(asset.hash, FrameRange(0, 48_000))), 7))

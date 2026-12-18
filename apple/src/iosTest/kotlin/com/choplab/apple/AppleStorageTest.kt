@@ -11,6 +11,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import com.choplab.engine.EngineCommand
+import com.choplab.engine.EngineCore
+import com.choplab.engine.EngineSnapshot
 import platform.posix.symlink
 import kotlin.test.*
 
@@ -258,6 +260,38 @@ class AppleStorageTest {
             }
             assertEquals(0L, host.pcm.memory.usedBytes)
         }
+    }
+
+    @Test fun reconnectDuringReadKeepsTheOriginalClockAndDoesNotBorrowTheNewRoute() {
+        val old = IosEnginePort.EngineView(EngineCore(), 48_000L)
+        val next = IosEnginePort.EngineView(EngineCore(), 144_000L)
+        try {
+            var current = old
+            val during = current.transport(read = { view ->
+                assertSame(old, view)
+                // A reconnect retires the 96,000 rendered frames just as the reader finishes.
+                current = next
+                EngineSnapshot().apply {
+                    frame = 96_000L
+                    sequenceFrame = 512L
+                    recordingStartFrame = 92_000L
+                    recordingStartedFrame = 92_001L
+                    recordingStartSequenceFrame = 32L
+                }
+            }, attached = { it === current })
+            assertEquals(144_000L, during.frame)
+            assertEquals(140_000L, during.recordingStartFrame)
+            assertEquals(140_001L, during.recordingStartedFrame)
+            assertEquals(512L, during.sequenceFrame)
+            assertEquals(32L, during.recordingStartSequenceFrame)
+            assertFalse(during.outputAttached)
+
+            val after = current.transport(read = { it.completed }, attached = { it === current })
+            assertEquals(during.frame, after.frame)
+            assertEquals(-1L, after.recordingStartFrame)
+            assertEquals(-1L, after.recordingStartedFrame)
+            assertTrue(after.outputAttached)
+        } finally { old.engine.close(); next.engine.close() }
     }
 
     @Test fun replacementStopDoesNotResetTheSilentEditor(): Unit = runBlocking {

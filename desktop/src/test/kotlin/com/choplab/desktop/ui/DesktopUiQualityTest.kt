@@ -26,12 +26,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
 /** Real Compose layout/semantics with synthetic state and a strict silent controller boundary. */
 class DesktopUiQualityTest {
-    @Test fun captureChopBeatAndFinishRenderWithoutNavigationStartingAudio() = runBlocking {
+    @Test fun captureChopBeatAndFinishRenderWithoutNavigationStartingAudio() = runSceneTest {
         withTimeout(40_000) {
             UiFixture(coroutineContext, 412, 820, 1f).use { fixture ->
                 fixture.settle()
@@ -47,7 +46,7 @@ class DesktopUiQualityTest {
         }
     }
 
-    @Test fun narrowLargeTextSaveActionsKeepTheirSizeAndRemainScrollable() = runBlocking {
+    @Test fun narrowLargeTextSaveActionsKeepTheirSizeAndRemainScrollable() = runSceneTest {
         withTimeout(40_000) {
             for (scale in listOf(1f, 1.3f, 2f)) {
                 UiFixture(coroutineContext, 320, 640, scale).use { fixture ->
@@ -72,7 +71,7 @@ class DesktopUiQualityTest {
         }
     }
 
-    @Test fun desktopControlsExposeParameterNamesAndCheckedStepState() = runBlocking {
+    @Test fun desktopControlsExposeParameterNamesAndCheckedStepState() = runSceneTest {
         withTimeout(40_000) {
             UiFixture(coroutineContext, 1280, 800, 1f).use { fixture ->
                 fixture.settle()
@@ -95,7 +94,7 @@ class DesktopUiQualityTest {
         }
     }
 
-    @Test fun freshAndLoadingScreensKeepTheirRealStateAndHeaderAction() = runBlocking {
+    @Test fun freshAndLoadingScreensKeepTheirRealStateAndHeaderAction() = runSceneTest {
         withTimeout(40_000) {
             UiFixture(coroutineContext, 360, 720, 1f, fresh = true).use { fixture ->
                 fixture.settle()

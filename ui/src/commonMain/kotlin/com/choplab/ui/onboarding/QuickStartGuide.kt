@@ -12,8 +12,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.choplab.ui.CEDialog
 import com.choplab.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -33,7 +32,7 @@ import org.jetbrains.compose.resources.stringResource
     val state by controller.state.collectAsState()
     if (!state.open) return
     val closeFocus = remember { FocusRequester() }
-    Dialog(onDismissRequest = controller::dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog(onDismissRequest = controller::dismiss) {
         Surface(Modifier.widthIn(max = 760.dp).fillMaxWidth(.96f).fillMaxHeight(.94f).testTag("next-quick-start")
             .onPreviewKeyEvent { event ->
                 if (event.key == Key.Escape && event.type == KeyEventType.KeyDown) { controller.dismiss(); true } else false

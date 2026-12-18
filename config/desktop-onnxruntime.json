@@ -20,5 +20,14 @@
     "entryCount": 72,
     "entriesSha256": "63db2fe37aa4f67a8854329c4a17f4cc1719159819d4b1880dcbc84d8b92c7e4",
     "format": "ZIP_STORED; sorted entries; 1980-01-01; Unix 0644"
+  },
+  "mac": {
+    "filename": "onnxruntime-1.30.0.jar",
+    "target": "osx-aarch64",
+    "bytes": 44560514,
+    "sha256": "ba79d02b3d957035b0420b061641f82f3306735411fcab80610d3a8466648ddc",
+    "entryCount": 71,
+    "entriesSha256": "b7524937a9eceb2c2676ffac0e980c57a9efcb8f2e1f94d99329f458413ffef5",
+    "format": "ZIP_STORED; sorted entries; 1980-01-01; Unix 0644"
   }
 }

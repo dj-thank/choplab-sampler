@@ -27,6 +27,8 @@ import javax.swing.Timer
 import javax.imageio.ImageIO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.jetbrains.skiko.MainUIDispatcher
 import kotlinx.coroutines.withTimeout
 
 /** Packaged Java entry: owned synthetic windows, zero audio/provider calls, isolated preference files. */
@@ -42,6 +44,7 @@ object NextDisplaySelfTest {
         val problems = AtomicReference<Throwable?>()
         val measured = AtomicInteger()
         val minimumFont = UIManager.getFont("Button.font").size2D * 2
+        @OptIn(androidx.compose.runtime.tooling.ComposeToolingApi::class)
         fun measure(dialog: JDialog, id: String) {
                     fun controls(component: Component): List<JButton> = (if (component is JButton) listOf(component) else emptyList()) +
                         (component as? Container)?.components.orEmpty().flatMap(::controls)
@@ -111,20 +114,22 @@ object NextDisplaySelfTest {
                     if (id < 4) ContinuousPadKind.SAMPLE else ContinuousPadKind.EMPTY, sourceEndFrame = if (id < 4) 48_000 else 0) },
                 capabilities = ContinuousCapability.entries.toSet(),
                 tracks = (0..3).map { ContinuousTrack("track-$it", "Track ${it + 1}", 0xFF94B750) })
-            val scene = ImageComposeScene(width = 1440, height = 1024, coroutineContext = coroutineContext) {
-                NextDisplayEnvironment { ContinuousEditor(state, {}) }
+            withContext(MainUIDispatcher) {
+                val scene = ImageComposeScene(width = 1440, height = 1024, coroutineContext = coroutineContext) {
+                    NextDisplayEnvironment { ContinuousEditor(state, {}) }
+                }
+                try {
+                    repeat(12) { scene.render(System.nanoTime()).close(); delay(12) }
+                    fun find(node: SemanticsNode, tag: String): SemanticsNode? = if (node.config.getOrNull(SemanticsProperties.TestTag) == tag) node
+                        else node.children.firstNotNullOfOrNull { find(it, tag) }
+                    val stop = requireNotNull(scene.semanticsOwners.firstNotNullOfOrNull { find(it.unmergedRootSemanticsNode, "ce-stop-all") })
+                    check(stop.boundsInWindow.top >= 0 && stop.boundsInWindow.bottom <= 1024)
+                    val gain = requireNotNull(scene.semanticsOwners.firstNotNullOfOrNull { find(it.unmergedRootSemanticsNode, "ce-song-monitor") })
+                    check(gain.boundsInWindow.width >= 100 && gain.boundsInWindow.bottom <= 1024) { "Large text must leave usable room for the song volume slider" }
+                    val image = output.resolve("mac-next-${args[1]}-font200.png")
+                    scene.render(System.nanoTime()).use { pixels -> pixels.encodeToData()!!.use { Files.write(image, it.bytes) } }
+                } finally { scene.close() }
             }
-            try {
-                repeat(12) { scene.render(System.nanoTime()).close(); delay(12) }
-                fun find(node: SemanticsNode, tag: String): SemanticsNode? = if (node.config.getOrNull(SemanticsProperties.TestTag) == tag) node
-                    else node.children.firstNotNullOfOrNull { find(it, tag) }
-                val stop = requireNotNull(scene.semanticsOwners.firstNotNullOfOrNull { find(it.unmergedRootSemanticsNode, "ce-stop-all") })
-                check(stop.boundsInWindow.top >= 0 && stop.boundsInWindow.bottom <= 1024)
-                val gain = requireNotNull(scene.semanticsOwners.firstNotNullOfOrNull { find(it.unmergedRootSemanticsNode, "ce-song-monitor") })
-                check(gain.boundsInWindow.width >= 100 && gain.boundsInWindow.bottom <= 1024) { "Large text must leave usable room for the song volume slider" }
-                val image = output.resolve("mac-next-${args[1]}-font200.png")
-                scene.render(System.nanoTime()).use { pixels -> pixels.encodeToData()!!.use { Files.write(image, it.bytes) } }
-            } finally { scene.close() }
             window("library") { rendered -> check(NextLibraryDialog.choose(null, output.resolve("browser-${args[1]}/library"), {}, rendered) == null) }
             val calls = AtomicInteger()
             val callback = object : SpotifyAuthorizationCallback {

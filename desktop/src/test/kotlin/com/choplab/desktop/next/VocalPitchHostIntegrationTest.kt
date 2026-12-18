@@ -46,12 +46,21 @@ class VocalPitchHostIntegrationTest {
                     override suspend fun chooseSave() = backend.files.register(archive)
                     override suspend fun chooseExport(frames: Long) = ExportRequest(backend.files.register(exported), frames.toInt(), bits = 24)
                 })
-                val scene = ImageComposeScene(width = width, height = height, density = Density(1f, font), coroutineContext = coroutineContext) {
-                    val state by presenter.state.collectAsState()
-                    val pitch by presenter.vocalPitch.collectAsState()
-                    ContinuousEditor(state, presenter::onAction, presenter::readout, vocalPitch = pitch)
-                }
-                try {
+                withEditorScene(
+                    width, height, Density(1f, font),
+                    cleanup = {
+                        presenter.close()
+                        host.close()
+                        scope.cancel()
+                        backend.shutdown()
+                        directory.toFile().deleteRecursively()
+                    },
+                    content = {
+                        val state by presenter.state.collectAsState()
+                        val pitch by presenter.vocalPitch.collectAsState()
+                        ContinuousEditor(state, presenter::onAction, presenter::readout, vocalPitch = pitch)
+                    },
+                ) { scene ->
                     until { backend.engine.status.value.phase == DriverPhase.ATTACHED }
                     val sourcePath = directory.resolve("source.wav")
                     val frames = 6 * 48_000
@@ -138,6 +147,7 @@ class VocalPitchHostIntegrationTest {
                     assertEquals(before.project.banks, applied.project.banks)
                     assertEquals(before.project.takes, applied.project.takes)
                     assertContentEquals(Files.readAllBytes(sourcePath), backend.assets.read(source))
+                    scene.ready("ce-pitch-applied")
                     scene.reach("ce-pitch-applied")
                     scene.evidence(locale, width, font, "applied")
                     for (tag in listOf("ce-pitch-stop", "ce-pitch-close")) scene.fullHit(tag, width, height)
@@ -169,8 +179,6 @@ class VocalPitchHostIntegrationTest {
                         assertContentEquals(backend.assets.read(applied.project.asset(applied.project.clips.single().assetHash)),
                             restored.assets.read(applied.project.asset(applied.project.clips.single().assetHash)))
                     } finally { restored.shutdown() }
-                } finally {
-                    scene.close(); presenter.close(); host.close(); scope.cancel(); backend.shutdown(); directory.toFile().deleteRecursively()
                 }
             }
         } finally { Locale.setDefault(previous) }
@@ -328,7 +336,12 @@ class VocalPitchHostIntegrationTest {
     }
     private suspend fun ImageComposeScene.reach(value: String) {
         fun SemanticsNode.contains(): Boolean = config.getOrNull(SemanticsProperties.TestTag) == value || children.any { it.contains() }
-        repeat(3) {
+        // The popup can still be moving after the control becomes enabled. Let it
+        // settle before sending the one pointer input, even if there is no scroll.
+        fun fullyVisible(node: SemanticsNode) = node.size.width > 0 && node.size.height > 0 &&
+            node.boundsInWindow.width >= node.size.width - 1 && node.boundsInWindow.height >= node.size.height - 1
+        repeat(8) {
+            if (fullyVisible(tag(value))) return
             for (ancestor in nodes().filter { it.contains() && it.config.getOrNull(SemanticsActions.ScrollBy)?.action != null }) {
                 val target = tag(value); val rect = ancestor.boundsInRoot
                 if (rect.width <= 0 || rect.height <= 0) continue
@@ -343,9 +356,10 @@ class VocalPitchHostIntegrationTest {
                     for (frame in 0..12) { settle(); val position = horizontal?.value?.invoke() to vertical?.value?.invoke(); if (position == previous) break; previous = position }
                 }
             }
+            settle()
         }
         val node = tag(value)
-        assertTrue(node.boundsInWindow.width >= node.size.width - 1 && node.boundsInWindow.height >= node.size.height - 1, "$value is clipped")
+        assertTrue(fullyVisible(node), "$value is clipped, visible=${node.boundsInWindow}, size=${node.size}")
     }
     private fun ImageComposeScene.fullHit(value: String, width: Int, height: Int) {
         val node = tag(value); val bounds = node.boundsInWindow

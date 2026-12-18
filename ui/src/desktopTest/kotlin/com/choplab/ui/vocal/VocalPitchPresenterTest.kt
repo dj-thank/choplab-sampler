@@ -25,7 +25,8 @@ class VocalPitchPresenterTest {
             assertTrue(f.presenter.dispatch(ContinuousEditorAction.OpenVocalPitch))
             val controller = assertNotNull(f.presenter.vocalPitch.value)
             val before = f.studio.document.value
-            assertTrue(controller.dispatch(PitchAction.PreviewOriginal))
+            assertTrue(controller.dispatch(PitchAction.PreviewOriginal),
+                "Cropped original after trim: ${controller.state.value.problem}, ${controller.state.value.availability}, ${f.studio.work.value}")
             assertEquals(FrameRange(13, 5987), f.previewRange)
             assertEquals(VocalPreviewOwner.PITCH, f.preview.state.value.owner)
             assertEquals(f.source.hash, f.preview.state.value.assetHash)
@@ -35,6 +36,21 @@ class VocalPitchPresenterTest {
             assertEquals(before, f.studio.document.value)
         } finally { f.close() }
     }
+    @Test fun aQueuedProjectSwitchCannotReplaceTheTakeEditor() = runBlocking {
+        val f = BoundaryFixture()
+        try {
+            assertTrue(f.presenter.dispatch(ContinuousEditorAction.OpenVocalTakes))
+            val controller = assertNotNull(f.presenter.vocalTakes.value)
+            assertFalse(f.presenter.dispatch(ContinuousEditorAction.NewProject))
+            assertFalse(f.presenter.dispatch(ContinuousEditorAction.OpenProjectFile(Location("project"))))
+            assertSame(controller, f.presenter.vocalTakes.value)
+            assertTrue(f.presenter.dispatch(ContinuousEditorAction.CloseVocalTakes))
+            assertTrue(f.presenter.dispatch(ContinuousEditorAction.NewProject))
+            assertTrue(f.presenter.dispatch(ContinuousEditorAction.CancelNewProject))
+            assertEquals(f.initial, f.studio.document.value.project)
+        } finally { f.close() }
+    }
+
     @Test fun pitchTransfersTheOneModalWithTakesPracticeAndOnlineWithoutEditing() = runBlocking {
         val f = BoundaryFixture()
         try {

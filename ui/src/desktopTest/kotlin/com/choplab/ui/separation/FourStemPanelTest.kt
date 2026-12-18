@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 package com.choplab.ui.separation
 
+import com.choplab.ui.runSceneTest
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.ImageComposeScene
@@ -16,7 +17,7 @@ import kotlin.math.abs
 import kotlin.test.*
 
 class FourStemPanelTest {
-    @Test fun acceptedPlacementKeepsDialogAliveUntilApplyCompletesWhileStopRemainsReachable() = runBlocking<Unit> {
+    @Test fun acceptedPlacementKeepsDialogAliveUntilApplyCompletesWhileStopRemainsReachable() = runSceneTest {
         val f = FourStemTestFixture().apply { applyRelease = CompletableDeferred() }
         var open by mutableStateOf(true)
         var stops = 0
@@ -40,10 +41,10 @@ class FourStemPanelTest {
             assertEquals(1, f.applies.get())
             scene.click("four-stem-close"); scene.until { !open && scene.semanticsOwners.size == 1 }
             assertEquals(1, f.closes.get())
-        } finally { scene.close(); f.close() }
+        } finally { try { scene.close() } finally { f.close() } }
     }
 
-    @Test fun jaEnAndLargeFontsReachExplicitChoiceApplyAndFixedStopCloseWithActualPointers() = runBlocking<Unit> {
+    @Test fun jaEnAndLargeFontsReachExplicitChoiceApplyAndFixedStopCloseWithActualPointers() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(Triple(900, 900, 1f), Triple(390, 844, 2f))) {
@@ -72,7 +73,7 @@ class FourStemPanelTest {
                     scene.click("four-stem-stop"); assertEquals(1, stopped)
                     scene.click("four-stem-close"); scene.until { !open && scene.semanticsOwners.size == 1 }
                     assertEquals(1, f.closes.get())
-                } finally { scene.close(); f.close() }
+                } finally { try { scene.close() } finally { f.close() } }
             }
         } finally { Locale.setDefault(previous) }
     }

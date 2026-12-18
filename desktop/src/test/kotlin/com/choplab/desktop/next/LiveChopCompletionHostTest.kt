@@ -4,6 +4,7 @@ import com.choplab.core.Action
 import com.choplab.core.chop.LiveChopCorrection
 import com.choplab.core.chop.LiveChopTimingMode
 import com.choplab.engine.EngineCore
+import com.choplab.engine.EngineSnapshot
 import com.choplab.engine.LiveReadout
 import com.choplab.jvm.*
 import com.choplab.ui.*
@@ -23,32 +24,33 @@ class LiveChopCompletionHostTest {
             val f = Fixture()
             val reader = Executors.newSingleThreadExecutor()
             val inject = AtomicBoolean()
-            val observed = CompletableDeferred<Pair<OriginalPlaybackProbe, Boolean?>>()
+            val observed = CompletableDeferred<Triple<OriginalPlaybackProbe, Boolean, Boolean?>>()
             val ports = object : ContinuousEditorPorts by f.host {
                 override fun originalPlaying(): Boolean? {
-                    if (!inject.get()) return f.host.originalPlaying()
+                    if (!inject.compareAndSet(true, false)) return f.host.originalPlaying()
                     // The production poll may resume on a worker without a previous SOURCE snapshot.
-                    // This reader has never read this engine; no snapshot is fabricated or cleared.
-                    val result = reader.submit<Pair<OriginalPlaybackProbe, Boolean?>> {
+                    val result = reader.submit<Triple<OriginalPlaybackProbe, Boolean, Boolean?>> {
                         val probe = f.backend.engine.originalPlaybackProbe()
-                        probe to if (legacy) f.backend.engine.originalPlayback().playing else f.host.originalPlaying()
+                        val display = f.backend.engine.originalPlayback().playing
+                        Triple(probe, display, if (legacy) f.legacyPlaying() else f.host.originalPlaying())
                     }.get(5, TimeUnit.SECONDS)
                     observed.complete(result)
-                    return result.second
+                    return result.third
                 }
             }
             val presenter = ContinuousEditorPresenter(f.backend.studio, f.scope, ports)
             try {
                 f.begin(presenter)
                 val before = f.backend.studio.document.value
+                f.park()
                 val press = assertNotNull(presenter.captureLiveChop())
                 assertTrue(press.output.sourcePlaying)
-                f.park()
                 f.contend()
                 inject.set(true)
                 val read = withTimeout(5_000) { observed.await() }
                 assertEquals(OriginalPlaybackProbe.Contended, read.first)
-                assertEquals(if (legacy) false else null, read.second)
+                assertTrue(read.second, "The display retains the acknowledged Play during publication")
+                assertEquals(if (legacy) false else null, read.third, "Completion requires a current, coherent read")
                 until { if (legacy) !presenter.state.value.liveChopping else presenter.state.value.liveChopTiming.estimatedMillis == null }
                 assertEquals(!legacy, presenter.state.value.liveChopping)
                 assertNull(presenter.state.value.liveChopTiming.lastCut)
@@ -116,7 +118,9 @@ class LiveChopCompletionHostTest {
         try {
             f.begin(presenter)
             val before = f.backend.studio.document.value
+            f.park()
             val press = assertNotNull(presenter.captureLiveChop())
+            f.resume.countDown()
             // Simulate elapsed output during a slow UI gesture, without sleeping for the whole asset.
             assertTrue(f.host.seekOriginal(before.project.source!!.range.end - 1))
             until { (f.backend.engine.originalPlaybackProbe() as? OriginalPlaybackProbe.Ready)?.playback?.playing == false }
@@ -158,8 +162,14 @@ class LiveChopCompletionHostTest {
             backend.studio.dispatch(Action.RefreshTransport)
             assertTrue(presenter.dispatch(ContinuousEditorAction.Navigate(ContinuousStage.CHOP)))
             assertTrue(presenter.dispatch(ContinuousEditorAction.SetOriginalPitch(12f)))
-            until { backend.engine.liveChopOutput() != null && backend.studio.work.value.jobId == null }
-            val route = assertNotNull(backend.engine.liveChopOutput()).route
+            val route = withTimeout(5_000) {
+                var sample = backend.engine.liveChopOutput()
+                while (sample == null || backend.studio.work.value.jobId != null) {
+                    delay(5)
+                    sample = backend.engine.liveChopOutput()
+                }
+                sample.route
+            }
             assertTrue(presenter.dispatch(ContinuousEditorAction.SetLiveChopCorrection(route, LiveChopCorrection(LiveChopTimingMode.MANUAL, 37))))
             assertTrue(presenter.dispatch(ContinuousEditorAction.BeginLiveChop))
             until { presenter.state.value.liveChopping &&
@@ -178,6 +188,14 @@ class LiveChopCompletionHostTest {
             assertEquals(0L, before and 1L)
             publication = engine.readout to before
             version.setLong(engine.readout, before + 1)
+        }
+        /** Negative control for the former host implementation. It ignored copyInto's return
+         * value and consumed a fresh reader's empty buffer. The current display reader no
+         * longer exhibits that bug and must not be used to stand in for the old one. */
+        fun legacyPlaying(): Boolean {
+            val target = EngineSnapshot()
+            check(!checkNotNull(publication).first.copyInto(target))
+            return target.originalPlaying
         }
         fun restorePublication() { publication?.let { (readout, before) -> version.setLong(readout, before) }; publication = null }
         suspend fun close() { restorePublication(); resume.countDown(); host.close(); backend.shutdown(); scope.cancel(); directory.toFile().deleteRecursively() }

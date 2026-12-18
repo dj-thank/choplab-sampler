@@ -29,6 +29,27 @@ class BeatStretchControllerTest {
         } finally { notifications.release.complete(Unit); f.close() }
     }
 
+    @Test fun aLateBusyNotificationFromTheLastTrimCannotBlockOrCancelANewAudition() = runBlocking {
+        var current = VocalAvailability.EDITABLE
+        val f = Fixture(Dispatchers.Unconfined, liveAvailability = { current })
+        try {
+            f.availability.value = VocalAvailability.BUSY
+            assertTrue(f.controller.dispatch(StretchAction.Bpm("120")))
+            assertTrue(f.controller.dispatch(StretchAction.Prepare))
+            assertTrue(f.controller.dispatch(StretchAction.Original))
+            f.availability.value = VocalAvailability.EDITABLE
+            f.availability.value = VocalAvailability.BUSY
+            assertEquals(StretchAudition.ORIGINAL, f.controller.state.value.audition)
+            assertTrue(f.controller.state.value.editable)
+            current = VocalAvailability.RECORDING
+            f.availability.value = VocalAvailability.EDITABLE
+            assertEquals(StretchAudition.NONE, f.controller.state.value.audition)
+            assertEquals(StretchProblem.RECORDING, f.controller.state.value.problem)
+            assertFalse(f.controller.dispatch(StretchAction.Stretched))
+            assertEquals(0, f.session.undoCount)
+        } finally { f.close() }
+    }
+
     @Test fun lateStopNotificationCannotEraseANewerAuditionButAnActualStopDoes() = runBlocking {
         val f = Fixture(Dispatchers.Unconfined)
         try {
@@ -132,6 +153,7 @@ class BeatStretchControllerTest {
     }
     private class Fixture(dispatcher: CoroutineDispatcher = Dispatchers.Default,
                           val observeDocument: (StateFlow<DocumentState>) -> StateFlow<DocumentState> = { it },
+                          private val liveAvailability: (() -> VocalAvailability)? = null,
                           private val rendering: suspend (StretchDraft) -> Asset = { rendered(it) }) {
         val session = EditSession(Project(assets = frozenListOf(source), pads = (0..127).map {
             if (it == 0) Pad(0, source.hash, FrameRange(0, source.frames)) else Pad(it)
@@ -158,7 +180,7 @@ class BeatStretchControllerTest {
                 if (!acceptApply || document.value.revision != revision || availability.value != VocalAvailability.EDITABLE) return false
                 commit(session.plan(intent)); return true
             }
-        }, scope, StretchTarget(StretchKind.PAD, "0"))
+        }, scope, StretchTarget(StretchKind.PAD, "0"), currentAvailability = liveAvailability ?: { availability.value })
         fun close() { controller.close(); scope.cancel() }
         companion object {
             val source = Asset("a".repeat(64), "wav", 48_044, 48_000, 2, 6000, "Original")

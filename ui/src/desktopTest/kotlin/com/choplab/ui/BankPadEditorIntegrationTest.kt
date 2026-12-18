@@ -26,7 +26,7 @@ import kotlin.test.*
 class BankPadEditorIntegrationTest {
     private val output = File(System.getProperty("choplab.ui.evidenceDir")).resolve("bank-pad-integration").apply { mkdirs() }
 
-    @Test fun ordinaryBeatEditsCancelApplyUndoAndReopenThroughTheProductionArchiveAtWideAndFontTwo() = runBlocking {
+    @Test fun ordinaryBeatEditsCancelApplyUndoAndReopenThroughTheProductionArchiveAtWideAndFontTwo() = runSceneTest {
         val previous = Locale.getDefault()
         Locale.setDefault(Locale.JAPANESE)
         try {
@@ -132,11 +132,8 @@ class BankPadEditorIntegrationTest {
                         assertEquals(0, fresh.store.storedBytes())
                         reopenedScene.settle()
                         reopenedScene.click("ce-open")
-                        fresh.until { it.openProjectRevision != null }
-                        // Even this empty unsaved editor follows the real replacement confirmation.
-                        reopenedScene.settle()
-                        reopenedScene.click("ce-open-discard")
-                        fresh.until { it.banks[0].name == "低音" && it.bankPadBlocked == null }
+                        fresh.until { it.openProjectRevision != null || (it.banks[0].name == "低音" && it.bankPadBlocked == null) }
+                        assertNull(fresh.presenter.state.value.openProjectRevision, "An untouched editor should open directly")
                         reopenedScene.awaitBankPadDialogClosed()
                         assertEquals(changed, fresh.studio.document.value.project)
                         assertContentEquals(h.bytes, fresh.store.read(changed.assets.single()))
@@ -152,8 +149,8 @@ class BankPadEditorIntegrationTest {
                         repeat(3) { reopenedScene.settle() }
                         reopenedScene.capture("pad-${width}x$height-reopened.png")
                         reopenedScene.click("ce-bank-pad-cancel")
-                    } finally { reopenedScene.close(); fresh.close() }
-                } finally { scene.close(); h.close(); directory.toFile().deleteRecursively() }
+                    } finally { try { reopenedScene.close() } finally { fresh.close() } }
+                } finally { try { scene.close() } finally { h.close(); directory.toFile().deleteRecursively() } }
             }
         } finally { Locale.setDefault(previous) }
     }

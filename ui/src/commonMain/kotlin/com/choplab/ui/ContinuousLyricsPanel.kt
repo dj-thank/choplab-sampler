@@ -49,7 +49,7 @@ import kotlinx.coroutines.delay
     }
     val mark: (String, Boolean?) -> Unit = { tag, value -> if (value == null) dirty.remove(tag) else dirty[tag] = value }
     pendingLeave?.let { pending ->
-        AlertDialog(onDismissRequest = { pendingLeave = null }, title = { Text(stringResource(Res.string.ce_lyrics_draft_title)) },
+        CEAlertDialog(onDismissRequest = { pendingLeave = null }, title = { Text(stringResource(Res.string.ce_lyrics_draft_title)) },
             text = { Text(stringResource(Res.string.ce_lyrics_draft_hint)) },
             confirmButton = { CEButton(stringResource(Res.string.ce_discard_changes), {
                 dirty.clear(); draftEpoch++; pendingLeave = null; pending()
@@ -57,7 +57,7 @@ import kotlinx.coroutines.delay
             dismissButton = { CEButton(stringResource(Res.string.ce_keep_editing), { pendingLeave = null }, tag = "ce-lyrics-keep-editing") })
     }
     pendingExport?.let { pending ->
-        AlertDialog(onDismissRequest = { pendingExport = null },
+        CEAlertDialog(onDismissRequest = { pendingExport = null },
             title = { Text(stringResource(Res.string.creation_lyrics_export_title)) },
             text = { Text(stringResource(Res.string.creation_lyrics_export_hint)) },
             confirmButton = { Column {
@@ -73,7 +73,7 @@ import kotlinx.coroutines.delay
     val canEdit = state.permits(ContinuousCapability.LYRICS_EDIT)
     val files = state.permits(ContinuousCapability.LYRICS_FILES)
     val timing = remember(state.milliBpm) { LyricTiming(state.milliBpm) }
-    AlertDialog(onDismissRequest = { send(LyricAction.Close) }, modifier = Modifier.testTag("ce-lyrics-panel"),
+    CEAlertDialog(protectsEdits = true, onDismissRequest = { send(LyricAction.Close) }, modifier = Modifier.testTag("ce-lyrics-panel"),
         title = { Text(stringResource(Res.string.ce_lyrics)) },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {

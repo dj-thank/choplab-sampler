@@ -30,7 +30,7 @@ INPUTS = (
     "config/newpipe-dependencies.json", "config/windows-ffmpeg-audio.json",
     "config/nio-source-class-map-20261025.json", "licenses/r8-verification-BSD.txt", "licenses/desugar-jdk-libs-LICENSE.txt",
     "config/nio-configuration-source-class-map-20261025.json",
-    "config/windows-onnxruntime.json", "config/windows-quickjs.json",
+    "config/desktop-onnxruntime.json", "config/windows-quickjs.json",
     "config/mac-audio-tool-files.txt", "config/mac-audio-tool-files-20261217.txt",
     "config/mac-media-tool-files.txt",
     "config/mac-media-tool-files-20261006.txt", "scripts/mac_tool_policy.py",
@@ -41,7 +41,7 @@ INPUTS = (
     "config/mac-media-tool-files-20261217.txt", "config/mac-media-source-review-20261217.json",
     "scripts/build_android_audio_runtime.py", "scripts/prepare_android_python_runtime.py",
     "scripts/build_windows_audio_runtime.py", "scripts/prepare_next_native_candidate.py",
-    "scripts/prepare_windows_runtime.py", "scripts/prepare_media_tools.py",
+    "scripts/prepare_desktop_runtime.py", "scripts/prepare_media_tools.py",
     "scripts/prepare_mac_media_tools.py", "scripts/package_mac_app.py",
     "scripts/prepare_source_notices.py", ".github/workflows/next-native-candidate.yml",
 )

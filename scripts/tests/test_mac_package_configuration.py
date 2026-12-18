@@ -203,10 +203,15 @@ class MacPackageConfigurationTest(unittest.TestCase):
                         NOTICES.stage(NOTICES.ROOT, Path(args[args.index('--out') + 1]), 'mac')
 
             with patch.object(PACKAGE, 'ROOT', root), patch.object(PACKAGE, 'run', side_effect=run), \
+                    patch.object(PACKAGE, "stage_mac_runtime", side_effect=lambda app: commands.append(["stage-ort", str(app)])), \
                     patch.object(PACKAGE.subprocess, 'check_output', return_value=''), \
                     patch.object(PACKAGE, 'minimum_system_version', return_value='27.0'), \
                     patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(io.StringIO()):
                 PACKAGE.build(root / 'jdk', tools, linked=True)
+            staged = [i for i, cmd in enumerate(commands) if cmd[0] == "stage-ort"]
+            self.assertEqual(1, len(staged))
+            self.assertEqual(("ChopLab NEXT.app", "Contents", "app"), Path(commands[staged[0]][1]).parts[-3:])
+            self.assertLess(staged[0], next(i for i, cmd in enumerate(commands) if cmd[0] == "codesign"))
             codesign = [c[1:] for c in commands if c[0] == 'codesign']
             launcher = str(root / 'desktop/build')
             removed = [i for i, c in enumerate(codesign) if c[0] == '--remove-signature']

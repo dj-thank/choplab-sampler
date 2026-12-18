@@ -2,6 +2,7 @@ package com.choplab.sampler.next
 
 import android.net.Uri
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -32,12 +33,14 @@ import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
@@ -185,7 +188,46 @@ class NextEditorDeviceTest {
         documents.abandonUnpublished(output)
         val source = documents.opened(Uri.fromFile(file))
         assertTrue(runCatching { documents.writeDocument(source) { it.write(2) } }.isFailure)
+        val alias = documents.created(Uri.fromFile(file))
+        assertTrue(documents.sameProjectFile(source, alias))
+        assertTrue(runCatching { documents.writeDocument(alias) { it.write(3) } }.isFailure)
         assertTrue(wav.contentEquals(documents.openInput(source).use { it.readBytes() }))
+
+        // A tree URI and a direct URI can point to the same document. No provider access is needed.
+        val handles = AndroidDocuments(rule.activity.contentResolver)
+        val authority = "com.choplab.test.documents"
+        val id = "music:曲/Untitled.choplab"
+        val uri = DocumentsContract.buildDocumentUri(authority, id)
+        val opening = handles.opened(uri)
+        val tree = DocumentsContract.buildTreeDocumentUri(authority, "music:曲")
+        val saving = handles.created(DocumentsContract.buildDocumentUriUsingTree(tree, id))
+        assertTrue(handles.sameProjectFile(opening, saving))
+        assertTrue("An alias must be retired before cleanup", runCatching { handles.uri(saving) }.isFailure)
+        handles.releaseUnclaimedOutputs()
+        assertEquals(uri, handles.uri(opening))
+        assertFalse(handles.sameProjectFile(opening, handles.created(DocumentsContract.buildDocumentUri(authority, "other"))))
+        assertFalse(handles.sameProjectFile(opening, handles.created(DocumentsContract.buildDocumentUri("other.provider", id))))
+
+        // Different URI schemes simulate two providers naming the same storage. Recheck at publication,
+        // including a target that was still empty when picked.
+        val copy = File.createTempFile("copy-", ".choplab", file.parentFile)
+        val destination = handles.created(Uri.fromFile(copy))
+        assertFalse(handles.sameProjectFile(opening, destination))
+        copy.writeBytes(wav)
+        val refused = runCatching { handles.writeDocument(destination) { it.write(1) } }
+        assertTrue(refused.exceptionOrNull() is IOException)
+        assertTrue(runCatching { handles.uri(destination) }.isFailure)
+        handles.discard(destination)
+        assertTrue(wav.contentEquals(copy.readBytes()))
+
+        // Regular Save retains its replace behavior. A genuinely empty Save and Open copy still works.
+        handles.writeDocument(handles.created(Uri.fromFile(copy))) { it.write(2) }
+        assertTrue(copy.readBytes().contentEquals(byteArrayOf(2)))
+        val fresh = File.createTempFile("new-", ".choplab", file.parentFile)
+        val valid = handles.created(Uri.fromFile(fresh))
+        assertFalse(handles.sameProjectFile(opening, valid))
+        handles.writeDocument(valid) { it.write(wav) }
+        assertTrue(wav.contentEquals(fresh.readBytes()))
     }
 
     private fun startedSession(): NextSession {

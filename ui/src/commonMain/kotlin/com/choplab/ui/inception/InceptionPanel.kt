@@ -7,13 +7,13 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import com.choplab.ui.CEAlertDialog
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.choplab.ui.CEDialog
 import com.choplab.core.inception.*
 import com.choplab.ui.resources.*
 import com.choplab.ui.CEButton
@@ -59,7 +59,7 @@ import org.jetbrains.compose.resources.stringResource
         } else action()
     }
     fun close() = leave { scope.launch { controller.dismiss() } }
-    Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog(onDismissRequest = ::close, protectsEdits = true) {
         Surface(modifier = Modifier.fillMaxWidth().widthIn(max = 1100.dp).fillMaxHeight(0.96f).testTag("inception-panel"), shape = MaterialTheme.shapes.large) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(Res.string.inception_title), style = MaterialTheme.typography.headlineSmall)
@@ -225,7 +225,7 @@ import org.jetbrains.compose.resources.stringResource
         }
     }
     if (closeConfirm || deleteMaterial != null || deleteWorkspace) {
-        AlertDialog(onDismissRequest = { closeConfirm = false; deleteMaterial = null; deleteWorkspace = false },
+        CEAlertDialog(onDismissRequest = { closeConfirm = false; deleteMaterial = null; deleteWorkspace = false },
             title = { Text(stringResource(Res.string.inception_confirm_action)) }, text = { Text(stringResource(if (closeConfirm) Res.string.inception_discard_hint else Res.string.inception_delete_hint)) },
             confirmButton = { TextButton(onClick = { scope.launch {
                 when { closeConfirm -> { closeConfirm = false; val action = pendingLeave; pendingLeave = null; materialText = ""; conceptText = ""; conceptTitle = ""; correction = ""; note = ""; conceptId = null; hypothesisId = null; center = workspace?.focus?.center ?: ""; feeling = workspace?.focus?.feeling ?: ""; direction = workspace?.focus?.direction ?: ""; unresolved = workspace?.focus?.unresolved ?: ""; action?.invoke() }; deleteWorkspace -> { deleteWorkspace = false; controller.deleteWorkspace() }; else -> { val id = deleteMaterial; deleteMaterial = null; if (id != null) controller.deleteMaterial(id) } }

@@ -10,7 +10,7 @@ import kotlinx.coroutines.*
 import kotlin.test.*
 
 class ExactPositionUiTest {
-    @Test fun frameAndSecondsInputCancelInvalidBusyAndTargetChangesDoNotApply() = runBlocking<Unit> {
+    @Test fun frameAndSecondsInputCancelInvalidBusyAndTargetChangesDoNotApply() = runSceneTest {
         var identity by mutableStateOf("first")
         var enabled by mutableStateOf(true)
         val applied = mutableListOf<Long>()

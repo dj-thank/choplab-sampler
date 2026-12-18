@@ -12,13 +12,12 @@ import androidx.compose.ui.unit.dp
 import com.choplab.core.chop.LiveChopOutput
 import com.choplab.core.chop.LiveChopRoute
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import java.util.Locale
 import kotlin.test.*
 
 /** Real Compose key routing, with synthetic state/action collectors and no audio device. */
 class ContinuousKeyboardAccessibilityTest {
-    @Test fun sourcePitchRangeEndsAndSongPositionHaveLocalizedMeaningAndValues() = runBlocking {
+    @Test fun sourcePitchRangeEndsAndSongPositionHaveLocalizedMeaningAndValues() = runSceneTest {
         val originalLocale = Locale.getDefault()
         try { for (japanese in listOf(true, false)) {
             Locale.setDefault(if (japanese) Locale.JAPANESE else Locale.ENGLISH)
@@ -54,7 +53,7 @@ class ContinuousKeyboardAccessibilityTest {
         } } finally { Locale.setDefault(originalLocale) }
     }
 
-    @Test fun liveChopUsesKeyDownPositionOnceAndFocusLossDiscardsIt() = runBlocking {
+    @Test fun liveChopUsesKeyDownPositionOnceAndFocusLossDiscardsIt() = runSceneTest {
         val actions = mutableListOf<ContinuousEditorAction>()
         val route = LiveChopRoute(Any(), Any(), 0, 48_000, 2, true, 480, 480)
         val pass = Any()
@@ -83,7 +82,7 @@ class ContinuousKeyboardAccessibilityTest {
         } finally { scene.close() }
     }
 
-    @Test fun gateHitReleasesOnceOnKeyUpFocusLossAndCapabilityChange() = runBlocking {
+    @Test fun gateHitReleasesOnceOnKeyUpFocusLossAndCapabilityChange() = runSceneTest {
         val actions = mutableListOf<ContinuousEditorAction>()
         val state = mutableStateOf(ContinuousEditorFixture.state().let { it.copy(
             pads = it.pads.map { p -> p.copy(mode = ContinuousPadMode.GATE) }) })
@@ -119,7 +118,7 @@ class ContinuousKeyboardAccessibilityTest {
         } finally { scene.close() }
     }
 
-    @Test fun noteRepeatKeyRemainsOneFiniteBeatAndCancelsBeforeRelease() = runBlocking {
+    @Test fun noteRepeatKeyRemainsOneFiniteBeatAndCancelsBeforeRelease() = runSceneTest {
         val actions = mutableListOf<ContinuousEditorAction>()
         val scene = ImageComposeScene(width = 600, height = 600, coroutineContext = coroutineContext) {
             CETheme { CEPads(ContinuousEditorFixture.state().copy(noteRepeat = ContinuousNoteRepeat.entries.first { it != ContinuousNoteRepeat.OFF }),
@@ -137,7 +136,7 @@ class ContinuousKeyboardAccessibilityTest {
         } finally { scene.close() }
     }
 
-    @Test fun waveformKeyboardAndProgressClampAndDisappearWhenReadOnly() = runBlocking {
+    @Test fun waveformKeyboardAndProgressClampAndDisappearWhenReadOnly() = runSceneTest {
         val fraction = mutableStateOf(.5f)
         val enabled = mutableStateOf(true)
         val values = mutableListOf<Float>()
@@ -166,7 +165,7 @@ class ContinuousKeyboardAccessibilityTest {
         } finally { scene.close() }
     }
 
-    @Test fun scratchArrowKeysOnlyNudgeHandAndRespectAvailability() = runBlocking {
+    @Test fun scratchArrowKeysOnlyNudgeHandAndRespectAvailability() = runSceneTest {
         val actions = mutableListOf<ContinuousEditorAction>()
         val state = mutableStateOf(ContinuousEditorFixture.state().copy(originalPlaying = true,
             capabilities = ContinuousCapability.entries.toSet(),

@@ -36,7 +36,7 @@ python3 scripts/check_repo.py
 ```
 
 `desktopTest` は共通 WAV/予算・起動時資源回収の単体試験です。Apple API・実アプリの成功を証明しません。
-Apple の確認には ARM64 Mac、対応 Xcode/iOS SDK と iPad Simulator が必要です。Xcode は [gradle.properties](../gradle.properties) の版番号とビルド番号からInfo.plist を生成します。Simulator用・実機用の両方で、完成したアプリの値と照合します。Compose 1.11.1 はiPadでも起動後に [Info.plist の設定を検査します](https://github.com/JetBrains/compose-multiplatform-core/blob/v1.11.1/compose/ui/ui/src/iosMain/kotlin/androidx/compose/ui/uikit/PlistSanityCheck.ios.kt#L29-L50)。`CADisableMinimumFrameDurationOnPhone` は真偽値の `true` を指定し、生成時とパッケージ検査時に確認します。
+Apple の確認には ARM64 Mac、対応 Xcode/iOS SDK と iPad Simulator が必要です。Xcode は [gradle.properties](../gradle.properties) の版番号とビルド番号からInfo.plist を生成します。Simulator用・実機用の両方で、完成したアプリの値と照合します。Compose 1.13.0 はiPadでも起動後に [Info.plist の設定を検査します](https://github.com/JetBrains/compose-multiplatform-core/blob/v1.13.0/compose/ui/ui/src/iosMain/kotlin/androidx/compose/ui/uikit/PlistSanityCheck.ios.kt#L29-L50)。`CADisableMinimumFrameDurationOnPhone` は真偽値の `true` を指定し、生成時とパッケージ検査時に確認します。
 
 ```sh
 ./gradlew --no-daemon --max-workers=1 --console=plain -PchoplabIosPreview=true \

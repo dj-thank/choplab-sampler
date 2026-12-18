@@ -32,6 +32,16 @@ checkoutのJDK/SDKを設定してrepository rootから実行します。Windows�
 .\gradlew.bat :desktop:packageWindows
 ```
 
+`:desktop:installDist` は、Composeの `Composer` と `Saver` が指定版の実装入りJARに1組だけあり、OS・CPUに合うSkikoのライブラリと同梱のSHA-256が一致することを確認します。MacとWindowsでは梱包用JDKとGradleのCPUを照合してからアプリを作り、起動を検査します。デスクトップのCycloneDX依存一覧には実行用とWindows配布用の構成を指定し、開発専用のホットリロード環境を除きます。独立版とWindowsのCIでは梱包前の外部JARと依存一覧をSHA-256と個数で双方向に照合し、欠落・重複・別の描画ランタイムの混入を検出します。Windows版ではONNX RuntimeをWindows用に絞り込む前のJARをこの検査に使い、配布ZIP内の描画用JARも別途照合します。
+
+試聴の検査では、切り抜き後に以前の処理中通知が届く場合も、現在の録音・保存状態をもとにピッチとストレッチの試聴を判定します。同じ原音で試聴を入れ替え、前の終了通知を遅らせたときの継続と、停止時の位置・音量の復元を確認します。LiveChopでは合成出力を1ブロックずつ進め、遅延の読み取りが3回連続で競合しても同じ出力先の手動補正が保持されることを検査します。
+
+出力機器を開く途中、音声を一部だけ書いた直後、試聴の読み込み中、原曲の位置を復元した直後に出力を切り替えます。旧機器の残りの音声と遅れて届く障害通知を破棄し、明示した停止が自動復旧で取り消されないことを確認します。位置と音量の復元に失敗したあと、切断の通知を処理する前に同じ形式で再接続しても、再生を止めたまま復元を完了し、原曲を再び操作できることを検査します。
+
+デスクトップの画面テストでは、Composeの遅延処理と同じSwingイベントスレッドで画面を作成し、描画から破棄までを実行します。NEXTでは画面の検査や破棄に失敗しても、音声や保存先の解放を呼び出し元で実行します。
+
+ループをまたぐ録音だけを再検査するには `./gradlew :desktop:test --tests 'com.choplab.desktop.next.NextLoopOverdubTest.nextPassAudio*' --rerun` を使います。合成出力が44,000フレームに届いた最初のブロックで止まり、PADの押下と解放をエンジンが受理するごとに進めます。先頭と末尾のPCM、次周の再生、1回のUndoとRedo、原音の保存、再起動前後の24bit WAVの一致を確認します。失敗時はデスクトップ試験のログで、該当する判定とスタックを確認できます。
+
 関連するUI suiteと公開surface/配布検査も選びます。新module/Preview variantを追加したPRで実在するtask名をROADMAP/CIへ反映し、全体 `check`だけで全module実行とみなしません。文書だけならリンク、契約の整合、機密/個人path、必須CIを確認し、fresh buildと報告しません。
 
 Linux emulator gateの `python3 scripts/run_android_instrumentation_gate.py` は、Gradle起動前に `app/build/outputs/androidTest-results` と `app/build/test-results/connected` の通常XMLだけを除去します。前回の結果が必要なら実行前にbuild外へ保管します。repository/app/build自体がsymlinkなら起動前に拒否します。結果のsymlinkとhost unit report・診断logは除去せず、除去失敗は起動前に停止します。新しいXMLの欠落・0件・failure/error/skip、Gradle失敗はそれぞれ拒否し、古い成功結果を今回の受入に使いません。host回帰は `python3 -m unittest scripts.tests.test_android_instrumentation_gate scripts.tests.test_instrumentation_summary` で実行でき、emulatorや実端末の受入とは別です。
@@ -91,12 +101,25 @@ Macでは同じJVM/desktop suiteに加え、`:desktop:compileMacSystemAudioHelpe
 
 音源ブラウザは800件の合成metadataで、接続だけの取得0、明示ページごとの取得、アーティスト→アルバム→曲、選択した曲だけの追加、取得済み音源のbytes保持・metadata補完を検査します。`MusicBrowserUiTest` は実Compose描画の日英・狭幅・文字2倍、ページ操作とRetry-After後の操作再開（自動API再試行0）を確認します。梱包したJavaの `MusicBrowserNativeSelfTest` は所有する実Library/Spotify窓を開いてCompose表示後に閉じ、残存窓0・初期API要求0・音源取得0を確認します。合成アカウントと一時profileだけを使い、実Spotify OAuth/APIと利用者の操作感は別の受入です。
 
-Mac NEXTの梱包後は、同梱Javaから `NextWholeCreationSelfTest` の全制作を実行し、さらに次を確認します。manifestの全ファイル・署名、PATHをシステム標準だけにした同梱codecで11種類（FLAC/MP3/AAC in M4A/raw AAC/Ogg/Opus/ALAC/AIFFとAIF/MP4/WebM）の取込、24bit losslessの値一致・44.1 kHz monoの共有変換・原本bytes保持・取消後再試行、同梱Javaでの取込/chop/PAD/pattern/保存/再開/UndoRedo/16・24bit書出し、合成マイクから実presenter/host窓口を通した原曲録音（44.1 kHz floatの全sample保持、PAD・曲・24bit出力・autosave再開）、実libraryでの追加/明示選択/タイトルと元bytes保持/bundle往復/UndoRedo/PAD配置/24bit書出し/保存再開、実launcherの画面応答と通常終了・再起動2回、各起動で録音・出力と保存先を解放した後にだけ生成する確認ファイル、自動保存の編集内容と全音源hash一致を確認します。合成素材・一時profile・無音出力を使い、利用者データは読み書きしません。実音・実マイク・ファイル窓口の手操作・聴感は別の確認です。 全制作の合成TTS/分離modelと、同じpackageでの実codec・実モデル・日英の端末TTSは別のfixtureとして記録します。fresh packageの成功とインストール先の更新・bytes照合も分け、後者を実施するまではinstalled=falseを保持します。
+[Mac CI](../.github/workflows/mac-preview.yml) は梱包前にFFmpegで400秒のステレオFLACを合成し、後半の精度、PADの逆再生、原音のハッシュ、保存後の再起動を確認します。通常のローカルテストでは省略されるので、FFmpegとFFprobeを用意した環境では次のように再現します。
 
 ```sh
+encoder="$(command -v ffmpeg)" &&
+CHOPLAB_LONG_CODEC_TEST=1 CHOPLAB_TEST_FFMPEG="$encoder" CHOPLAB_MEDIA_TOOLS="$(dirname "$encoder")" \
+  ./gradlew :desktop:test --rerun --tests com.choplab.desktop.next.LongOriginalAudioDecoderTest
+```
+
+インストールしたアプリでは、同梱のツールで合成したFLACとMP3の日本語の曲名、アーティスト、アルバム、ディスク番号、曲番、元ファイルの一致と重複防止も検査します。
+
+Mac NEXTの梱包後は、同梱Javaから `NextWholeCreationSelfTest` の全制作を実行し、さらに次を確認します。manifestの全ファイル・署名、PATHをシステム標準だけにした同梱codecで11種類（FLAC/MP3/AAC in M4A/raw AAC/Ogg/Opus/ALAC/AIFFとAIF/MP4/WebM）の取込、24bit losslessの値一致・44.1 kHz monoの共有変換・原本bytes保持・取消後再試行、同梱Javaでの取込/chop/PAD/pattern/保存/再開/UndoRedo/16・24bit書出し、合成マイクから実presenter/host窓口を通した原曲録音（44.1 kHz floatの全sample保持、PAD・曲・24bit出力・autosave再開）、実libraryでの追加/明示選択/タイトルと元bytes保持/bundle往復/UndoRedo/PAD配置/24bit書出し/保存再開、実launcherの画面応答と通常終了・再起動2回、各起動で録音・出力と保存先を解放した後にだけ生成する確認ファイル、自動保存の編集内容と全音源hash一致を確認します。合成素材・一時profile・無音出力を使い、利用者データは読み書きしません。実音・実マイク・ファイル窓口の手操作・聴感は別の確認です。 全制作の合成TTS/分離modelと、同じpackageでの実codec・実モデル・日英の端末TTSは別のfixtureとして記録します。fresh packageの成功とインストール先の更新・bytes照合も分け、後者を実施するまではinstalled=falseを保持します。
+
+受入試験にはPython 3.11以降とJDK 21を使います。macOSに登録していないJDKの場合は、最初の行を `build_jdk="JDK 21のホームの絶対パス"` に置き換えてください。
+
+```sh
+build_jdk="$(/usr/libexec/java_home -F -v 21)" &&
 python3 scripts/run_mac_next_acceptance.py \
   --app 'desktop/build/mac-linked-preview-app-image/ChopLab NEXT.app' \
-  --java-home "$JAVA_HOME"
+  --java-home "$build_jdk"
 ```
 
 Windows の同等な配布検証は `scripts/run_windows_acceptance.py` を実 Windows の対話 desktop 上で実行します。Python 3.11+、PowerShell 7、隔離 Python 環境の `yt-dlp[default]==2026.12.12` が必要です。後者は既存 `scripts/acceptance/quickjs_offline.py` が同梱 QuickJS を実行するための、同 version の EJS adapter です。同梱 `yt-dlp.exe` 自体の version/hash は別に検査し、実 provider 接続は行いません。

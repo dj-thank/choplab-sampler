@@ -44,14 +44,23 @@ class VocalCoachHostTest {
                     override suspend fun chooseSave() = backend.files.register(archive)
                     override suspend fun chooseExport(frames: Long) = ExportRequest(backend.files.register(exported), frames.toInt(), bits = 24)
                 })
-                val scene = ImageComposeScene(width = width, height = height, density = Density(1f, font), coroutineContext = coroutineContext) {
-                    val state by presenter.state.collectAsState()
-                    val coach by presenter.vocalCoach.collectAsState()
-                    val practice by presenter.vocalPractice.collectAsState()
-                    val punch by presenter.vocalPunch.collectAsState()
-                    ContinuousEditor(state, presenter::onAction, presenter::readout, vocalCoach = coach, vocalPractice = practice, vocalPunch = punch)
-                }
-                try {
+                withEditorScene(
+                    width, height, Density(1f, font),
+                    cleanup = {
+                        presenter.close()
+                        host.close()
+                        scope.cancel()
+                        backend.shutdown()
+                        directory.toFile().deleteRecursively()
+                    },
+                    content = {
+                        val state by presenter.state.collectAsState()
+                        val coach by presenter.vocalCoach.collectAsState()
+                        val practice by presenter.vocalPractice.collectAsState()
+                        val punch by presenter.vocalPunch.collectAsState()
+                        ContinuousEditor(state, presenter::onAction, presenter::readout, vocalCoach = coach, vocalPractice = practice, vocalPunch = punch)
+                    },
+                ) { scene ->
                     until { backend.engine.status.value.phase == DriverPhase.ATTACHED }
                     fun put(hz: Double, onset: Double, name: String, role: AssetRole = AssetRole.ORIGINAL): Pair<Asset, ByteArray> {
                         val samples = FloatArray(48_000 * 2) { index ->
@@ -151,7 +160,7 @@ class VocalCoachHostTest {
                         assertEquals(after.project, reopened.studio.document.value.project)
                         assertContentEquals(original, reopened.assets.read(take))
                     } finally { reopened.shutdown() }
-                } finally { scene.close(); presenter.close(); host.close(); scope.cancel(); backend.shutdown(); directory.toFile().deleteRecursively() }
+                }
             }
         } finally { Locale.setDefault(previousLocale) }
     }

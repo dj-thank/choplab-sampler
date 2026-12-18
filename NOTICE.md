@@ -26,7 +26,7 @@ DUSTY JAZZ、BOOM BAP、VINYL SOUL、LO-FI TAPE、CLEAN STUDIO は、
 | AndroidX、Jetpack Compose | [AndroidX](https://android.googlesource.com/platform/frameworks/support/) / Apache-2.0 | 解決されたAAR/JARのnoticeを保持。AndroidX Test runner 1.7.0は対応instrumentation APKだけの明示依存 |
 | Compose Multiplatform、Skiko | [Compose](https://github.com/JetBrains/compose-multiplatform)、[Skiko](https://github.com/JetBrains/skiko) / Apache-2.0 | Skiaなど内包ネイティブ部品のnoticeも保持 |
 | Java Native Access | [JNA](https://github.com/java-native-access/jna) / Apache-2.0 または LGPL-2.1-or-later | 選択した配布条件と同梱native noticeを保持 |
-| ONNX Runtime | [ONNX Runtime](https://github.com/microsoft/onnxruntime) / MIT | ThirdPartyNoticesも含め、Android/Windowsそれぞれのartifactを確認 |
+| ONNX Runtime | [ONNX Runtime](https://github.com/microsoft/onnxruntime) / MIT | Android・Windows・Macの各配布物でThirdPartyNoticesを確認 |
 | youtubedl-android | [youtubedl-android](https://github.com/yausername/youtubedl-android) / GPL-3.0 | 現在のAndroid取込に同梱。Python/FFmpeg等の条件と対応sourceを含めて扱う |
 | NewPipeExtractor v0.26.5 | [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.26.5) / GPL-3.0-or-later | 新しい取込workerのruntime依存。正確なcommit・JAR/POM/module/source JARのhashと推移依存は `config/newpipe-dependencies.json` に固定。公開時は組合せのライセンス条件、対応sourceとbuild手順、表示を実物に合わせて提供 |
 | NewPipeExtractorの推移依存とAndroid NIO desugar | nanojson、jsoup、jsr305、protobuf-javalite、Rhino、`desugar_jdk_libs_nio`、`desugar_jdk_libs_configuration_nio` | 固定座標・個別license表示・取得物hashは `config/newpipe-dependencies.json` を参照。最終APKに実際に含むものを照合し、必要なlicense本文・表示・source提供条件を満たす |
@@ -50,7 +50,9 @@ Androidの任意指定の音声runtime候補は、元のFFmpeg AAR 0.18.1を保�
 
 `scripts/prepare_next_native_candidate.py` と手動のNEXT native candidate workflowは、上記Android/Windows recipeと固定値を再利用して候補appへ接続します。新しいnative依存やlicense例外を追加しません。候補名・CI artifactの保存期間・cross buildの成功によって、対応sourceとnoticeの提供条件は変わりません。対象source cacheと受入の再現手順は [RELEASE](docs/RELEASE.md#配布サイズの測定境界) に記載します。
 
-WindowsのONNX Runtime 1.30.0はMaven Centralの完全な上流JARを取得し、`scripts/prepare_windows_runtime.py` でWindows x64以外のnative entryだけを除いた派生JARを梱包します。全Java class、API、Windows DLL、POM、ThirdPartyNoticesは元のbytesを保持します。元JARのURL/公開SHA-1/size/SHA-256、source JAR、MIT本文の出所、派生JARのbytes/hashと全残存entryの集合hashは `config/windows-onnxruntime.json`、各entryのbytes/hashは同梱 `app/onnxruntime-windows.json` に記録します。再現可能なZIP_STORED形式を用い、外側の配布ZIPで圧縮します。MIT全文は `licenses/onnxruntime-LICENSE.txt` とWindows app内に同梱します。これはWindows用の梱包変換であり、モデル・演算子・精度・codecの削減ではありません。対応sourceを実際に配布物の近くから提供する条件は引き続きRELEASEに従います。
+WindowsとMac NEXTには、Maven CentralのONNX Runtime 1.30.0から `scripts/prepare_desktop_runtime.py` で作成したJARを同梱します。Javaクラス、POM、ThirdPartyNotices、対象OSで読み込むライブラリは元のバイト列を保持します。Windowsはx64用DLL、Mac NEXTはApple Silicon用の `libonnxruntime.dylib` と `libonnxruntime4j_jni.dylib` を使います。対象外のOS用ライブラリとMacのデバッグ情報は除きます。モデル、演算子、精度は変わりません。
+
+上流のJARとソースのURL、サイズ、SHA-256、MITライセンスの出所、OS別の検証値は `config/desktop-onnxruntime.json` にあります。各ファイルのサイズとSHA-256をWindowsの `app/onnxruntime-windows.json` とMac NEXTの `Contents/app/onnxruntime-mac.json` に記録します。JARは再現可能なZIP_STORED形式で作り、配布ZIPで圧縮します。MIT全文は `licenses/onnxruntime-LICENSE.txt` と同梱のライセンスに収録します。対応するソースの提供条件は [配布手順](docs/RELEASE.md) を参照してください。
 
 Windowsのドラム専用モデルは初回の明示分離操作時に既存のcommit固定URLから取得し、165,612,636 bytesとSHA-256を検証して私有cacheへ保存します。これは4stemモデルとは別資産で、旧ドラム専用モデルの成功を4stem品質の証拠にしません。Macの既存モデル同梱構成は維持します。
 

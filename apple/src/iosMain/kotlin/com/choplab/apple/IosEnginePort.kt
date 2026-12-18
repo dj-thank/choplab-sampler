@@ -23,7 +23,13 @@ import kotlin.concurrent.atomics.AtomicInt
 
 internal enum class DriverPhase { STARTING, ATTACHED, EDITING_ONLY, CLOSED }
 internal enum class DriverFault { NONE, NO_OUTPUT, WRITE_FAILED, ACK_TIMEOUT, ACK_CANCELLED, EVENT_LOSS }
-internal data class DriverStatus(val phase: DriverPhase, val fault: DriverFault = DriverFault.NONE, val faults: Long = 0)
+// Distinguish even a fault-free reattachment when StateFlow skips the short detached state.
+internal data class DriverStatus(
+    val phase: DriverPhase,
+    val fault: DriverFault = DriverFault.NONE,
+    val faults: Long = 0,
+    val connectionId: Long = 0,
+)
 internal data class OriginalPlayback(val loaded: Boolean, val playing: Boolean, val sourceFrame: Long, val gain: Float)
 internal sealed interface OriginalPlaybackProbe {
     data class Ready(val playback: OriginalPlayback) : OriginalPlaybackProbe
@@ -49,7 +55,23 @@ internal class IosEnginePort(
     private val acknowledgementMillis: Long = 1_000,
     private val memory: PcmAdmission = PcmAdmission(),
 ) : EnginePort, AutoCloseable {
-    private class EngineView(val engine: EngineCore, val offset: Long) { val identity = Any() }
+    internal class EngineView(val engine: EngineCore, val offset: Long) {
+        // A first contended read after reconnect must preserve the inherited monitor levels.
+        var completed = EngineSnapshot().also { check(engine.readout.copyInto(it)) }
+
+        // Capture one engine for both the read and the conversion to the host clock. The owner
+        // can replace it during the read and the replacement already includes this engine's frames.
+        inline fun transport(read: (EngineView) -> EngineSnapshot, attached: (EngineView) -> Boolean): TransportState {
+            val snapshot = read(this)
+            return TransportState(snapshot.frame + offset, snapshot.sequencePlaying, snapshot.programRevision,
+                snapshot.activeVoices, snapshot.eventOverflows, attached(this),
+                sequenceFrame = snapshot.sequenceFrame, sequencePaused = snapshot.sequencePaused, scratchFrame = snapshot.scratchFrame,
+                metronomeEnabled = snapshot.metronomeEnabled, countInBeatsRemaining = snapshot.countInBeatsRemaining,
+                recordingStartFrame = if (snapshot.recordingStartFrame < 0) -1 else snapshot.recordingStartFrame + offset,
+                recordingStartSequenceFrame = snapshot.recordingStartSequenceFrame,
+                recordingStartedFrame = if (snapshot.recordingStartedFrame < 0) -1 else snapshot.recordingStartedFrame + offset)
+        }
+    }
     private class AcknowledgedReadout(val generation: EngineView) { val snapshot = EngineSnapshot() }
     private class Pending(val command: EngineCommand, val wireCommand: EngineCommand, val generation: EngineView) {
         val answer = CompletableDeferred<Boolean>()
@@ -75,10 +97,9 @@ internal class IosEnginePort(
     val status: StateFlow<DriverStatus> = statusValue.asStateFlow()
     @Volatile private var closed = false
     @Volatile private var ownerStopped = false
-    @Volatile private var outputWanted = true
-    private val faultLatched = AtomicInt(0)
+    private val outputLifecycle = OutputLifecycle()
     @Volatile private var requestedMonitorGain = 1f
-    @Volatile private var engineView: EngineView? = null
+    @Volatile private var engineView: EngineView
     @Volatile private var acknowledgedReadout: AcknowledgedReadout? = null
     @Volatile private var confirmedProgram = EngineProgram.EMPTY
     @Volatile private var attached: IosAudioOutput? = null
@@ -90,8 +111,6 @@ internal class IosEnginePort(
     private val renderNanos = IntArray(RENDER_WINDOW)
     @Volatile private var renderedBlocks = 0L
     private val readLock = HostLock()
-    private var lastCompleted = EngineSnapshot()
-    private var lastIdentity: Any? = null
     private val driverBuffers = memory.reserve(MixerDsp.PCM_BYTES + 1024 * 1024)
 
     init {
@@ -139,11 +158,7 @@ internal class IosEnginePort(
 
     /** Opens a fresh route after a fault or [releaseOutput]; false while starting, attached or closed. */
     fun reattach(): Boolean {
-        if (closed) return false
-        val releasing = !outputWanted
-        outputWanted = true
-        if (!releasing && statusValue.value.phase != DriverPhase.EDITING_ONLY) return false
-        faultLatched.store(0)
+        if (closed || !outputLifecycle.reattach()) return false
         dispatch_semaphore_signal(wake)
         return true
     }
@@ -151,7 +166,7 @@ internal class IosEnginePort(
     /** Lifecycle: close the route while the app is in the background; edits stay usable. */
     fun releaseOutput(): Boolean {
         if (closed) return false
-        outputWanted = false
+        outputLifecycle.release()
         dispatch_semaphore_signal(wake)
         return true
     }
@@ -161,7 +176,7 @@ internal class IosEnginePort(
             if (closed) return Outcome.REFUSED
             val last = lastClientOrder[client]
             if (command.orderId < last || (command.orderId == last && !retry)) return Outcome.REFUSED
-            val current = engineView ?: return Outcome.REFUSED
+            val current = engineView
             val pending = Pending(command, command.relativeTo(current.offset, ++nextWireOrder), current)
             val accepted = requestLock.withLock { if (requests.size >= 64 || closed) false else { requests.addLast(pending); true } }
             if (!accepted) { pending.releasePcm(); return Outcome.REFUSED }
@@ -188,26 +203,18 @@ internal class IosEnginePort(
         }
     }
 
-    override fun snapshot(): TransportState {
-        val snapshot = readout()
-        val current = engineView
-        return TransportState(snapshot.frame + (current?.offset ?: 0), snapshot.sequencePlaying, snapshot.programRevision,
-            snapshot.activeVoices, snapshot.eventOverflows, statusValue.value.phase == DriverPhase.ATTACHED,
-            sequenceFrame = snapshot.sequenceFrame, sequencePaused = snapshot.sequencePaused, scratchFrame = snapshot.scratchFrame,
-            metronomeEnabled = snapshot.metronomeEnabled, countInBeatsRemaining = snapshot.countInBeatsRemaining,
-            recordingStartFrame = if (snapshot.recordingStartFrame < 0) -1 else snapshot.recordingStartFrame + (current?.offset ?: 0),
-            recordingStartSequenceFrame = snapshot.recordingStartSequenceFrame,
-            recordingStartedFrame = if (snapshot.recordingStartedFrame < 0) -1 else snapshot.recordingStartedFrame + (current?.offset ?: 0))
-    }
+    override fun snapshot(): TransportState = engineView.transport(
+        read = { readout(it) },
+        attached = { sourceOutputSession() != null && it === engineView },
+    )
 
-    /** A coherent readout of the current engine; a read colliding with the owner's publication keeps the last one. */
-    private fun readout(): EngineSnapshot = readLock.withLock {
-        val current = engineView
-        if (lastIdentity !== current?.identity) { lastIdentity = current?.identity; lastCompleted = EngineSnapshot() }
+    /** Only control readers take this lock. A collision keeps this engine's last completed block. */
+    private fun readout(current: EngineView = engineView): EngineSnapshot = readLock.withLock {
         val candidate = EngineSnapshot()
-        if (current?.engine?.readout?.copyInto(candidate) == true) lastCompleted = candidate
-        else acknowledgedReadout?.takeIf { it.generation === current && it.snapshot.frame >= lastCompleted.frame }?.let { lastCompleted = it.snapshot }
-        lastCompleted
+        if (current.engine.readout.copyInto(candidate)) current.completed = candidate
+        else acknowledgedReadout?.takeIf { it.generation === current && it.snapshot.frame >= current.completed.frame }
+            ?.let { current.completed = it.snapshot }
+        current.completed
     }
 
     fun playingPads(): Set<Int> {
@@ -217,15 +224,14 @@ internal class IosEnginePort(
             bits and (1L shl (id and 63)) != 0L
         }
     }
-    fun copyMixer(target: MixerSnapshot): Boolean = engineView?.engine?.mixerReadout?.copyInto(target) == true
+    fun copyMixer(target: MixerSnapshot): Boolean = engineView.engine.mixerReadout.copyInto(target)
     fun originalPlayback(): OriginalPlayback = readout().let { OriginalPlayback(it.originalLoaded, it.originalPlaying, it.originalSourceFrame, it.originalMonitorGain) }
     fun originalPlaybackProbe(): OriginalPlaybackProbe {
-        val current = engineView ?: return OriginalPlaybackProbe.Unavailable
-        val session = outputSession
-        if (statusValue.value.phase != DriverPhase.ATTACHED) return OriginalPlaybackProbe.Unavailable
+        val current = engineView
+        val session = sourceOutputSession() ?: return OriginalPlaybackProbe.Unavailable
         val snapshot = EngineSnapshot()
         val copied = current.engine.readout.copyInto(snapshot)
-        if (current !== engineView || session !== outputSession || statusValue.value.phase != DriverPhase.ATTACHED) return OriginalPlaybackProbe.Unavailable
+        if (current !== engineView || session !== sourceOutputSession()) return OriginalPlaybackProbe.Unavailable
         if (!copied) return OriginalPlaybackProbe.Contended
         return OriginalPlaybackProbe.Ready(OriginalPlayback(snapshot.originalLoaded, snapshot.originalPlaying, snapshot.originalSourceFrame, snapshot.originalMonitorGain))
     }
@@ -234,11 +240,12 @@ internal class IosEnginePort(
     fun sourceOutputSession(): Any? {
         val session = outputSession
         val device = attached ?: return null
-        return if (!closed && statusValue.value.phase == DriverPhase.ATTACHED && session === outputSession && device === attached) session else null
+        return if (!closed && statusValue.value.phase == DriverPhase.ATTACHED &&
+            session === outputSession && device === attached && session === outputLifecycle.requested) session else null
     }
 
     fun health(): OutputHealth {
-        val device = attached.takeIf { statusValue.value.phase == DriverPhase.ATTACHED }
+        val device = attached.takeIf { sourceOutputSession() != null }
         val window = minOf(renderedBlocks, RENDER_WINDOW.toLong()).toInt()
         val times = renderNanos.copyOf(window).also { it.sort() }
         val blockNanos = blockFrames * 1_000_000_000.0 / EngineFormat.SAMPLE_RATE
@@ -248,22 +255,23 @@ internal class IosEnginePort(
     }
 
     /** Actual AVAudioPlayerNode completion count; absent when a hardware route is not attached. */
-    fun outputConsumedFrames(): Long? = attached.takeIf { statusValue.value.phase == DriverPhase.ATTACHED }?.consumedFrameCount()
+    fun outputConsumedFrames(): Long? = attached.takeIf { sourceOutputSession() != null }?.consumedFrameCount()
 
     /** Control-thread estimate of when an engine frame reaches the speaker; not a route calibration. */
     fun estimatedOutputNanos(engineFrame: Long): Long? {
         val device = attached ?: return null
-        if (statusValue.value.phase != DriverPhase.ATTACHED) return null
+        val session = sourceOutputSession() ?: return null
         val written = writtenFrame
         if (written < 0) return null
         val remaining = engineFrame - written + device.pendingFrames() + MasterLimiter.LOOKAHEAD_FRAMES
-        if (remaining !in -48_000L..720_000L) return null
+        if (remaining !in -48_000L..720_000L || device !== attached || session !== sourceOutputSession()) return null
         return monotonicNanos() + remaining * 1_000_000_000L / EngineFormat.SAMPLE_RATE
     }
 
     private fun runOwner(first: EngineCore) {
         var activeEngine = first
         var faults = 0L
+        var lastConnectionId = 0L
         var output: IosAudioOutput? = null
         val floats = FloatArray(blockFrames * 2)
         val event = MutableEngineEvent()
@@ -280,38 +288,41 @@ internal class IosEnginePort(
             request.dropped = dropped; request.releasePcm(); request.answer.complete(accepted)
         }
         fun resetToEditingOnly(fault: DriverFault) {
+            if (fault != DriverFault.NONE && output != null) outputLifecycle.fail(outputSession)
             writtenFrame = -1
             attached = null
             outputSession = Any()
             output?.close()
             output = null
-            val offset = requireNotNull(engineView).offset + activeEngine.frame
+            val offset = engineView.offset + activeEngine.frame
             activeEngine.close()
             activeEngine = EngineCore(confirmedProgram, monitorGains = MonitorGains(originalMonitorTarget, songMonitorTarget, handMonitorTarget))
             engineView = EngineView(activeEngine, offset)
             acknowledgedReadout = null
             previousLosses = 0
-            if (fault != DriverFault.NONE) faultLatched.store(1)
             statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, fault, if (fault == DriverFault.NONE) faults else ++faults)
             inFlight.indices.forEach { index -> inFlight[index]?.let { complete(it, false, dropped = true) }; inFlight[index] = null }
         }
-        fun openRoute() {
+        fun openRoute(request: Any) {
             val result = openOutput()
             outputCapability = result.capability
             val opened = result.output
             when {
+                closed || request !== outputLifecycle.requested -> {
+                    opened?.close()
+                    statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, faults = faults)
+                }
                 opened == null -> {
-                    faultLatched.store(1)
+                    outputLifecycle.fail(request)
                     statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, DriverFault.NO_OUTPUT, ++faults)
                 }
-                !outputWanted || closed -> { opened.close(); statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, faults = faults) }
                 else -> {
                     output = opened
                     renderedBlocks = 0
-                    outputSession = Any()
+                    outputSession = request
                     attached = opened
-                    writtenFrame = requireNotNull(engineView).offset + activeEngine.frame
-                    statusValue.value = DriverStatus(DriverPhase.ATTACHED, faults = faults)
+                    writtenFrame = engineView.offset + activeEngine.frame
+                    statusValue.value = DriverStatus(DriverPhase.ATTACHED, faults = faults, connectionId = ++lastConnectionId)
                 }
             }
         }
@@ -319,9 +330,14 @@ internal class IosEnginePort(
         try {
             while (!closed) {
                 ownerLoops++
-                if (output != null && !outputWanted) resetToEditingOnly(DriverFault.NONE)
+                if (output != null && outputSession !== outputLifecycle.requested) resetToEditingOnly(DriverFault.NONE)
                 if (output?.faulted == true) resetToEditingOnly(DriverFault.WRITE_FAILED)
-                if (output == null && outputWanted && faultLatched.load() == 0) openRoute()
+                if (output == null) {
+                    val request = outputLifecycle.requested
+                    if (request != null) openRoute(request)
+                    else if (statusValue.value.phase == DriverPhase.STARTING)
+                        statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, faults = faults)
+                }
                 var work = false
                 inFlight.firstOrNull { it?.cancelled == true }?.let { resetToEditingOnly(it.cancelFault) }
                 while (true) {
@@ -351,7 +367,7 @@ internal class IosEnginePort(
                     if (!work && inFlightCount == 0) { dispatch_semaphore_wait(wake, dispatch_time(DISPATCH_TIME_NOW, 20_000_000)); continue }
                 } else {
                     route.awaitSpace(3_000_000)
-                    if (!route.hasSpace()) continue
+                    if (outputSession !== outputLifecycle.requested || !route.hasSpace()) continue
                 }
 
                 val count = if (route == null) 1 else blockFrames
@@ -397,12 +413,12 @@ internal class IosEnginePort(
                 // An interruption may have stopped the route during awaitSpace or render.
                 // Never enqueue the finished block once that interruption is visible here.
                 if (closed) break
-                if (!outputWanted) { resetToEditingOnly(DriverFault.NONE); continue }
+                if (outputSession !== outputLifecycle.requested) { resetToEditingOnly(DriverFault.NONE); continue }
                 if (route.faulted) { resetToEditingOnly(DriverFault.WRITE_FAILED); continue }
                 // This long-lived NSThread has no UIKit run loop to drain temporary
                 // Objective-C objects created while scheduling AVAudioPlayerNode buffers.
                 if (!autoreleasepool { route.write(floats, count) }) { resetToEditingOnly(DriverFault.WRITE_FAILED); continue }
-                writtenFrame = requireNotNull(engineView).offset + activeEngine.frame
+                writtenFrame = engineView.offset + activeEngine.frame
             }
         } catch (_: Throwable) {
             statusValue.value = DriverStatus(DriverPhase.EDITING_ONLY, DriverFault.WRITE_FAILED, ++faults)

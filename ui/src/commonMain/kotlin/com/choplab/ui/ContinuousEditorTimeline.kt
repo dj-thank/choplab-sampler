@@ -131,7 +131,7 @@ private data class CEPlacementTarget(val visible: Rect, val origin: Offset, val 
     var repeatSettings by remember { mutableStateOf(false) }
     if (repeatSettings) CENoteRepeatDialog(state, onAction) { repeatSettings = false }
     val pad = state.selectedPad
-    val padName = pad?.name?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.ce_empty)
+    val padName = pad.displayName()
     // The fill panel's starting song position while it is open; another PAD closes it.
     var fillFrom by remember(state.selectedPadId) { mutableStateOf<Long?>(null) }
     fillFrom?.let { from -> if (pad != null && pad.kind != ContinuousPadKind.EMPTY) CEPadFillDialog(state, pad, from, onAction) { fillFrom = null } }

@@ -3,7 +3,7 @@ package com.choplab.ui.chop
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import com.choplab.ui.CEAlertDialog
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -50,7 +50,7 @@ data class LiveChopTimingState(
     if (!state.open) return
     var draft by remember(state.route, state.correction) { mutableStateOf(state.correction) }
     fun close() = onAction(ContinuousEditorAction.CloseLiveChopTiming)
-    AlertDialog(onDismissRequest = ::close, modifier = Modifier.testTag("ce-live-timing-panel"),
+    CEAlertDialog(protectsEdits = true, onDismissRequest = ::close, modifier = Modifier.testTag("ce-live-timing-panel"),
         containerColor = CEColor.Cream, titleContentColor = CEColor.Ink, textContentColor = CEColor.Ink,
         title = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(Res.string.chop_timing_title), fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -77,7 +77,7 @@ data class LiveChopTimingState(
                     val less = stringResource(Res.string.ce_decrease, label)
                     val more = stringResource(Res.string.ce_increase, label)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CEButton("−1 ms", { draft = draft.copy(manualMillis = draft.manualMillis - 1) },
+                        CEButton("-1 ms", { draft = draft.copy(manualMillis = draft.manualMillis - 1) },
                             Modifier.weight(1f).semantics { contentDescription = less }, enabled = draft.manualMillis > 0, tag = "ce-live-timing-less")
                         CEButton("+1 ms", { draft = draft.copy(manualMillis = draft.manualMillis + 1) },
                             Modifier.weight(1f).semantics { contentDescription = more }, enabled = draft.manualMillis < 1_000, tag = "ce-live-timing-more")

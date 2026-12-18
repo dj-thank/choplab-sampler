@@ -29,81 +29,85 @@ class MixerHostTest {
             Layout(Locale.JAPANESE, 390, 844, 2f), Layout(Locale.ENGLISH, 1440, 1024, 1f))) {
             Locale.setDefault(locale)
             val f = Fixture()
-            var scene: ImageComposeScene? = null
             try {
                 f.ready()
                 val before = f.backend.studio.document.value
-                scene = ImageComposeScene(width, height, Density(1f, scale), coroutineContext = coroutineContext) {
-                    val state by f.presenter.state.collectAsState()
-                    ContinuousEditor(state, f.presenter::onAction, f.presenter::readout, mixerReadout = f.presenter::readMixer)
+                val production = withEditorScene(
+                    width, height, Density(1f, scale),
+                    cleanup = { f.shutdown() },
+                    content = {
+                        val state by f.presenter.state.collectAsState()
+                        ContinuousEditor(state, f.presenter::onAction, f.presenter::readout, mixerReadout = f.presenter::readMixer)
+                    },
+                ) { scene ->
+                    scene.pointer("ce-nav-BEAT")
+                    scene.pointer("ce-pad-details")
+                    scene.pointer("ce-mixer-open")
+                    scene.setText("ce-mixer-gain", "65")
+                    scene.setText("ce-mixer-pan", "-25")
+                    scene.setText("ce-mixer-low_db", "3")
+                    scene.setText("ce-mixer-delay_send", "40")
+                    assertEquals(before.project, f.backend.studio.document.value.project)
+                    scene.fullHit("ce-mixer-apply", width, height); scene.fullHit("ce-mixer-stop", width, height)
+                    scene.pointer("ce-mixer-apply")
+                    until { f.backend.studio.document.value.revision == before.revision + 1 }
+                    val mixed = f.backend.studio.document.value.project
+                    assertEquals(.65f, mixed.tracks[0].gain); assertEquals(-.25f, mixed.tracks[0].pan)
+                    assertEquals(3f, mixed.tracks[0].fx.insert.eq.lowDb)
+                    assertTrue(f.presenter.dispatch(ContinuousEditorAction.Undo)); assertEquals(before.project, f.backend.studio.document.value.project)
+                    assertTrue(f.presenter.dispatch(ContinuousEditorAction.Redo)); assertEquals(mixed, f.backend.studio.document.value.project)
+                    scene.pointer("ce-nav-SAVE")
+                    scene.pointer("ce-mixer-open")
+                    scene.pointer("ce-mixer-switch-delay")
+                    scene.setText("ce-mixer-delay_time", "10")
+                    scene.setText("ce-mixer-feedback", "0")
+                    scene.setText("ce-mixer-gain", "75")
+                    scene.pointer("ce-mixer-apply")
+                    until { f.backend.studio.document.value.project.mix.delay.enabled }
+                    val edited = f.backend.studio.document.value.project
+                    // The real driver reports actual shared-graph levels with the coherent bus identities.
+                    assertTrue(f.presenter.dispatch(ContinuousEditorAction.PlaySong))
+                    val meter = MixerSnapshot()
+                    until { f.presenter.readMixer(meter) && meter.masterPeak.any { it > 0f } }
+                    assertNotNull((0 until com.choplab.engine.MixerProgram.MAX_BUSES).firstOrNull { meter.program.busId(it) == "bank" })
+                    assertTrue(f.presenter.dispatch(ContinuousEditorAction.StopAll))
+                    scene.pointer("ce-export-bits-16"); scene.pointer("ce-export-tail")
+                    scene.reach("ce-export-bits-16")
+                    val evidence = java.io.File(System.getProperty("choplab.ui.evidenceDir", "build/reports/ui-evidence"), "mixer-save").apply { mkdirs() }
+                    scene.render(System.nanoTime()).use { image -> requireNotNull(image.encodeToData()).use {
+                        java.io.File(evidence, "save-${locale.language}-${width}x$height.png").writeBytes(it.bytes)
+                    } }
+                    scene.pointer("ce-export"); until { f.presenter.state.value.status == ContinuousStatus.EXPORTED }
+                    val exact = Files.newInputStream(f.wav).use(WavCodec::read)
+                    assertEquals(16, exact.info.bits); assertEquals(4096, exact.info.frames)
+                    scene.pointer("ce-export-bits-24"); scene.pointer("ce-export-tail")
+                    scene.pointer("ce-export"); until { f.presenter.state.value.status == ContinuousStatus.EXPORTED }
+                    val tail = Files.newInputStream(f.wav).use(WavCodec::read)
+                    assertEquals(24, tail.info.bits); assertTrue(tail.info.frames > 4096)
+                    scene.pointer("ce-export-stems"); until { f.presenter.state.value.status == ContinuousStatus.EXPORTED }
+                    val entries = linkedMapOf<String, ByteArray>()
+                    ZipInputStream(Files.newInputStream(f.zip)).use { zip ->
+                        while (true) { val entry = zip.nextEntry ?: break; entries[entry.name] = zip.readBytes() }
+                    }
+                    assertEquals(4, entries.size)
+                    assertTrue(entries.getValue("manifest.json").decodeToString().contains("POST_FADER_POST_INSERT_PRE_MASTER"))
+                    for ((name, bytes) in entries) if (name.endsWith(".wav")) {
+                        val info = bytes.inputStream().use(WavCodec::inspect)
+                        assertEquals(32, info.bits); assertEquals(2, info.channels); assertEquals(tail.info.frames, info.frames)
+                    }
+                    scene.pointer("ce-save"); until { f.presenter.state.value.status == ContinuousStatus.SAVED }
+                    val reopened = NextBackend.create(f.root.resolve("reopened"), sinkFactory = { error("No device") }, microphone = { null })
+                    try {
+                        assertTrue(reopened.openProject(f.archive).accepted); until { reopened.studio.work.value.jobId == null }
+                        assertEquals(edited, reopened.studio.document.value.project)
+                        assertContentEquals(f.bytes, reopened.assets.read(f.asset))
+                    } finally { reopened.shutdown() }
+                    f.backend.flushAutosave()
+                    edited
                 }
-                scene.pointer("ce-nav-BEAT")
-                scene.pointer("ce-pad-details")
-                scene.pointer("ce-mixer-open")
-                scene.setText("ce-mixer-gain", "65")
-                scene.setText("ce-mixer-pan", "-25")
-                scene.setText("ce-mixer-low_db", "3")
-                scene.setText("ce-mixer-delay_send", "40")
-                assertEquals(before.project, f.backend.studio.document.value.project)
-                scene.fullHit("ce-mixer-apply", width, height); scene.fullHit("ce-mixer-stop", width, height)
-                scene.pointer("ce-mixer-apply")
-                until { f.backend.studio.document.value.revision == before.revision + 1 }
-                val mixed = f.backend.studio.document.value.project
-                assertEquals(.65f, mixed.tracks[0].gain); assertEquals(-.25f, mixed.tracks[0].pan)
-                assertEquals(3f, mixed.tracks[0].fx.insert.eq.lowDb)
-                assertTrue(f.presenter.dispatch(ContinuousEditorAction.Undo)); assertEquals(before.project, f.backend.studio.document.value.project)
-                assertTrue(f.presenter.dispatch(ContinuousEditorAction.Redo)); assertEquals(mixed, f.backend.studio.document.value.project)
-                scene.pointer("ce-nav-SAVE")
-                scene.pointer("ce-mixer-open")
-                scene.pointer("ce-mixer-switch-delay")
-                scene.setText("ce-mixer-delay_time", "10")
-                scene.setText("ce-mixer-feedback", "0")
-                scene.setText("ce-mixer-gain", "75")
-                scene.pointer("ce-mixer-apply")
-                until { f.backend.studio.document.value.project.mix.delay.enabled }
-                val production = f.backend.studio.document.value.project
-                // The real driver reports actual shared-graph levels with the coherent bus identities.
-                assertTrue(f.presenter.dispatch(ContinuousEditorAction.PlaySong))
-                val meter = MixerSnapshot()
-                until { f.presenter.readMixer(meter) && meter.masterPeak.any { it > 0f } }
-                assertNotNull((0 until com.choplab.engine.MixerProgram.MAX_BUSES).firstOrNull { meter.program.busId(it) == "bank" })
-                assertTrue(f.presenter.dispatch(ContinuousEditorAction.StopAll))
-                scene.pointer("ce-export-bits-16"); scene.pointer("ce-export-tail")
-                scene.reach("ce-export-bits-16")
-                val evidence = java.io.File(System.getProperty("choplab.ui.evidenceDir", "build/reports/ui-evidence"), "mixer-save").apply { mkdirs() }
-                scene.render(System.nanoTime()).use { image -> requireNotNull(image.encodeToData()).use {
-                    java.io.File(evidence, "save-${locale.language}-${width}x$height.png").writeBytes(it.bytes)
-                } }
-                scene.pointer("ce-export"); until { f.presenter.state.value.status == ContinuousStatus.EXPORTED }
-                val exact = Files.newInputStream(f.wav).use(WavCodec::read)
-                assertEquals(16, exact.info.bits); assertEquals(4096, exact.info.frames)
-                scene.pointer("ce-export-bits-24"); scene.pointer("ce-export-tail")
-                scene.pointer("ce-export"); until { f.presenter.state.value.status == ContinuousStatus.EXPORTED }
-                val tail = Files.newInputStream(f.wav).use(WavCodec::read)
-                assertEquals(24, tail.info.bits); assertTrue(tail.info.frames > 4096)
-                scene.pointer("ce-export-stems"); until { f.presenter.state.value.status == ContinuousStatus.EXPORTED }
-                val entries = linkedMapOf<String, ByteArray>()
-                ZipInputStream(Files.newInputStream(f.zip)).use { zip ->
-                    while (true) { val entry = zip.nextEntry ?: break; entries[entry.name] = zip.readBytes() }
-                }
-                assertEquals(4, entries.size)
-                assertTrue(entries.getValue("manifest.json").decodeToString().contains("POST_FADER_POST_INSERT_PRE_MASTER"))
-                for ((name, bytes) in entries) if (name.endsWith(".wav")) {
-                    val info = bytes.inputStream().use(WavCodec::inspect)
-                    assertEquals(32, info.bits); assertEquals(2, info.channels); assertEquals(tail.info.frames, info.frames)
-                }
-                scene.pointer("ce-save"); until { f.presenter.state.value.status == ContinuousStatus.SAVED }
-                val reopened = NextBackend.create(f.root.resolve("reopened"), sinkFactory = { error("No device") }, microphone = { null })
-                try {
-                    assertTrue(reopened.openProject(f.archive).accepted); until { reopened.studio.work.value.jobId == null }
-                    assertEquals(production, reopened.studio.document.value.project)
-                    assertContentEquals(f.bytes, reopened.assets.read(f.asset))
-                } finally { reopened.shutdown() }
-                f.backend.flushAutosave()
-                scene.close(); scene = null; f.shutdown()
                 val restarted = NextBackend.create(f.root.resolve("profile"), sinkFactory = { error("No device") }, microphone = { null })
                 try { assertEquals(production, restarted.studio.document.value.project) } finally { restarted.shutdown() }
-            } finally { scene?.close(); f.close() }
+            } finally { f.close() }
         } } finally { Locale.setDefault(oldLocale) }
     }
 

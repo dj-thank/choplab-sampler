@@ -95,6 +95,8 @@ python scripts/prepare_next_native_candidate.py unpack-windows `
 
 Mac NEXT preview（`:desktop:packageMacLinkedPreview`、workflow `mac-preview.yml`、artifact `choplab-mac-next-preview`）は、4工程・大PADと連動する曲配置から取込・ビート・歌/練習・mix/FX・保存再開・出力までの全制作を検証する、ローカルad-hoc署名・未公証のApple Silicon用CI artifact（7日保存）です。固定済みmedia tool・ドラム分離モデル・ScreenCaptureKit helperを同梱し、複数codecの音源取込、オンライン取込、ドラム分離、端末音録音へ接続しています。同梱Javaによる合成全制作と実codec・実モデル・日英TTS・通常終了再開をそれぞれ検査し、fresh packageとインストール先の更新/bytes照合を分けます。各routeの検証範囲はROADMAPに記録し、同梱だけでprovider・録音許可・聴感受入の成功とは扱いません。Spotify情報の接続は専用metadataセッション（`user-library-read`）で扱い、音源・制作と分離します。public Client IDだけを同梱設定へ渡し、tokenはsession内メモリに保持して終了時に破棄します。OAuth/APIの実観測と、製品全体の一般配布条件の適合が確認できるまではPUBLIC_PASSとしません。旧YouTube自動照合は接続しません。専用bundle ID `com.choplab.sampler.preview.next`、データはPreview領域の `next-v10`。音源ブラウザ更新のbuild31はPreview/NEXTを区別して梱包する。Previewは明示選択した曲だけを旧取得経路へ渡し、NEXTはmetadata専用を保持する。ローカルDMGは同じclean sourceのapp/manifestを格納し、全bytes/署名・read-only mountとマウントしたappの隔離受入を確認する。動作中のbundleは置換せず、既存制作と旧bundleを保持する。GitHub Releaseの公開物ではなく、Developer ID署名・公証・PUBLIC_PASSの成功にも数えません。
 
+Mac NEXTでは、`jpackage` が作成した一時領域のONNX Runtimeだけを署名前にApple Silicon向けに絞ります。開発用の `installDist` とGradleキャッシュは完全な上流JARを保持します。`config/desktop-onnxruntime.json` にある上流・派生JARのサイズとSHA-256、保持したファイルの一覧と各ハッシュを照合します。圧縮後とインストール後にも派生JARと `Contents/app/onnxruntime-mac.json` を検査し、同梱モデルで分離を実行します。別のバージョンに更新する場合は、各OSの必要なライブラリと第三者表示を再確認してください。
+
 Mac NEXTのCI ZIPにはappと同じsource/bytesのmanifest、Python 3用installer、最低macOS版を記載した導入手順を含めます。最終ZIPを展開し、隔離したApplicationsへ新規導入→同じpackageで更新→導入先の全制作・通常終了再開を検査します。appだけのbuild出力で成功しても、この配布経路の成功へ置き換えません。インストール先は標準で利用者のホーム内Applications、以前のapp/manifestは同所の `.choplab-backups` に保存し、制作profileは変更しません。
 
 更新時はmacOSのファイルロックで同時実行を防ぎます。処理が強制終了した場合は、同じZIPから再実行できます。旧版の空フォルダによるロックは自動で解除しません。再起動後、インストーラを開く前に同梱の「はじめに.txt」で対処手順を確認してください。
@@ -127,7 +129,7 @@ source/history scannerを短くすること自体は合格条件ではありま�
 3. Windows全app-imageのversionとruntime/library/resourceを含むhash、最終APK/ZIP内部を検査。source検査だけでは生成物の安全を証明しない。
 4. ZIPは展開前にentry/path/count/size/CRC/local-central整合、compressed span/descriptorの連続所有を検証。safe名のtextでも音声magic/secretを走査。UTF-16/32、comment/extra field、nested ZIPも対象にする。
 5. 既存上限の意味を保持: 4,096 entries、通常text512KiB/member、metadata/output4MiB/archive、decoded text入力4MiB、100:1、LZMA辞書16MiB。nested depth3、通常64archives、16MiB/member、256MiB共有container/expanded上限。NewPipe同梱後の明示Windows app-image/Preview/NEXTとMac NEXT Previewの4種の配布ZIPだけはnested JARを最大80件まで検査する（他の上限と全JAR内容検査は維持）。root/history集計やJIMAGEの例外も無制限化せず、置換にはattack/negative fixtureを付ける。
-6. 正式download後、manifest/hash/attestation/publication前にも最終配布surfaceを検査。SBOMとsource/artifact identityを結び付け、依存licenseと再配布条件をNOTICEへ反映。
+6. 正式download後、manifest/hash/attestation/publication前にも最終配布surfaceを検査。Ubuntuで生成する集約SBOMにWindows x64用のSkikoを含め、公開前にWindowsの配布ZIPから該当JARを読み、ファイル名・版・SHA-256を照合する。SBOMとsource/artifact identityを結び付け、依存licenseと再配布条件をNOTICEへ反映。
 
 公開証明書とprivate keyを区別し、合成fixtureの許容は必要箇所だけに限定します。第三者依存のGPL等はNOTICE追記だけで完了にせず、combined workの配布条件・対応source・build手順を確認します。
 

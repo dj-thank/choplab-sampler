@@ -8,7 +8,6 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.semantics.*
 
 import com.choplab.core.*
-import com.choplab.core.model.Project
 import com.choplab.jvm.WavCodec
 import com.choplab.sampler.source.*
 import com.choplab.sampler.source.newpipe.DetailedYoutubeBackend
@@ -57,24 +56,33 @@ class NextOnlineSourcePortTest {
                 while (backend.studio.work.value.jobId != null || backend.studio.work.value.preparationId != null) delay(2)
             }
             val before = backend.studio.document.value
-            val scene = ImageComposeScene(width = 900, height = 838, coroutineContext = coroutineContext) {
-                val state by presenter.state.collectAsState()
-                val online by presenter.onlineSource.collectAsState()
-                ContinuousEditor(state, presenter::onAction, onlineSource = online)
-            }
-            scene.until { tag("ce-online")?.let { it.size.height >= 48 && !it.config.contains(SemanticsProperties.Disabled) } == true }
-            scene.nodes().mapNotNull { it.config.getOrNull(SemanticsActions.ScrollBy)?.action }.forEach { it(0f, 10_000f) }
-            scene.until { tag("ce-online")!!.boundsInRoot.let { it.height >= 48 && it.top >= 0 && it.bottom <= 838 } }
-            scene.click("ce-online")
-            scene.until { tag("online-query") != null }
-            val controller = requireNotNull(presenter.onlineSource.value)
-            assertTrue(presenter.dispatch(ContinuousEditorAction.ImportOnline))
-            assertSame(controller, presenter.onlineSource.value)
-            suspend fun phase(expected: OnlinePhase) = withTimeout(10_000) {
-                while (controller.state.value.worker.phase != expected || controller.state.value.worker.busy) delay(2)
-            }
-            val saved: Project
-            try {
+            var active: OnlineSourceController? = null
+            val saved = withEditorScene(
+                900, 838,
+                cleanup = {
+                    active?.close()
+                    presenter.close()
+                    ports.close()
+                    backend.shutdown()
+                    scope.cancel()
+                },
+                content = {
+                    val state by presenter.state.collectAsState()
+                    val online by presenter.onlineSource.collectAsState()
+                    ContinuousEditor(state, presenter::onAction, onlineSource = online)
+                },
+            ) { scene ->
+                scene.until { tag("ce-online")?.let { it.size.height >= 48 && !it.config.contains(SemanticsProperties.Disabled) } == true }
+                scene.nodes().mapNotNull { it.config.getOrNull(SemanticsActions.ScrollBy)?.action }.forEach { it(0f, 10_000f) }
+                scene.until { tag("ce-online")!!.boundsInRoot.let { it.height >= 48 && it.top >= 0 && it.bottom <= 838 } }
+                scene.click("ce-online")
+                scene.until { tag("online-query") != null }
+                val controller = requireNotNull(presenter.onlineSource.value).also { active = it }
+                assertTrue(presenter.dispatch(ContinuousEditorAction.ImportOnline))
+                assertSame(controller, presenter.onlineSource.value)
+                suspend fun phase(expected: OnlinePhase) = withTimeout(10_000) {
+                    while (controller.state.value.worker.phase != expected || controller.state.value.worker.busy) delay(2)
+                }
                 assertTrue(controller.dispatch(OnlineSourceAction.Query(candidate.url)))
                 assertTrue(controller.dispatch(OnlineSourceAction.Search)); phase(OnlinePhase.CANDIDATES)
                 assertEquals(0, downloads)
@@ -112,13 +120,14 @@ class NextOnlineSourcePortTest {
                 ZipFile(archive.toFile()).use { zip ->
                     assertContentEquals(originalBytes, zip.getInputStream(requireNotNull(zip.getEntry("assets/${receipt.id}.wav"))).use { it.readBytes() })
                 }
-                saved = backend.studio.document.value.project
+                val project = backend.studio.document.value.project
                 scene.until { tag("online-close")?.config?.contains(SemanticsProperties.Disabled) == false }
                 scene.click("online-stop")
                 scene.click("online-close")
                 scene.until { presenter.onlineSource.value == null && semanticsOwners.size == 1 }
                 assertNull(presenter.onlineSource.value)
-            } finally { scene.close(); controller.close(); presenter.close(); ports.close(); backend.shutdown(); scope.cancel() }
+                project
+            }
             NextBackend.create(profile, sinkFactory = { error("No native output") }, microphone = { null }).use { reopened ->
                 assertEquals(saved, reopened.studio.document.value.project)
                 assertContentEquals(originalBytes, reopened.assets.read(saved.assets.single()))

@@ -9,8 +9,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.choplab.ui.pattern.PatternPhase
 import com.choplab.ui.pattern.StepPatternController
 import com.choplab.ui.pattern.StepPatternPanel
@@ -26,7 +24,7 @@ import kotlinx.coroutines.launch
     val closeFocus = remember { FocusRequester() }
     val close = { onAction(ContinuousEditorAction.CloseStepPatterns) }
     val requestClose: () -> Unit = { scope.launch { if (controller.requestClose()) close() } }
-    Dialog(onDismissRequest = { if (canClose) requestClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog(onDismissRequest = { if (canClose) requestClose() }, protectsEdits = true) {
         Surface(Modifier.widthIn(max = 1000.dp).fillMaxWidth(.96f).fillMaxHeight(.94f).testTag("ce-step-patterns-dialog")
             .onPreviewKeyEvent { event ->
                 if (event.key == Key.Escape && event.type == KeyEventType.KeyDown) {

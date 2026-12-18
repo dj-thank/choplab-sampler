@@ -95,6 +95,39 @@ class ArrangementContractTest {
         assertEquals(32, Arrangement(overlap + overlap.map { ArrangementClip("next-${it.id}", pcm, 1) }).maximumOverlap)
     }
 
+    @Test fun simultaneousEndsAndShorterLateStartsKeepTheSortedMixAfterRestore() {
+        val pcm = source()
+        val clips = List(32) { i -> ArrangementClip("first-$i", pcm, 0, i, i + 6) } +
+            List(32) { i ->
+                val start = if (i % 3 == 0) 6L else 7L
+                val length = if (start == 6L) 15 else 3 + i % 5
+                ArrangementClip("next-$i", pcm, start, i, i + length,
+                    gain = if (i % 2 == 0) .00001f else .73f, trackIndex = i)
+            }
+        val arrangement = Arrangement(clips.reversed(), 24)
+        val mixer = ArrangementMixer()
+        for (start in listOf(0L, 12L, 6L, 1L)) {
+            assertTrue(mixer.restore(arrangement, start))
+            for (frame in start until arrangement.durationFrames) {
+                var left = 0.0
+                var right = 0.0
+                var count = 0
+                for (i in 0 until arrangement.clipCount) {
+                    val clip = arrangement.clip(i)
+                    if (frame !in clip.timelineStartFrame until clip.timelineEndFrame) continue
+                    val at = clip.sourceStartFrame + (frame - clip.timelineStartFrame).toInt()
+                    left += pcm.sample(at, 0) * clip.leftGain.toDouble()
+                    right += pcm.sample(at, 1) * clip.rightGain.toDouble()
+                    count++
+                }
+                assertTrue(mixer.render(frame))
+                assertEquals(count, mixer.activeCount, "frame=$frame")
+                assertEquals(left.toRawBits(), mixer.outputLeft.toRawBits(), "left frame=$frame")
+                assertEquals(right.toRawBits(), mixer.outputRight.toRawBits(), "right frame=$frame")
+            }
+        }
+    }
+
     @Test fun overlapUsesExactSourceRangesPanGainAndUnquantizedTimelineFrames() {
         val pcm = source()
         val arrangement = Arrangement(listOf(

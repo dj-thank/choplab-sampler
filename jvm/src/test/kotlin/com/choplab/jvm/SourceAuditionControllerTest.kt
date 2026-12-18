@@ -33,6 +33,8 @@ class SourceAuditionControllerTest {
             waitUntil { f.driver.status.value.phase == DriverPhase.ATTACHED }
             assertTrue(f.audition.pitch(12f))
             assertTrue(f.audition.play(f.asset))
+            assertTrue(f.audition.originalGain(0f))
+            assertTrue(f.audition.handGain(.5f))
             // Seed this consumer thread with the old route's loaded=true snapshot.
             assertTrue(f.driver.originalPlayback().loaded)
             f.output.lost.set(true)
@@ -43,7 +45,11 @@ class SourceAuditionControllerTest {
             waitUntil { f.output.parked.get() && f.driver.status.value.phase == DriverPhase.ATTACHED }
             f.observe.set(true)
             val result = withReadoutPublishing(f.driver) {
-                // UNDISPATCHED retains the same thread-local old snapshot until the first real command.
+                assertEquals(OriginalPlayback(false, false, 0, 0f), f.driver.originalPlayback(),
+                    "The replacement has no source and inherits the muted monitor")
+                assertEquals(HandPlayback(-1.0, .5f), f.driver.handPlayback())
+                assertEquals(OriginalPlaybackProbe.Contended, f.driver.originalPlaybackProbe())
+                // The session must also reject cached PCM even if no readout can be sampled.
                 val pending = async(start = CoroutineStart.UNDISPATCHED) { f.audition.play(f.asset) }
                 withTimeout(5_000) { f.firstCommand.await() }
                 pending
@@ -57,6 +63,30 @@ class SourceAuditionControllerTest {
         assertEquals(f.beforeBudget, PcmMemoryBudget.shared.statistics().usedBytes)
     }
 
+    @Test fun previewGainAndRestoreBeatTheLastCoherentReadOnTheSameThread() = runBlocking<Unit> {
+        val f = SessionFixture(PcmMemoryBudget.shared.statistics().usedBytes)
+        try {
+            waitUntil { f.driver.status.value.phase == DriverPhase.ATTACHED }
+            assertTrue(f.audition.seek(f.asset, 5_000))
+            assertTrue(f.audition.originalGain(.25f))
+            // The UI thread has already read the original. A and Stop are applied on
+            // another worker before the UI thread collides with the next publication.
+            for ((old, next) in listOf(.25f to 1f, 1f to .25f)) {
+                assertEquals(old, f.driver.originalPlayback().gain)
+                assertTrue(withContext(Dispatchers.Default) { f.audition.originalGain(next) })
+                f.output.hold.set(true)
+                waitUntil { f.output.parked.get() }
+                withReadoutPublishing(f.driver) {
+                    assertEquals(OriginalPlayback(true, false, 5_000L, next), f.driver.originalPlayback())
+                    assertEquals(OriginalPlaybackProbe.Contended, f.driver.originalPlaybackProbe())
+                }
+                f.output.resume()
+                waitUntil { !f.output.parked.get() }
+            }
+        } finally { f.close() }
+        assertEquals(f.beforeBudget, PcmMemoryBudget.shared.statistics().usedBytes)
+    }
+
     @Test fun sameOutputResumesItsAcknowledgedSourceWithoutReloadingOnAContendedFreshReader() = runBlocking<Unit> {
         val f = SessionFixture(PcmMemoryBudget.shared.statistics().usedBytes)
         val reader = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
@@ -66,13 +96,23 @@ class SourceAuditionControllerTest {
             assertTrue(f.audition.play(f.asset))
             waitUntil { f.driver.originalPlayback().sourceFrame >= 4_800 }
             assertTrue(f.audition.pause())
+            assertTrue(f.audition.originalGain(.25f))
             f.output.hold.set(true)
             waitUntil { f.output.parked.get() }
             val position = f.driver.originalPlayback().sourceFrame
             assertTrue(position >= 4_800)
             f.observe.set(true)
             val result = withReadoutPublishing(f.driver) {
-                // A new consumer has no snapshot; contention must not turn an acknowledged source into empty.
+                withContext(reader) {
+                    // The first read on this thread collides with a render publication.
+                    val playback = f.driver.originalPlayback()
+                    assertEquals(OriginalPlayback(true, false, position, .25f), playback)
+                    assertEquals(position, f.audition.nativeFrame(playback))
+                    assertEquals(position, f.audition.nativeFrame())
+                    assertEquals(OriginalPlaybackProbe.Contended, f.driver.originalPlaybackProbe(),
+                        "The UI fallback must not count as proof of natural completion")
+                }
+                // An acknowledged load on this output remains usable while the readout is busy.
                 val pending = async(reader) { f.audition.play(f.asset) }
                 withTimeout(5_000) { f.firstCommand.await() }
                 pending

@@ -45,7 +45,7 @@ jobs:
         run: python3 scripts/release_metadata.py --github-output "$GITHUB_OUTPUT"
 
       - name: Set up JDK 21
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -76,7 +76,7 @@ jobs:
             "system-images;android-36;google_apis;x86_64"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Unit tests, lint, and debug APK
         run: >-
@@ -252,17 +252,17 @@ jobs:
         run: python scripts/release_metadata.py --github-output $env:GITHUB_OUTPUT
 
       - name: Set up JDK 21
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Test and package Windows app-image
         shell: pwsh
-        run: .\gradlew.bat --no-daemon --stacktrace :engine:desktopTest :core:desktopTest :core:compileAndroidMain :jvm:test :ui:desktopTest :ui:compileAndroidMain :app:compilePreviewKotlin :app:mergeExtDexPreview :shared:desktopTest :jvm-core:test :desktop:test :desktop:desktopLongPressUiTest :desktop:desktopUiQualityTest :desktop:packageWindows :desktop:packageWindowsPreview :desktop:packageWindowsLinkedPreview
+        run: .\gradlew.bat --no-daemon --stacktrace :engine:desktopTest :core:desktopTest :core:compileAndroidMain :jvm:test :ui:desktopTest :ui:compileAndroidMain :app:compilePreviewKotlin :app:mergeExtDexPreview :shared:desktopTest :jvm-core:test :desktop:test :desktop:desktopLongPressUiTest :desktop:desktopUiQualityTest :desktop:packageWindows :desktop:packageWindowsPreview :desktop:packageWindowsLinkedPreview :desktop:cyclonedxDirectBom
 
       - name: Verify EXE version, record digest, and archive app-image
         shell: pwsh
@@ -279,6 +279,9 @@ jobs:
             -CompressionLevel Optimal
           $zip = Resolve-Path 'dist/ChopLab-windows-app-image.zip'
           python scripts/check_public_surface.py --archive $zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/verify_sbom.py --sbom desktop/build/reports/cyclonedx-direct/bom.json `
+            --group com.choplab --name desktop --version $env:RELEASE_VERSION --windows-zip $zip --installed-libs desktop/build/install/desktop/lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + (Split-Path -Leaf $zip) |
             Set-Content -Encoding utf8 "$zip.sha256"
@@ -391,13 +394,13 @@ jobs:
         run: bash scripts/run-gitleaks.sh
 
       - name: Set up JDK 21
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Resolve dependencies and generate CycloneDX SBOM
         run: ./gradlew --stacktrace cyclonedxBom
@@ -406,6 +409,7 @@ jobs:
         run: >-
           python3 scripts/verify_sbom.py
           --sbom build/reports/cyclonedx/bom.json
+          --require-windows-skiko
           --group com.choplab
           --name ChopLab
           --version "$(python3 scripts/release_metadata.py | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"

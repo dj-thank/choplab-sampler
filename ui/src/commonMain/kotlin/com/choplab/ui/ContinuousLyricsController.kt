@@ -56,7 +56,13 @@ internal class ContinuousLyricsController(private val studio: Studio, private va
         val timing = LyricTiming(project.tempo.milliBpm)
         mutable.update { it.copy(notice = null, issue = null) }
         return when (action) {
-            LyricAction.Open -> { mutable.update { it.copy(open = true, selectedId = it.selectedId ?: project.lyrics.firstOrNull()?.id) }; true }
+            LyricAction.Open -> {
+                mutable.update { state ->
+                    val selected = state.selectedId?.takeIf { id -> project.lyrics.any { it.id == id } }
+                    state.copy(open = true, selectedId = selected ?: project.lyrics.firstOrNull()?.id)
+                }
+                true
+            }
             LyricAction.Close -> { pending = null; mutable.update { it.copy(open = false, preview = null) }; true }
             is LyricAction.Select -> if (project.lyrics.none { it.id == action.id }) issue(LyricIssue(LyricProblem.UNKNOWN_LINE))
                 else { mutable.update { it.copy(selectedId = action.id) }; true }

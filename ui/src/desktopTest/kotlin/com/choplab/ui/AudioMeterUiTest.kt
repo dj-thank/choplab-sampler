@@ -8,7 +8,7 @@ import kotlinx.coroutines.*
 import kotlin.test.*
 
 class AudioMeterUiTest {
-    @Test fun stereoAndMonoMetersExposeTheirMeasuredChannelAndLevel() = runBlocking<Unit> {
+    @Test fun stereoAndMonoMetersExposeTheirMeasuredChannelAndLevel() = runSceneTest {
         for (input in listOf(
             RecordingInputReadout(peakLevel = .5f, channels = 2, leftPeak = .5f, rightPeak = 0f),
             RecordingInputReadout(peakLevel = .5f, channels = 2, leftPeak = 0f, rightPeak = .5f),

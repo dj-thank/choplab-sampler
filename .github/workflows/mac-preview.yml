@@ -27,6 +27,8 @@ on:
       - 'scripts/tests/test_mac_*.py'
       - 'scripts/acceptance/MacPreviewLifecycle.java'
       - 'scripts/prepare_source_notices.py'
+      - 'scripts/prepare_desktop_runtime.py'
+      - 'scripts/tests/test_desktop_runtime.py'
       - 'scripts/release_metadata.py'
       - 'scripts/check_public_surface.py'
   workflow_dispatch:
@@ -54,13 +56,13 @@ jobs:
           persist-credentials: false
 
       - name: Set up JDK 21
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Prepare the local audio build dependency
         run: |
@@ -121,12 +123,22 @@ jobs:
             --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.StreamFileServicesTest \
             --tests com.choplab.jvm.EditorBackendTest --tests com.choplab.jvm.CacheAndStreamingTest \
             --tests com.choplab.jvm.GlobalPcmBudgetTest \
+            --tests com.choplab.jvm.SourceAuditionControllerTest --tests com.choplab.jvm.AcknowledgedTransportTest \
             --tests com.choplab.jvm.ai.SourceVocalPreviewTest
 
       - name: Package the linked editor as a local ad-hoc Mac app
+        env:
+          CHOPLAB_LONG_CODEC_TEST: '1'
         run: |
+          set -euo pipefail
+          CHOPLAB_TEST_FFMPEG="$(command -v ffmpeg)"
+          CHOPLAB_MEDIA_TOOLS="$(dirname "$CHOPLAB_TEST_FFMPEG")"
+          export CHOPLAB_TEST_FFMPEG CHOPLAB_MEDIA_TOOLS
+          test -x "$CHOPLAB_MEDIA_TOOLS/ffprobe"
           ./gradlew --no-daemon --stacktrace \
-            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest \
+            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest \
+              --tests com.choplab.ui.ProjectTransitionUiTest --tests com.choplab.ui.onboarding.QuickStartGuideTest \
+              --tests com.choplab.ui.ContinuousPcmIdleTest \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.rejectedSourceRange*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.recoveredPadAudio*' \
@@ -139,28 +151,48 @@ jobs:
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPassEndedByTheSong*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopPreservesTheWholePass*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopping*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.handOwnershipEndsOnce*' \
+              --tests com.choplab.ui.vocal.VocalPitchControllerTest --tests com.choplab.ui.vocal.VocalPitchPresenterTest \
+              --tests com.choplab.ui.stretch.BeatStretchControllerTest \
               --tests 'com.choplab.ui.ContinuousEditorTest.adjustingOneThumb*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.changingBothRangeThumbs*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.changingSourcesWithTheSameLength*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.rapid*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.recoveredPad*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPadsStartAndEndMove*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.changingBothRangeThumbs*' --tests 'com.choplab.ui.ContinuousEditorTest.preciseSourceRange*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.chopPad*' --tests 'com.choplab.ui.NoteRepeatUiTest.chopPad*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.liveChopCuts*' --tests 'com.choplab.ui.ContinuousEditorTest.liveChopCuts*' \
+              --tests com.choplab.ui.AccessibilityFollowupTest \
               --tests 'com.choplab.ui.ContinuousEditorTest.sliderDrags*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.onlyAnActiveExport*' \
               --tests 'com.choplab.ui.ContinuousEditorTest.recordingReadoutAndPending*' \
-            :core:desktopTest --tests com.choplab.core.StudioTest \
-            :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
+            :core:desktopTest --tests com.choplab.core.StudioTest --tests com.choplab.core.OutputLifecycleTest --tests com.choplab.core.vocal.RecordingAlignmentTest \
+            :desktop:test --rerun --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
+              --tests com.choplab.desktop.next.LongOriginalAudioDecoderTest \
               --tests 'com.choplab.desktop.next.NextLyricsTest.closingCancels*' \
               --tests 'com.choplab.desktop.next.NextBackendTest.autosaveRestores*' \
               --tests com.choplab.desktop.next.NextEmptyRecordingTest --tests com.choplab.desktop.next.NextNoteRepeatTest \
               --tests 'com.choplab.desktop.next.NextLoopOverdubTest.nextPassAudio*' \
               --tests 'com.choplab.desktop.next.NextLoopOverdubTest.twoMixedBanks*' \
-            --tests com.choplab.desktop.next.JavaSoundMicInputTest \
-            --tests com.choplab.desktop.next.NextMacAudioTest \
-            --tests com.choplab.desktop.next.NextStartupTest \
-            --tests com.choplab.desktop.next.NextProfileLeaseTest \
-            --tests com.choplab.desktop.next.NextQuickStartHostTest \
-            --tests com.choplab.desktop.next.NextDesktopFilesTest \
+              --tests com.choplab.desktop.next.AutoChopHostTest \
+              --tests com.choplab.desktop.next.LiveChopCompletionHostTest \
+              --tests com.choplab.desktop.next.NextDisplaySettingsTest \
+              --tests 'com.choplab.desktop.next.VocalPitchHostIntegrationTest.normalVocalEntry*' \
+              --tests com.choplab.desktop.next.JavaSoundMicInputTest \
+              --tests com.choplab.desktop.next.NextMacAudioTest \
+              --tests com.choplab.desktop.next.NextStartupTest \
+              --tests com.choplab.desktop.next.NextProfileLeaseTest \
+              --tests com.choplab.desktop.next.NextQuickStartHostTest \
+              --tests com.choplab.desktop.next.NextDesktopFilesTest \
             :desktop:prepareMacAudioTools :desktop:packageMacLinkedPreview
+          python3 - <<'PYTHON'
+          from xml.etree import ElementTree
+          suite = ElementTree.parse("desktop/build/test-results/test/TEST-com.choplab.desktop.next.LongOriginalAudioDecoderTest.xml").getroot()
+          if int(suite.get("tests")) < 1 or any(int(suite.get(key)) for key in ("failures", "errors", "skipped")):
+              raise SystemExit("The 400-second FLAC fixture did not run successfully")
+          print("Verified 400-second FLAC import, reverse, save and reopen")
+          PYTHON
 
       - name: Archive and check the app, manifest and installer
         run: |
@@ -175,7 +207,8 @@ jobs:
 
       - name: Install and update from the actual ZIP in an isolated directory
         run: |
-          python3 -m unittest scripts.tests.test_mac_preview_install scripts.tests.test_mac_preview_distribution
+          python3 -m unittest scripts.tests.test_mac_preview_install scripts.tests.test_mac_preview_distribution \
+            scripts.tests.test_mac_package_configuration scripts.tests.test_desktop_runtime scripts.tests.test_mac_next_acceptance_manifest
           ditto -x -k dist/ChopLab-mac-next-preview.zip "$RUNNER_TEMP/mac-next-download"
           "$RUNNER_TEMP/mac-next-download/インストール.command" --destination "$RUNNER_TEMP/mac-next-install/Applications"
           "$RUNNER_TEMP/mac-next-download/インストール.command" --destination "$RUNNER_TEMP/mac-next-install/Applications"

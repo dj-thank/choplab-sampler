@@ -16,6 +16,9 @@ import tempfile
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from scripts.prepare_desktop_runtime import verify_mac_runtime
 
 
 def run(*command, environment=None, timeout=90):
@@ -60,6 +63,8 @@ def verify_package(app, manifest_path=None):
         path = app / name
         if path.stat().st_size != expected['bytes'] or digest(path) != expected['sha256']:
             raise RuntimeError('Packaged file differs from its manifest: ' + name)
+    runtime = verify_mac_runtime(app / 'Contents/app')
+    print(f"Verified installed Mac ONNX Runtime {runtime['sha256']} ({runtime['entryCount']} unchanged entries)")
     run('codesign', '--verify', '--deep', '--strict', app)
     return manifest
 
@@ -70,7 +75,8 @@ def verify(app, java_home, manifest_path=None, microphone=False):
     java = app / 'Contents/runtime/Contents' / 'Home/bin/java'
     # Do not inherit launch injection or an existing user's data-directory override.
     environment = dict(os.environ)
-    for key in ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'LOCALAPPDATA'):
+    for key in ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'LOCALAPPDATA',
+                'CHOPLAB_MEDIA_TOOLS', 'CHOPLAB_SEPARATOR_MODELS', 'PYTHONPATH', 'PYTHONHOME'):
         environment.pop(key, None)
     environment['PATH'] = '/usr/bin:/bin'
     # These raw packaged-Java fixtures intentionally bypass the product launcher.
@@ -97,6 +103,13 @@ def verify(app, java_home, manifest_path=None, microphone=False):
         if codec_receipt['status'] != 'LOCAL_PASS':
             raise RuntimeError('Packaged original codec self-test did not pass')
         print(codec_result.stdout.strip())
+        tagged = run(java, '-Dchoplab.mediaTools=' + str(libs / 'tools'), '-cp', libs / '*',
+                     'com.choplab.desktop.next.NextTaggedLibrarySelfTest', directory / 'tagged-library',
+                     libs / 'tools/ffmpeg', environment=environment)
+        formats = [line.split()[1] for line in tagged.stdout.splitlines() if line.startswith('TAGGED_LIBRARY_PASS ')]
+        if sorted(formats) != ['flac', 'mp3']:
+            raise RuntimeError('Packaged FLAC and MP3 tag roundtrip did not pass')
+        print(tagged.stdout.strip())
         microphone_result = run(java, '-cp', libs / '*', 'com.choplab.desktop.next.NextMicrophoneSelfTest',
                                 directory / 'microphone', environment=environment)
         microphone_receipt = json.loads(microphone_result.stdout.strip().splitlines()[-1])
@@ -190,7 +203,7 @@ def verify(app, java_home, manifest_path=None, microphone=False):
                           'packageBytes': sum(item['bytes'] for item in manifest['files'].values()),
                           'exportFrames': receipt['exportFrames'], 'normalCloseReopenCycles': 2,
                           'wholeCreation': whole_receipt, 'originalCodecFormats': codec_receipt['formats'],
-                          'restoredProjectAndAudioMatch': True, 'nativeAudio': False,
+                          'taggedLibraryFormats': formats, 'restoredProjectAndAudioMatch': True, 'nativeAudio': False,
                           'nativeMicrophoneProbed': microphone, 'humanAcceptance': False}))
 
 

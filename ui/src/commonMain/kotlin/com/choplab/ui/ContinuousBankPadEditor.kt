@@ -25,8 +25,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.choplab.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -35,16 +33,32 @@ import org.jetbrains.compose.resources.stringResource
 @Composable internal fun CEBankMetadataButton(
     id: Int, name: String, color: Int, role: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier,
 ) {
-    val description = bankMetadataDescription(id, name, role)
-    CEButton("${'A' + id} $name", onClick, modifier.drawWithContent {
+    val label = bankLabel(id, name)
+    val description = bankMetadataDescription(label, role)
+    CEButton(label, onClick, modifier.drawWithContent {
         drawContent()
         drawRect(Color(0xff000000L or color.toLong()), Offset(6.dp.toPx(), size.height - 5.dp.toPx()),
             Size((size.width - 12.dp.toPx()).coerceAtLeast(0f), 3.dp.toPx()))
     }.semantics { contentDescription = description; this.selected = selected }, primary = selected, tag = "ce-bank-$id")
 }
 
-@Composable internal fun bankMetadataDescription(id: Int, name: String, role: String): String =
-    stringResource(Res.string.bp_bank_description, ('A' + id).toString(), name, role)
+/** Persisted projects start with the letter as the name. Resolve the label at display time only. */
+@Composable internal fun bankLabel(id: Int, name: String): String {
+    val letter = ('A' + id).toString()
+    if (name.isNotBlank() && name != letter) return "$letter $name"
+    val hint = when (id) {
+        0 -> Res.string.ce_bank_melody
+        1 -> Res.string.ce_bank_drums
+        2 -> Res.string.ce_bank_oneshot
+        3 -> Res.string.ce_bank_voice
+        else -> return letter
+    }
+    return "$letter ${stringResource(hint)}"
+}
+
+@Composable internal fun bankMetadataDescription(label: String, role: String): String =
+    stringResource(Res.string.bp_bank_description, label,
+        if (role == "samples") stringResource(Res.string.bp_bank_samples) else role)
 
 /** These entries belong beside the existing BEAT details, so they never take space from the large PAD grid. */
 @Composable internal fun CEBankPadEditButtons(
@@ -67,8 +81,7 @@ import org.jetbrains.compose.resources.stringResource
 ) {
     val draft = state.draft ?: return
     val editable = !state.applying && state.problem != BankPadEditProblem.STALE
-    Dialog(onDismissRequest = { if (!state.applying) onAction(BankPadEditAction.Cancel) },
-        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog(onDismissRequest = { if (!state.applying) onAction(BankPadEditAction.Cancel) }, protectsEdits = true) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
             Surface(Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(max = maxHeight).testTag("ce-bank-pad-panel"),
                 shape = RoundedCornerShape(12.dp), color = CEColor.Cream, border = androidx.compose.foundation.BorderStroke(2.dp, CEColor.Ink)) {

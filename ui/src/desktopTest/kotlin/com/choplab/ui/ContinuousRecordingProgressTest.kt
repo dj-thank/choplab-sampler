@@ -17,7 +17,7 @@ import java.util.Locale
 import kotlin.test.*
 
 class ContinuousRecordingProgressTest {
-    @Test fun estimatesAreExplicitAndActualLimitsReplaceThemAfterOpening() = runBlocking<Unit> {
+    @Test fun estimatesAreExplicitAndActualLimitsReplaceThemAfterOpening() = runSceneTest {
         val state = mutableStateOf(ContinuousEditorFixture.state(ContinuousStage.CAPTURE).copy(
             voiceRecordingEstimateMillis = 71_000, systemRecordingEstimateMillis = 25_000,
             capabilities = ContinuousCapability.entries.toSet()))
@@ -39,7 +39,7 @@ class ContinuousRecordingProgressTest {
         } finally { scene.close() }
     }
 
-    @Test fun voiceEstimateFitsTheExistingInstrumentWithoutDisplacingItsPads() = runBlocking<Unit> {
+    @Test fun voiceEstimateFitsTheExistingInstrumentWithoutDisplacingItsPads() = runSceneTest {
         val scene = ImageComposeScene(width = 1440, height = 1024, density = Density(1f), coroutineContext = coroutineContext) {
             ContinuousEditor(ContinuousEditorFixture.state().copy(voiceRecordingEstimateMillis = 71_000), {}, ContinuousEditorFixture::readout)
         }
@@ -53,7 +53,7 @@ class ContinuousRecordingProgressTest {
         } finally { scene.close() }
     }
 
-    @Test fun punchModalReportsOpeningPrerollCaptureSavingAndExplicitClosing() = runBlocking<Unit> {
+    @Test fun punchModalReportsOpeningPrerollCaptureSavingAndExplicitClosing() = runSceneTest {
         val previous = Locale.getDefault()
         try { for (locale in listOf(Locale.US, Locale.JAPAN)) {
             Locale.setDefault(locale)

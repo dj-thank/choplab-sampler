@@ -2,6 +2,7 @@
 
 package com.choplab.ui.pattern
 
+import com.choplab.ui.runSceneTest
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.input.key.*
@@ -17,7 +18,7 @@ import java.util.Locale
 import kotlin.test.*
 
 class StepPatternPanelTest {
-    @Test fun headerFooterAndEscapeUseTheSameDraftAndQueueCloseConfirmation() = runBlocking {
+    @Test fun headerFooterAndEscapeUseTheSameDraftAndQueueCloseConfirmation() = runSceneTest {
         for (dirty in listOf(false, true)) for (entrance in listOf("ce-step-patterns-close", "pattern-close", "escape")) {
             val f = PatternTestFixture()
             var closed = false
@@ -38,10 +39,10 @@ class StepPatternPanelTest {
                 scene.click("ce-step-patterns-close"); scene.click("pattern-close-discard")
                 assertTrue(closed); assertEquals(PatternPhase.CLOSED, f.controller.state.value.phase)
                 assertEquals(0L, f.document.value.revision); assertTrue(f.edits.isEmpty())
-            } finally { scene.close(); f.close() }
+            } finally { try { scene.close() } finally { f.close() } }
         }
     }
-    @Test fun queuedRangeShowsTheInclusiveLastBarForOneAndSeveralRepeatedPatterns() = runBlocking {
+    @Test fun queuedRangeShowsTheInclusiveLastBarForOneAndSeveralRepeatedPatterns() = runSceneTest {
         val previous = Locale.getDefault()
         try { for (locale in listOf(Locale.JAPAN, Locale.US)) {
             Locale.setDefault(locale)
@@ -59,10 +60,10 @@ class StepPatternPanelTest {
                 val label = scene.tag("pattern-queue-range")!!.config[SemanticsProperties.Text].joinToString { it.text }
                 assertTrue(label.contains("3")); assertTrue(label.contains("15"))
                 assertTrue(f.edits.isEmpty())
-            } finally { scene.close(); f.close() }
+            } finally { try { scene.close() } finally { f.close() } }
         } } finally { Locale.setDefault(previous) }
     }
-    @Test fun jaEnDesktopAndPhoneLargeTextCanEditTheLastTripletStepSavePlaceAndClose() = runBlocking<Unit> {
+    @Test fun jaEnDesktopAndPhoneLargeTextCanEditTheLastTripletStepSavePlaceAndClose() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(Triple(1200, 1000, 1f), Triple(390, 844, 2f))) {
@@ -110,7 +111,7 @@ class StepPatternPanelTest {
                     scene.click("pattern-close")
                     assertTrue(closed)
                     assertEquals(PatternPhase.CLOSED, fixture.controller.state.value.phase)
-                } finally { scene.close(); fixture.close() }
+                } finally { try { scene.close() } finally { fixture.close() } }
             }
         } finally { Locale.setDefault(previous) }
     }

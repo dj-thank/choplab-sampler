@@ -57,6 +57,14 @@ def migrate(name: str, original: bytes, target: str) -> bytes:
         if text.count(section) != 1 or text.count(end) != 1 or text.index(section) >= text.index(end):
             raise ValueError("Review the source-only setup instructions")
         text = text[:text.index(section)] + text[text.index(end):]
+        # The standalone checkout is useful before the first push or CI build on its destination.
+        mac = "## Macで試す\n"
+        if text.count(mac) != 1 or text.count("## ソースから起動\n") != 1:
+            raise ValueError("Review the standalone Mac launch instructions")
+        text = text.replace(mac, mac + (
+            "\n**手元で始める場合**　ChopLabフォルダごと作業場所へ移し、[ソースから起動](#ソースから起動) へ進んでください。"
+            "GitHubへの登録は不要です。以下のダウンロード手順は移行先でMacのビルドに成功してから使えます。\n"
+        ))
         if text.count(SOURCE) != 2 or "export_clean_repository.py" in text or "clean-repository.yml" in text:
             raise ValueError("Check the standalone README links")
     if name == ".github/workflows/ci.yml":
@@ -116,7 +124,9 @@ def build(root: Path, temporary: Path, output: Path, target: str) -> dict:
     git(scratch, "init", "--quiet", "--initial-branch=main", "--object-format=sha1")
     date = git(root, "show", "--no-show-signature", "-s", "--format=%cI", revision).decode().strip()
     objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects").decode().strip()
-    env = dict(os.environ, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects,
+    # Git accepts a C-quoted entry here. Keep ':' (or ';' on Windows) inside
+    # a folder name and pass UTF-8 literally instead of JSON's \u escapes.
+    env = dict(os.environ, GIT_ALTERNATE_OBJECT_DIRECTORIES=json.dumps(objects, ensure_ascii=False),
                GIT_AUTHOR_NAME="ChopLab contributors", GIT_COMMITTER_NAME="ChopLab contributors",
                GIT_AUTHOR_EMAIL="choplab@example.invalid", GIT_COMMITTER_EMAIL="choplab@example.invalid",
                GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
@@ -196,11 +206,16 @@ def export(root: Path, output: Path, target: str = TARGET) -> dict:
             "ダウンロードした ZIP の SHA-256 を GitHub Actions の表示と照合してから展開します。\n"
             "展開したフォルダをターミナルで開き、shasum -a 256 -c SHA256SUMS で内容を照合します。\n"
             "手元だけに作る場合は bash create-choplab.sh を実行します。\n"
+            "Macで起動するには JDK 21 と Xcode Command Line Tools を用意し、(cd ChopLab && ./scripts/run_mac_next.sh) を実行します。\n"
+            "初回のビルドにはインターネット接続が必要です。開発用の制作データは ChopLab/work 内に保存されます。\n\n"
             "GitHub を初めて設定する場合は gh auth login -h github.com -p https -s workflow で dj-thank にログインし、Git の認証設定も選びます。\n"
             "GitHub にも新規作成する場合は gh auth status でアカウントを確認し、bash create-choplab.sh --github を実行します。\n"
+            "このコマンドがリポジトリを作るので、GitHub上で事前に作成する必要はありません。\n"
             f"作成先は非公開の {target} です。既存リポジトリや作業ファイルは上書きしません。\n"
             "手元に復元した直後も --github で移行できます。編集は移行完了後に始めてください。\n"
-            "送信中に中断したら、通信状況と gh auth status を確認し、同じ場所で同じコマンドを再実行します。\n"
+            "移行記録を保存した後の送信中断は、通信状況と gh auth status を確認し、同じ場所で同じコマンドを再実行します。\n"
+            "作成要求の途中で中断し、GitHub に同名のリポジトリがあるのに ChopLab/.git/choplab-destination.json がない場合は、\n"
+            "送信を止めます。GitHub で所有者・公開範囲・内容を確認し、移行記録を手作業で作ったり、同名のリポジトリを削除したりしないでください。\n"
             "gh に保存したログインでワークフローの送信権限が足りない場合は gh auth refresh -h github.com -s workflow で追加します。\n"
             "環境変数で認証中の場合は、使用中の認証情報の権限を確認してください。\n"
             "この手順で作成済みの ID が確認できる非公開リポジトリだけで再開します。既存の別リポジトリは変更しません。\n"

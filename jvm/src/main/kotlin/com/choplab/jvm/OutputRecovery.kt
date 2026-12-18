@@ -68,7 +68,7 @@ class OutputRecovery(
             if (watcher == null || !lost(engine.status.value)) return
             reopenedAt = clock()
         }
-        engine.reattach()
+        engine.retryLostOutput()
     }
 
     private fun scheduleAfterLoss(losses: Long) {
@@ -79,7 +79,7 @@ class OutputRecovery(
             for (wait in delaysMillis) {
                 delay(wait)
                 synchronized(lock) { reopenedAt = clock() }
-                engine.reattach()
+                engine.retryLostOutput()
             }
         }
     }

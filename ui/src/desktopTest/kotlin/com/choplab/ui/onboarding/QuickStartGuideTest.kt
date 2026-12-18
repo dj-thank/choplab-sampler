@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 package com.choplab.ui.onboarding
 
+import com.choplab.ui.runSceneTest
 import androidx.compose.runtime.*
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.MotionDurationScale
@@ -16,7 +17,7 @@ import kotlin.math.abs
 import kotlin.test.*
 
 class QuickStartGuideTest {
-    @Test fun jaAndEnKeepGuideActionsReachableAndKeyboardFocusSafeAtDesktopAndSmallPortraitAndLandscape() = runBlocking<Unit> {
+    @Test fun jaAndEnKeepGuideActionsReachableAndKeyboardFocusSafeAtDesktopAndSmallPortraitAndLandscape() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPAN, Locale.US)) for ((width, height, font) in listOf(
@@ -69,12 +70,12 @@ class QuickStartGuideTest {
                     scene.click("next-help-import"); scene.closed()
                     assertEquals(listOf(ContinuousEditorAction.StopAll, ContinuousEditorAction.ImportAudio), actions)
                     assertEquals(3, remembered)
-                } finally { scene.close(); controller.close() }
+                } finally { try { scene.close() } finally { controller.close() } }
             }
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun unavailableImportStaysDisabledWhileStopAndCloseStillWork() = runBlocking<Unit> {
+    @Test fun unavailableImportStaysDisabledWhileStopAndCloseStillWork() = runSceneTest {
         val controller = QuickStartController(this, true, { false }, {})
         var imports = 0; var stops = 0
         val scene = ImageComposeScene(390, 844, density = Density(1f, 2f), coroutineContext = coroutineContext) {
@@ -86,7 +87,7 @@ class QuickStartGuideTest {
             scene.click("next-help-import"); assertEquals(0, imports)
             scene.click("next-help-stop"); assertEquals(1, stops)
             scene.click("next-help-close"); scene.closed(); assertEquals(0, imports)
-        } finally { scene.close(); controller.close() }
+        } finally { try { scene.close() } finally { controller.close() } }
     }
 
     private fun ImageComposeScene.nodes(): List<SemanticsNode> = buildList {

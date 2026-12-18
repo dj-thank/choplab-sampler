@@ -16,7 +16,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.ByteArrayInputStream
 import java.util.Locale
@@ -26,7 +25,7 @@ import kotlin.test.*
 class ContinuousBankPadEditorTest {
     private val output = File(System.getProperty("choplab.ui.evidenceDir")).resolve("bank-pad-editor").apply { mkdirs() }
 
-    @Test fun aClosedDraftStillBlocksPointersUntilTheDialogLayerIsReleased() = runBlocking {
+    @Test fun aClosedDraftStillBlocksPointersUntilTheDialogLayerIsReleased() = runSceneTest {
         val h = BankPadEditorHarness()
         val actions = mutableListOf<BankPadEditAction>()
         // Drive frames explicitly: the race must not depend on this machine's rendering speed.
@@ -75,10 +74,10 @@ class ContinuousBankPadEditorTest {
             assertEquals(listOf(BankPadEditAction.OpenPad), actions.drop(ready), "After release one pointer opens exactly one editor")
             assertIs<BankPadDraft.PadSound>(h.controller.view.value.draft)
             assertEquals(0, h.studio.document.value.revision)
-        } finally { scene.close(); h.close() }
+        } finally { try { scene.close() } finally { h.close() } }
     }
 
-    @Test fun normalBankDisplayUsesCommittedNameRoleAndColorThenFollowsUndo() = runBlocking {
+    @Test fun normalBankDisplayUsesCommittedNameRoleAndColorThenFollowsUndo() = runSceneTest {
         val h = BankPadEditorHarness()
         val scene = ImageComposeScene(width = 390, height = 844, density = Density(1f, 2f), coroutineContext = coroutineContext) {
             val document by h.studio.document.collectAsState()
@@ -110,10 +109,10 @@ class ContinuousBankPadEditorTest {
             scene.settle()
             assertEquals(0x4477aa, color())
             assertFalse(scene.tag("ce-bank-0").config[SemanticsProperties.ContentDescription].single().contains("Rhythm"))
-        } finally { scene.close(); h.close() }
+        } finally { try { scene.close() } finally { h.close() } }
     }
 
-    @Test fun japaneseAndEnglishEditorsKeepRealInputsAndFixedActionsReachableOnWideAndCompactAtFontTwo() = runBlocking {
+    @Test fun japaneseAndEnglishEditorsKeepRealInputsAndFixedActionsReachableOnWideAndCompactAtFontTwo() = runSceneTest {
         val previous = Locale.getDefault()
         try {
             for (locale in listOf(Locale.JAPANESE, Locale.ENGLISH)) for ((width, height, fontScale) in listOf(
@@ -172,12 +171,12 @@ class ContinuousBankPadEditorTest {
                     scene.awaitBankPadDialogClosed()
                     assertEquals(2, h.studio.document.value.revision)
                     assertNotEquals("Cancelled", h.studio.document.value.project.banks[0].name)
-                } finally { scene.close(); h.close() }
+                } finally { try { scene.close() } finally { h.close() } }
             }
         } finally { Locale.setDefault(previous) }
     }
 
-    @Test fun invalidAndStaleDraftsDisableApplyAndRetainAnAccessibleCancel() = runBlocking {
+    @Test fun invalidAndStaleDraftsDisableApplyAndRetainAnAccessibleCancel() = runSceneTest {
         val h = BankPadEditorHarness()
         val scene = ImageComposeScene(width = 390, height = 844, density = Density(1f, 2f), coroutineContext = coroutineContext) {
             val state by h.controller.view.collectAsState()
@@ -203,7 +202,7 @@ class ContinuousBankPadEditorTest {
             scene.click("ce-bank-pad-cancel")
             assertNull(h.controller.view.value.draft)
             assertEquals(0, h.studio.document.value.revision)
-        } finally { scene.close(); h.close() }
+        } finally { try { scene.close() } finally { h.close() } }
     }
 
     private fun ImageComposeScene.nodes(): List<SemanticsNode> = buildList {

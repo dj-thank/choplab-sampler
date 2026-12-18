@@ -8,7 +8,16 @@ on:
       - '.github/ISSUE_TEMPLATE/config.yml'
       - 'README.md'
       - 'gradle.properties'
+      - 'gradle/libs.versions.toml'
+      - 'app/build.gradle.kts'
+      - 'desktop/build.gradle.kts'
+      - 'scripts/verify_android_release.py'
+      - 'scripts/verify_sbom.py'
+      - 'scripts/tests/test_verify_sbom.py'
       - 'scripts/prepare_source_notices.py'
+      - 'config/desktop-onnxruntime.json'
+      - 'scripts/prepare_desktop_runtime.py'
+      - 'scripts/tests/test_desktop_runtime.py'
       - 'scripts/export_clean_repository.py'
       - 'scripts/create_choplab.sh'
       - 'scripts/tests/test_clean_repository.py'
@@ -48,6 +57,7 @@ jobs:
           fi
           cat repository.json
       - name: Verify the restored repository and its source archive
+        id: restored
         shell: bash
         run: |
           set -euo pipefail
@@ -65,14 +75,14 @@ jobs:
           python3 scripts/check_repo.py --history
           python3 scripts/check_public_surface.py --source-archive ../ChopLab-source.zip
           bash scripts/run-gitleaks.sh
-          python3 scripts/release_metadata.py --check-monotonic
+          python3 scripts/release_metadata.py --check-monotonic --github-output "$GITHUB_OUTPUT"
           python3 scripts/prepare_source_notices.py --platform all --require-committed \
             --out "$RUNNER_TEMP/notices" --archive "$RUNNER_TEMP/notices.zip"
           python3 -m unittest discover -s scripts/tests -p 'test_*.py'
           python3 -m unittest discover -s apple/scripts -p 'test_*.py'
           test -z "$(git status --porcelain)"
       - name: Set up JDK 21
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -83,7 +93,7 @@ jobs:
       - name: Install the selected compile platform
         run: sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
       - name: Compile the restored desktop app and test audio, editing and recovery
@@ -95,9 +105,12 @@ jobs:
             :engine:desktopTest --tests com.choplab.engine.EngineContractTest --tests com.choplab.engine.DspContractTest --tests com.choplab.engine.PagedPcmTest --tests com.choplab.engine.MixerContractTest --tests com.choplab.engine.ArrangementContractTest \
             :jvm:test --tests com.choplab.jvm.PersistenceTest --tests com.choplab.jvm.EditorBackendTest --tests com.choplab.jvm.CacheAndStreamingTest \
               --tests com.choplab.jvm.GlobalPcmBudgetTest \
-              --tests com.choplab.jvm.StreamFileServicesTest --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.AssetStagingRecoveryTest \
+              --tests com.choplab.jvm.SourceAuditionControllerTest --tests com.choplab.jvm.AcknowledgedTransportTest \
+              --tests com.choplab.jvm.StreamFileServicesTest --tests com.choplab.jvm.StreamingOutputRecoveryTest --tests com.choplab.jvm.AssetStagingRecoveryTest --tests com.choplab.jvm.ai.SourceVocalPreviewTest \
             :ui:compileAndroidMain :shared:compileAndroidMain \
-            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest --tests com.choplab.ui.ContinuousPcmIdleTest --tests com.choplab.ui.ContinuousEditorTest \
+            :ui:desktopTest --tests com.choplab.ui.ProjectTransitionTest \
+              --tests com.choplab.ui.ProjectTransitionUiTest --tests com.choplab.ui.onboarding.QuickStartGuideTest \
+              --tests com.choplab.ui.ContinuousPcmIdleTest --tests com.choplab.ui.ContinuousEditorTest \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.closeDuringTransportReset*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.rejectedSourceRange*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.recoveredPadAudio*' \
@@ -110,17 +123,72 @@ jobs:
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPassEndedByTheSong*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopPreservesTheWholePass*' \
               --tests 'com.choplab.ui.ContinuousEditorPresenterTest.stopping*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.handOwnershipEndsOnce*' \
+              --tests com.choplab.ui.vocal.VocalPitchControllerTest --tests com.choplab.ui.vocal.VocalPitchPresenterTest \
+              --tests com.choplab.ui.stretch.BeatStretchControllerTest \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.aPadsStartAndEndMove*' \
+              --tests 'com.choplab.ui.ContinuousEditorTest.changingBothRangeThumbs*' --tests 'com.choplab.ui.ContinuousEditorTest.preciseSourceRange*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.chopPad*' --tests 'com.choplab.ui.NoteRepeatUiTest.chopPad*' \
+              --tests 'com.choplab.ui.ContinuousEditorPresenterTest.liveChopCuts*' --tests 'com.choplab.ui.ContinuousEditorTest.liveChopCuts*' \
               --tests com.choplab.ui.AccessibilityFollowupTest --tests com.choplab.ui.ContinuousKeyboardAccessibilityTest \
-            :core:desktopTest --tests com.choplab.core.StudioTest \
+            :core:desktopTest --tests com.choplab.core.StudioTest --tests com.choplab.core.OutputLifecycleTest --tests com.choplab.core.vocal.RecordingAlignmentTest \
             :desktop:test --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
               --tests 'com.choplab.desktop.next.NextLyricsTest.closingCancels*' \
               --tests 'com.choplab.desktop.next.NextBackendTest.autosaveRestores*' \
               --tests com.choplab.desktop.next.NextEmptyRecordingTest --tests com.choplab.desktop.next.NextNoteRepeatTest \
               --tests 'com.choplab.desktop.next.NextLoopOverdubTest.nextPassAudio*' \
               --tests 'com.choplab.desktop.next.NextLoopOverdubTest.twoMixedBanks*' \
+              --tests com.choplab.desktop.next.AutoChopHostTest \
+              --tests com.choplab.desktop.next.LiveChopCompletionHostTest \
+              --tests com.choplab.desktop.next.NextDisplaySettingsTest \
+              --tests com.choplab.desktop.next.NextDesktopFilesTest \
+              --tests 'com.choplab.desktop.next.VocalPitchHostIntegrationTest.normalVocalEntry*' \
               --tests com.choplab.desktop.next.NextProfileLeaseTest --tests com.choplab.desktop.next.NextStartupTest \
               --tests com.choplab.desktop.next.JavaSoundMicInputTest --tests com.choplab.desktop.next.NextMacAudioTest \
-            :desktop:installDist
+            :desktop:installDist :desktop:cyclonedxDirectBom
+          test -z "$(git status --porcelain)"
+      - name: Reopen a song using only the installed desktop libraries
+        timeout-minutes: 5
+        shell: bash
+        env:
+          VERSION: ${{ steps.restored.outputs.version }}
+          ORT_DISABLE_TELEMETRY: '1'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/new-choplab/ChopLab"
+          python3 scripts/verify_sbom.py --sbom desktop/build/reports/cyclonedx-direct/bom.json \
+            --group com.choplab --name desktop --version "$VERSION" --installed-libs desktop/build/install/desktop/lib
+          scratch="$(mktemp -d "$RUNNER_TEMP/ChopLab studio.XXXXXXXX")"
+          # Reproduce both packaged runtimes from the exact, unchanged library verified above.
+          ort=(desktop/build/install/desktop/lib/onnxruntime-*.jar)
+          test "${#ort[@]}" = 1 && test -f "${ort[0]}" || exit 1
+          for target in mac windows; do
+            python3 scripts/prepare_desktop_runtime.py --platform "$target" --input "${ort[0]}" \
+              --output "$scratch/$target/${ort[0]##*/}" --receipt "$scratch/$target/onnxruntime-$target.json"
+          done
+          java -Xmx512m -Djava.awt.headless=true -Duser.home="$scratch" -Djava.io.tmpdir="$scratch" \
+            -cp 'desktop/build/install/desktop/lib/*' com.choplab.desktop.next.NextWholeCreationSelfTest \
+            --self-test "$scratch" | tee "$scratch/creation.log"
+          tail -n 1 "$scratch/creation.log" | jq -e '
+            .status == "LOCAL_PASS" and .scope == "packaged-headless-whole-creation" and
+            .undoChecks == 15 and (.checks | index("archive-autosave-fresh-backend-all-asset-bytes-and-export") != null) and
+            .pcmAfterCloseBytes == 0 and .pcmPeakBytes > 0 and .pcmPeakBytes <= 134217728'
+      - name: Verify the independent Android Preview with its new build number
+        shell: bash
+        env:
+          VERSION: ${{ steps.restored.outputs.version }}
+          BUILD_NUMBER: ${{ steps.restored.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/new-choplab/ChopLab"
+          test "$BUILD_NUMBER" = "$(jq -er '.buildNumber' ../repository.json)"
+          ./gradlew --no-daemon --stacktrace --max-workers=2 \
+            :shared:testAndroidHostTest :app:testPreviewUnitTest :app:assemblePreview
+          apks=(app/build/outputs/apk/preview/*.apk)
+          [[ "${#apks[@]}" == 1 && "${apks[0]}" == *-unsigned.apk ]]
+          python3 scripts/verify_android_release.py --apk "${apks[0]}" \
+            --application-id com.choplab.sampler.preview --version "$VERSION-preview" --version-code "$BUILD_NUMBER"
+          python3 scripts/check_public_surface.py --archive "${apks[0]}"
           test -z "$(git status --porcelain)"
       - name: Upload the verified Git bundle and source snapshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

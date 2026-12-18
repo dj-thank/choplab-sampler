@@ -146,12 +146,18 @@ class VocalPracticeHostTest {
             Locale.setDefault(locale)
             val h = Harness(); h.prepare()
             val presenter = ContinuousEditorPresenter(h.backend.studio,h.scope,h.ports)
-            val scene = ImageComposeScene(width=width,height=height,density=Density(1f,font),coroutineContext=coroutineContext) {
-                val state by presenter.state.collectAsState()
-                val practice by presenter.vocalPractice.collectAsState()
-                ContinuousEditor(state,presenter::onAction,presenter::readout,vocalPractice=practice)
-            }
-            try {
+            withEditorScene(
+                width, height, Density(1f, font),
+                cleanup = {
+                    presenter.close()
+                    h.close()
+                },
+                content = {
+                    val state by presenter.state.collectAsState()
+                    val practice by presenter.vocalPractice.collectAsState()
+                    ContinuousEditor(state,presenter::onAction,presenter::readout,vocalPractice=practice)
+                },
+            ) { scene ->
                 until { presenter.state.value.permits(ContinuousCapability.VOCAL_PRACTICE) }
                 assertTrue(presenter.dispatch(ContinuousEditorAction.SetOriginalPitch(6f)))
                 val before = h.backend.studio.document.value
@@ -208,7 +214,7 @@ class VocalPracticeHostTest {
                 assertTrue(presenter.dispatch(ContinuousEditorAction.Undo))
                 assertTrue(presenter.dispatch(ContinuousEditorAction.Redo))
                 assertEquals(before.project,h.backend.studio.document.value.project)
-            } finally { scene.close(); presenter.close(); h.close() }
+            }
         } } finally { Locale.setDefault(previous) }
         assertEquals(0L,PcmMemoryBudget.shared.statistics().usedBytes)
     }
