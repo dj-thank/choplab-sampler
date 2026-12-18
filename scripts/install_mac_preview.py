@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import platform
 import plistlib
 from pathlib import Path
 import re
@@ -58,6 +59,25 @@ def macos_version(value):
     return parts + (0,) * (3 - len(parts))
 
 
+class UnsupportedMac(RuntimeError):
+    """The current Mac cannot launch this build. Keep the installed version."""
+
+
+def supports_apple_silicon():
+    # Python launched under Rosetta reports x86_64 even on Apple Silicon.
+    machine = platform.machine()
+    if machine == 'arm64':
+        return True
+    if machine != 'x86_64':
+        return False
+    try:
+        translated = subprocess.check_output(['/usr/sbin/sysctl', '-n', 'sysctl.proc_translated'],
+                                              text=True, stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return translated.strip() == '1'
+
+
 def verify_for_host(app, manifest_path):
     manifest = verify_package(app, manifest_path)
     info = app / 'Contents' / 'Info.plist'
@@ -78,7 +98,9 @@ def verify_for_host(app, manifest_path):
         raise RuntimeError('The signed app and manifest disagree on the minimum macOS version')
     host = subprocess.check_output(['/usr/bin/sw_vers', '-productVersion'], text=True, timeout=10).strip()
     if macos_version(host) < minimum:
-        raise RuntimeError(f'macOS {required} 以降が必要です。現在は {host} です。 / Requires macOS {required} or later')
+        raise UnsupportedMac(f'macOS {required} 以降が必要です。現在は {host} です。 / Requires macOS {required} or later')
+    if manifest['profile'] == 'preview-next' and not supports_apple_silicon():
+        raise UnsupportedMac('ChopLab NEXT には Apple Silicon（M1以降）が必要です。 / Apple Silicon required.')
     return manifest
 
 
@@ -248,7 +270,8 @@ def main():
         receipt = install_package(args.app, args.manifest, args.destination, verify=verify_for_host)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, plistlib.InvalidFileException, subprocess.SubprocessError) as error:
         print('インストールできませんでした / Installation could not finish: ' + str(error))
-        print('開いているアプリを保存して終了し、空き容量とアクセス権を確認して再試行してください。')
+        if not isinstance(error, UnsupportedMac):
+            print('開いているアプリを保存して終了し、空き容量とアクセス権を確認して再試行してください。')
         print('既存の制作データは変更していません。 / Existing project data was not changed.')
         return 1
     print('インストール完了 / Installed: ' + str(args.destination / receipt['application']))

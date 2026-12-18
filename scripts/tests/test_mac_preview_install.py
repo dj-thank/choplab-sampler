@@ -83,10 +83,48 @@ class MacPreviewInstallTest(unittest.TestCase):
 
     def test_version_components_compare_numerically_and_check_all_three_copies(self):
         self.add_plist()
-        with patch('scripts.install_mac_preview.subprocess.check_output', return_value='14.10.0\n') as check:
+        with patch('platform.machine', return_value='arm64'), \
+                patch('scripts.install_mac_preview.subprocess.check_output', return_value='14.10.0\n') as check:
             self.install(verify=verify_for_host)
         self.assertEqual(3, check.call_count)
         self.assert_current()
+
+    def test_next_rejects_intel_unknown_and_failed_translation_probes_before_a_backup(self):
+        self.add_plist()
+        self.old()
+        data = self.sidecar.read_bytes()
+        for machine, translated in [('x86_64', '0'), ('i386', '1'), ('x86_64', ''),
+                                    ('x86_64', 'unknown'), ('x86_64', OSError('cannot read sysctl'))]:
+            with self.subTest(machine=machine, translated=translated), \
+                    patch('platform.machine', return_value=machine), \
+                    patch('scripts.install_mac_preview.subprocess.check_output', side_effect=['15.6', translated]), \
+                    self.assertRaisesRegex(RuntimeError, 'Apple Silicon'):
+                self.install(verify=verify_for_host)
+            self.assertEqual(b'old bytes', (self.target / 'audio.jar').read_bytes())
+            self.assertEqual(data, self.sidecar.read_bytes())
+            self.assertEqual(b'keep production', (self.profile / 'private-project').read_bytes())
+            self.assertFalse((self.destination / '.choplab-install-lock').exists())
+            self.assertFalse((self.destination / '.choplab-backups').exists())
+
+    def test_rosetta_python_on_apple_silicon_can_install_next(self):
+        self.add_plist()
+        with patch('platform.machine', return_value='x86_64'), \
+                patch('scripts.install_mac_preview.subprocess.check_output', side_effect=['15.6', '1\n'] * 3) as probe:
+            self.install(verify=verify_for_host)
+        self.assert_current()
+        self.assertEqual(6, probe.call_count)
+        self.assertEqual(['/usr/sbin/sysctl', '-n', 'sysctl.proc_translated'], probe.call_args.args[0])
+
+    def test_classic_preview_is_not_subject_to_the_next_cpu_requirement(self):
+        self.add_plist(identifier='com.choplab.sampler.preview')
+        original = json.loads(self.manifest.read_text())
+        self.manifest.write_text(json.dumps({**original, 'profile': 'preview'}))
+        classic = self.source.rename(self.source.parent / 'ChopLab Preview.app')
+        with patch('platform.machine', return_value='x86_64'), \
+                patch('scripts.install_mac_preview.subprocess.run'), \
+                patch('scripts.install_mac_preview.subprocess.check_output', return_value='15.6') as probe:
+            self.assertEqual('preview', verify_for_host(classic, self.manifest)['profile'])
+        probe.assert_called_once()
 
     def test_wrong_signed_profile_or_system_requirement_and_malformed_host_are_rejected(self):
         with patch('scripts.install_mac_preview.subprocess.check_output', return_value='unknown'):
