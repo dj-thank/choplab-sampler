@@ -3156,7 +3156,10 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         if (closingRequested) return false
         if (patterns.value != null || workBusy() || bankPadBlock(view.value, studio.work.value) != null) { refusal = ContinuousStatus.BUSY; return false }
         val document = studio.document.value
-        if (document.savedRevision != document.revision) {
+        // Restored documents can also start at revision zero. Only bypass the prompt for the
+        // exact startup project, with no edits or redo history to lose.
+        val untouched = document.revision == 0L && !document.canUndo && !document.canRedo && document.project == Project()
+        if (!untouched && document.savedRevision != document.revision) {
             view.update { it.copy(projectSwitch = ProjectSwitch(document.revision, location)) }
             return true
         }

@@ -1,6 +1,7 @@
 package com.choplab.desktop.next
 
 import com.choplab.core.*
+import com.choplab.core.edit.Intent
 import com.choplab.core.model.Project
 import com.choplab.engine.PcmReadStatus
 import com.choplab.jvm.*
@@ -164,6 +165,8 @@ class LongSourceHostIntegrationTest {
             override suspend fun chooseExport(frames: Long) = ExportRequest(restored.files.register(second), frames.toInt(), bits = 24)
         })
         try {
+            assertTrue(restored.studio.dispatch(Action.Edit(Intent.Rename("Unsaved work"))).accepted)
+            idle(restored)
             val beforeOpen = restored.studio.document.value
             assertTrue(restoredPresenter.dispatch(ContinuousEditorAction.OpenProject))
             await { restoredPresenter.state.value.openProjectRevision == beforeOpen.revision }

@@ -13,6 +13,42 @@ import kotlinx.coroutines.flow.first
 import kotlin.test.*
 
 class ProjectTransitionTest {
+    @Test fun untouchedStartupOpensDirectlyFromThePickerOrDrop() = runBlocking<Unit> {
+        for (request in listOf(ContinuousEditorAction.OpenProject, ContinuousEditorAction.OpenProjectFile(Location("dropped")))) {
+            val h = Harness(blank = true)
+            try {
+                val before = h.studio.document.value
+                h.openRelease = CompletableDeferred()
+                assertTrue(h.presenter.dispatch(request))
+                h.until { h.opens == 1 || it.openProjectRevision != null }
+                assertEquals(1, h.opens, "An empty startup document has nothing to save")
+                assertNull(h.presenter.state.value.openProjectRevision)
+                assertEquals(before.project, h.studio.document.value.project)
+                h.openRelease!!.complete(Unit)
+                h.until { it.projectTitle == "Chosen project" }
+                assertEquals(if (request == ContinuousEditorAction.OpenProject) "chosen" else "dropped", h.openedLocation?.handle)
+                assertEquals(0, h.saves)
+            } finally { h.openRelease?.complete(Unit); h.close() }
+        }
+    }
+
+    @Test fun undoingBackToBlankKeepsTheOpenPromptAndRedoHistory() = runBlocking<Unit> {
+        val h = Harness(blank = true)
+        try {
+            assertTrue(h.studio.dispatch(Action.Edit(Intent.Rename("My song"))).accepted)
+            assertTrue(h.studio.dispatch(Action.Undo).accepted)
+            val before = h.studio.document.value
+            assertEquals(Project(), before.project)
+            assertTrue(before.canRedo)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.OpenProject))
+            h.until { it.openProjectRevision == before.revision }
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.CancelOpenProject))
+            assertEquals(0, h.opens)
+            assertTrue(h.studio.dispatch(Action.Redo).accepted)
+            assertEquals("My song", h.studio.document.value.project.title)
+        } finally { h.close() }
+    }
+
     @Test fun pendingSwitchRejectsNativeFileCommandsAndDoesNotReplaceThePendingInput() = runBlocking<Unit> {
         for (opening in listOf(true, false)) {
             val h = Harness()
@@ -248,7 +284,7 @@ class ProjectTransitionTest {
         } finally { pendingPicker?.cancelAndJoin(); h.close() }
     }
 
-    private class Harness(private val monitorAvailable: Boolean = false) {
+    private class Harness(private val monitorAvailable: Boolean = false, blank: Boolean = false) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val asset = Asset("d".repeat(64), "wav", 48, 48_000, 1, 1, "Original")
         val original = byteArrayOf(0, 0, 0, 1)
@@ -262,7 +298,7 @@ class ProjectTransitionTest {
         var openRelease: CompletableDeferred<Unit>? = null
         var writeRelease: CompletableDeferred<Unit>? = null
         var blockPicker: String? = null; var pickerEntered = CompletableDeferred<Unit>(); var pickerCancelled = false
-        val initial = Project(assets = frozenListOf(asset), source = Source(asset.hash, FrameRange(0, 1)),
+        val initial = if (blank) Project() else Project(assets = frozenListOf(asset), source = Source(asset.hash, FrameRange(0, 1)),
             lyrics = frozenListOf(LyricLine("line", "Sing", 0, 960)))
         val engine = object : EnginePort {
             override suspend fun prepare(project: Project, patternId: String, revision: Long) = EngineProgram(revision = revision)
