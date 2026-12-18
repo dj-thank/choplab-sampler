@@ -220,7 +220,7 @@ class DesktopLongPressUiTest {
             val fixture = DeckFixture.create(coroutineContext)
             try {
                 fixture.controller.startPadLoop(0)
-                fixture.mousePress("PAD 02 割り当て済み", 700)
+                fixture.holdAssignedPadForTrim()
                 fixture.mousePress("この音を回してビートへ", 40)
                 fixture.mousePress("かんたんループ", 40)
                 assertEquals(0, fixture.controller.state.value.loopingPadIndex)
@@ -238,7 +238,7 @@ class DesktopLongPressUiTest {
             val fixture = DeckFixture.create(coroutineContext)
             try {
                 fixture.controller.startPadLoop(0)
-                fixture.mousePress("PAD 02 割り当て済み", 700)
+                fixture.holdAssignedPadForTrim()
                 val before = fixture.controller.state.value
                 fixture.audio.failNextTrigger = true
                 fixture.mousePress("この音を回してビートへ", 40)
@@ -335,7 +335,7 @@ class DesktopLongPressUiTest {
             val fixture = DeckFixture.create(coroutineContext)
             try {
                 fixture.controller.setRangeEnd(20000)
-                fixture.mousePress("PAD 02 割り当て済み", 700)
+                fixture.holdAssignedPadForTrim()
                 val before = fixture.controller.state.value
                 fixture.audio.failNextSourcePlay = true
                 fixture.mousePress("元曲全体のチョップ地図", 40)
@@ -355,7 +355,7 @@ class DesktopLongPressUiTest {
             val fixture = DeckFixture.create(coroutineContext, viewportWidth = 360, viewportHeight = 800, fontScale = 1.3f,
                 targetStart = 76000, targetEnd = 80000)
             try {
-                fixture.mousePress("PAD 02 割り当て済み", 700)
+                fixture.holdAssignedPadForTrim()
                 val wave = fixture.nodeWithDescription("選択範囲の波形")
                 assertTrue(wave.description().contains("S 0:09.500、E 0:10.000"))
                 assertTrue(wave.stateDescription().contains("76000から80000フレーム"))
@@ -379,7 +379,7 @@ class DesktopLongPressUiTest {
         withTimeout(H13_UI_TIMEOUT_MILLIS) {
             val fixture = DeckFixture.create(coroutineContext)
             try {
-                fixture.mousePress("PAD 02 割り当て済み", 700)
+                fixture.holdAssignedPadForTrim()
                 fixture.mousePress("ループを回す", 40)
                 val dial = fixture.nodeWithDescription("E 終わり")
                 requireNotNull(dial.config.getOrNull(SemanticsActions.ScrollBy)?.action).invoke(0f, -60f)
@@ -402,7 +402,7 @@ class DesktopLongPressUiTest {
             try {
                 fixture.controller.setRangeEnd(20000)
                 val originals = fixture.controller.state.value.pads.take(2).map { listOf(it.globalIndex, it.audio?.id, it.startFrame, it.endFrame) }
-                fixture.mousePress("PAD 02 割り当て済み", 700)
+                fixture.holdAssignedPadForTrim()
                 fixture.mousePress("元曲全体のチョップ地図", 40, fractionX = 0.5f)
                 assertTrue(fixture.controller.state.value.sourcePlaying)
                 assertEquals(40000, fixture.controller.state.value.sourcePlayheadFrame)
@@ -722,12 +722,14 @@ class DesktopLongPressUiTest {
             try {
                 fixture.audio.failNextTrigger = true
 
-                fixture.mousePress("PAD 02 割り当て済み", 700)
+                fixture.holdAssignedPadForTrim()
 
                 assertEquals(16_000, fixture.controller.state.value.pads[1].startFrame)
                 assertEquals(32_000, fixture.controller.state.value.pads[1].endFrame)
-                assertTrue(fixture.hasDescription("選択範囲の波形"))
-                assertTrue(fixture.hasDescription("選択範囲の波形"))
+                assertEquals(1, fixture.controller.state.value.selectedPad)
+                assertFalse(fixture.audio.failNextTrigger, "The failed audition must actually run")
+                assertTrue(fixture.audio.padRequests.isEmpty())
+                assertTrue(fixture.nodeWithDescription("選択範囲の波形").stateDescription().contains("16000から32000フレーム"))
                 fixture.assertOffscreen()
             } finally {
                 fixture.close()
@@ -837,7 +839,16 @@ private class DeckFixture private constructor(
         assertTrue(action())
     }
 
-    suspend fun mousePress(node: SemanticsNode, holdMillis: Long, fractionX: Float = 0.5f) {
+    suspend fun holdAssignedPadForTrim() {
+        mousePress(readyNodeWithDescription("PAD 02 割り当て済み"), 700, awaitTrim = true)
+    }
+
+    suspend fun mousePress(
+        node: SemanticsNode,
+        holdMillis: Long,
+        fractionX: Float = 0.5f,
+        awaitTrim: Boolean = false,
+    ) {
         val bounds = node.boundsInRoot
         val position = Offset(bounds.left + bounds.width * fractionX, bounds.center.y)
         val pressedAt = System.nanoTime()
@@ -850,15 +861,21 @@ private class DeckFixture private constructor(
             buttons = PointerButtons(isPrimaryPressed = true),
             button = PointerButton.Primary,
         )
-        settle(holdMillis)
-        inputTrace += "Mouse Release position=$position elapsedMs=${(System.nanoTime() - pressedAt) / 1_000_000}"
-        scene.sendPointerEvent(
-            PointerEventType.Release,
-            position,
-            type = PointerType.Mouse,
-            buttons = PointerButtons(),
-            button = PointerButton.Primary,
-        )
+        try {
+            settle(holdMillis)
+            // The recognizer and the rendered editor can lag behind the wall clock on a busy host.
+            // Keep the pointer down until the actual trim UI appears, with the same bounded wait as a click.
+            if (awaitTrim) readyNodeWithDescription("選択範囲の波形")
+        } finally {
+            inputTrace += "Mouse Release position=$position elapsedMs=${(System.nanoTime() - pressedAt) / 1_000_000}"
+            scene.sendPointerEvent(
+                PointerEventType.Release,
+                position,
+                type = PointerType.Mouse,
+                buttons = PointerButtons(),
+                button = PointerButton.Primary,
+            )
+        }
         settle(100)
     }
 
