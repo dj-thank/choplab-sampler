@@ -29,6 +29,19 @@ class DistributionSizeTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exactly arm64"):
                 measure(apk, "android-release")
 
+    def test_release_size_limits_are_inclusive_for_each_platform(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            package = Path(temporary) / "release.zip"
+            with zipfile.ZipFile(package, "w") as archive:
+                archive.writestr("lib/arm64-v8a/test.so", b"fixture")
+            for kind, limit in (("android-release", 50_000_000), ("windows", 200_000_000)):
+                for size, result in ((limit, "PASS"), (limit + 1, "FAIL")):
+                    with self.subTest(kind=kind, size=size), patch.object(Path, "stat", return_value=SimpleNamespace(st_size=size)):
+                        report = measure(package, kind)
+                        self.assertEqual(result, report["sizeGate"])
+                        self.assertEqual(limit, report["limitBytes"])
+                        self.assertFalse(report["candidateOnly"])
+
     def test_windows_initial_and_final_budgets_are_distinct(self):
         with tempfile.TemporaryDirectory() as temporary:
             package = Path(temporary) / "windows.zip"
