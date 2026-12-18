@@ -2939,8 +2939,7 @@ class ContinuousEditorPresenterTest {
             assertEquals(listOf(0L, 24_000L), h.studio.document.value.project.clips.map { ContinuousClipEdits.startFrame(h.studio.document.value.project, it) }.sorted())
             assertEquals(before + 1, h.engine.prepares, "Prepared once, never cancelled")
             // Closing the editor with a pass running keeps what was played.
-            h.presenter.onAction(ContinuousEditorAction.SelectPad(0))
-            h.until { it.selectedPadId == 0 }
+            h.selectAfterQueuedStop(1)
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordHits))
             h.until { it.recordingHits }
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.CaptureHit(0, 49_920)))
@@ -3297,20 +3296,46 @@ class ContinuousEditorPresenterTest {
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.StopVoice))
             assertEquals("VOICE 1", h.studio.document.value.project.pads[48].name)
             assertEquals(before + 1, h.engine.prepares, "Prepared once, never cancelled")
-            // Let the queued stop run first: UI events run in order.
-            h.presenter.onAction(ContinuousEditorAction.SelectPad(0))
-            h.until { it.selectedPadId == 0 }
+            assertEquals(48, h.studio.selection.value.padId)
+            h.selectAfterQueuedStop(0)
             // One sent just before (so nothing held it back) cancels the edit, which is then added again.
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordVoice))
+            val beforeRetry = h.engine.prepares
             h.engine.duringPrepare = { h.studio.dispatch(Action.CancelWork) }
             assertTrue(h.presenter.dispatch(ContinuousEditorAction.StopVoice))
             assertNull(h.engine.duringPrepare)
+            assertEquals(beforeRetry + 2, h.engine.prepares, "Exactly one retry of the cancelled edit")
+            assertEquals(listOf("VOICE 1", "VOICE 2"), h.ports.voiceNames)
+            assertEquals(2, h.studio.document.value.project.takes.size)
             assertEquals("VOICE 2", h.studio.document.value.project.pads[49].name)
-            h.until { it.status == ContinuousStatus.VOICE_SAVED }
-            // The cancelled attempt's own notice comes later and does not replace the message.
+            h.until { it.selectedPadId == 49 && it.status == ContinuousStatus.VOICE_SAVED }
+            // The cancelled attempt's scoped reply must not replace the saved message.
             delay(200)
             assertEquals(ContinuousStatus.VOICE_SAVED, h.presenter.state.value.status)
         } finally { h.close() }
+    }
+
+    @Test fun aPreviousPadSnapshotCannotAcknowledgeTheStopQueuedDuringSave() = runBlocking<Unit> {
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val resume = java.util.concurrent.CountDownLatch(1)
+        executor.submit { resume.await() }
+        val dispatcher = executor.asCoroutineDispatcher()
+        val h = Harness(voice = true, presenterDispatcher = dispatcher)
+        try {
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.PlacePad(0, null, 0)))
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RecordVoice))
+            h.engine.duringPrepare = { h.presenter.onAction(ContinuousEditorAction.StopAll) }
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.StopVoice))
+            assertEquals(48, h.studio.selection.value.padId)
+            assertEquals(0, h.presenter.state.value.selectedPadId, "The screen still shows the initial PAD")
+
+            val stopped = async(start = CoroutineStart.UNDISPATCHED) { h.selectAfterQueuedStop(0) }
+            assertFalse(stopped.isCompleted, "The queued stop and selection have not run")
+            resume.countDown()
+            stopped.await()
+            assertEquals(0, h.studio.selection.value.padId)
+            assertEquals("VOICE 1", h.studio.document.value.project.pads[48].name)
+        } finally { resume.countDown(); h.close(); dispatcher.close() }
     }
 
     @Test fun anEditCancelledWhileItIsPreparedSaysSo() = runBlocking<Unit> {
@@ -3790,6 +3815,16 @@ class ContinuousEditorPresenterTest {
             gate.countDown()
             h.until { it.status == ContinuousStatus.RESCUED }
         } finally { gate.countDown(); h.close(); dispatcher.close() }
+    }
+
+    /** A direct dispatch can overtake queued UI actions. Wait for a real selection change behind Stop. */
+    private suspend fun Harness.selectAfterQueuedStop(padId: Int) {
+        assertNotEquals(padId, studio.selection.value.padId)
+        presenter.onAction(ContinuousEditorAction.SelectPad(padId))
+        withTimeout(5_000) {
+            studio.selection.first { it.padId == padId }
+            presenter.state.first { it.selectedPadId == padId }
+        }
     }
 
     /** The projected panel can still describe the previous hold; await the real endpoint as well. */
