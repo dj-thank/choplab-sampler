@@ -14,6 +14,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.LockSupport
 import kotlin.test.*
 
 class AudioHostRecoveryBoundaryTest {
@@ -46,10 +47,22 @@ class AudioHostRecoveryBoundaryTest {
 
     @Test fun autosavedVoiceRestartsAtCleanupEvenWhenNoAcknowledgementCodeRan() = runBlocking<Unit> {
         val profile = Files.createTempDirectory("voice-commit-crash-")
-        val backend = NextBackend.create(profile, sinkFactory = { Sink("synthetic") }, microphone = { ToneInput() })
+        // Both simulated devices must advance at 48 kHz. A 1 ms write of 256 frames can
+        // run ahead of the armed input and put even a zero-bar cue before its start time.
+        val sink = NextWholeCreationSelfTest.ClockedSink()
+        val backend = NextBackend.create(profile, sinkFactory = { sink }, microphone = { ToneInput() })
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val ports = DesktopEditorPorts(backend) { null }
+        var start: VoiceStart? = null
+        var cue = "not reached"
         val presenter = ContinuousEditorPresenter(backend.studio, scope, object : ContinuousEditorPorts by ports {
+            override val recordingCue = object : RecordingCuePort by ports.recordingCue {
+                override suspend fun startArmedVoice(maxSeconds: Int) =
+                    ports.recordingCue.startArmedVoice(maxSeconds).also { start = it }
+                override fun cueVoiceAt(engineFrame: Long) = ports.recordingCue.cueVoiceAt(engineFrame).also {
+                    cue = "frame=$engineFrame accepted=$it sinkFrames=${sink.frames}"
+                }
+            }
             override suspend fun acknowledgeVoiceTake() {
                 backend.flushAutosave()
                 error("Synthetic process boundary after autosave and before acknowledgement")
@@ -58,7 +71,9 @@ class AudioHostRecoveryBoundaryTest {
         val accepted: com.choplab.core.DocumentState
         try {
             withTimeout(5000) { presenter.state.first { it.permits(ContinuousCapability.RECORD_VOICE) } }
-            assertTrue(presenter.dispatch(ContinuousEditorAction.RecordVoice))
+            val recording = presenter.dispatch(ContinuousEditorAction.RecordVoice)
+            assertTrue(recording, "RecordVoice refused: status=${presenter.state.value.status} start=$start cue=$cue " +
+                "driver=${backend.engine.status.value} receipt=${backend.engine.lastReceipt} transport=${backend.studio.transport.value}")
             await { backend.voice.recordedMillis >= 200 }
             assertFalse(presenter.dispatch(ContinuousEditorAction.StopVoice))
             accepted = backend.studio.document.value
@@ -71,7 +86,10 @@ class AudioHostRecoveryBoundaryTest {
         val recoveredPorts = DesktopEditorPorts(restored) { null }
         val recovered = ContinuousEditorPresenter(restored.studio, recoveredScope, recoveredPorts)
         try {
-            withTimeout(5000) { recovered.state.first { it.pendingRecordingApplied } }
+            // Recovery exposes the accepted take before the restored PAD bank finishes loading.
+            // Use the same readiness signal as the retry button, without retrying the dispatch.
+            withTimeout(5000) { recovered.state.first { it.pendingRecordingApplied && !it.pendingRecordingBusy } }
+            assertFalse(restored.studio.document.value.padAudioPending)
             assertEquals(accepted.project, restored.studio.document.value.project)
             val before = restored.studio.document.value
             assertTrue(recovered.dispatch(ContinuousEditorAction.RetryRecordingSave))
@@ -150,11 +168,17 @@ class AudioHostRecoveryBoundaryTest {
 
     private class ToneInput : MicInput {
         override val sampleRate = 48_000
+        private var startedAt = 0L
+        private var frames = 0L
         @Volatile private var stopped = false
         override fun read(buffer: FloatArray): Int {
             if (stopped) return -1
-            Thread.sleep(10)
+            if (frames == 0L) startedAt = System.nanoTime()
             val count = minOf(buffer.size, 480)
+            frames += count
+            val deadline = startedAt + frames * 1_000_000_000L / sampleRate
+            while (!stopped && System.nanoTime() < deadline) LockSupport.parkNanos((deadline - System.nanoTime()).coerceAtLeast(1))
+            if (stopped) return -1
             for (i in 0 until count) buffer[i] = .25f
             return count
         }

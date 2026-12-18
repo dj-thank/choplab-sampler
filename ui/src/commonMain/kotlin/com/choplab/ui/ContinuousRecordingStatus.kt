@@ -58,7 +58,9 @@ import org.jetbrains.compose.resources.stringResource
                 else -> Res.string.ce_recording_pending
             }
             Text(stringResource(message), Modifier.testTag("ce-recording-pending").semantics { liveRegion = LiveRegionMode.Polite })
-            CEButton(stringResource(Res.string.ce_retry_recording), { onAction(ContinuousEditorAction.RetryRecordingSave) }, tag = "ce-retry-recording")
+            val retry = if (state.pendingRecordingBusy) Res.string.ce_busy else Res.string.ce_retry_recording
+            CEButton(stringResource(retry), { onAction(ContinuousEditorAction.RetryRecordingSave) },
+                enabled = !state.pendingRecordingBusy, reason = stringResource(Res.string.ce_busy), tag = "ce-retry-recording")
             if (state.pendingRecordingCanRecoverSource && !state.pendingRecordingApplied) CEButton(stringResource(Res.string.ce_recover_as_source),
                 { recoverAsSource = true }, tag = "ce-recover-as-source")
             if (!state.pendingRecordingApplied) CEButton(stringResource(Res.string.ce_discard_recording), { discard = ContinuousEditorAction.DiscardPendingRecording }, tag = "ce-discard-pending")

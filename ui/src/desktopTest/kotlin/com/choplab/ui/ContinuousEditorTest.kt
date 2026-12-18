@@ -385,7 +385,13 @@ class ContinuousEditorTest {
             assertTrue(scene.tag("ce-recording-remaining")!!.config[SemanticsProperties.Text].single().text.contains("0:29"))
             scene.click("ce-discard-recording"); assertTrue(actions.isEmpty())
             scene.click("ce-cancel-discard-recording"); assertTrue(actions.isEmpty())
-            state.value = state.value.copy(recordingVoice = false, pendingRecording = true); scene.settle()
+            state.value = state.value.copy(recordingVoice = false, pendingRecording = true, pendingRecordingBusy = true)
+            scene.settle()
+            val blocked = assertNotNull(scene.tag("ce-retry-recording"))
+            assertTrue(blocked.config.contains(SemanticsProperties.Disabled))
+            assertTrue(blocked.config[SemanticsProperties.StateDescription].isNotBlank())
+            state.value = state.value.copy(pendingRecordingBusy = false); scene.settle()
+            assertFalse(scene.tag("ce-retry-recording")!!.config.contains(SemanticsProperties.Disabled))
             val sourceMessage = scene.tag("ce-recording-pending")!!.config[SemanticsProperties.Text].single().text
             state.value = state.value.copy(pendingPadPass = true); scene.settle()
             val padMessage = scene.tag("ce-recording-pending")!!.config[SemanticsProperties.Text].single().text

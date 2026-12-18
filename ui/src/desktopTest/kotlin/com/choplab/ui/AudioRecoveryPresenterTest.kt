@@ -129,20 +129,49 @@ class AudioRecoveryPresenterTest {
         } finally { h.close() }
     }
 
-    private class Harness(decorate: (ContinuousEditorPorts) -> ContinuousEditorPorts) {
+    @Test fun pendingTakeWaitsForRestoredPadAudioAndRetriesCleanupExactlyOnce() = runBlocking<Unit> {
+        val preparing = CompletableDeferred<Unit>()
+        var pending = true
+        var cleanups = 0
+        val h = Harness(preparing) { base -> object : ContinuousEditorPorts by base {
+            override fun voiceInputReadout() = RecordingInputReadout(pendingSave = pending, pendingAccepted = pending)
+            override suspend fun acknowledgeVoiceTake() { cleanups++; pending = false }
+        } }
+        try {
+            h.until { it.pendingRecordingApplied && it.pendingRecordingBusy }
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
+            assertEquals(0, cleanups)
+            assertTrue(h.studio.document.value.padAudioPending)
+            preparing.complete(Unit)
+            h.until { it.pendingRecordingApplied && !it.pendingRecordingBusy }
+            val ready = h.studio.document.value
+            assertFalse(ready.padAudioPending)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
+            h.until { !it.pendingRecording && !it.pendingRecordingBusy }
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.RetryRecordingSave))
+            assertEquals(1, cleanups)
+            assertEquals(ready, h.studio.document.value)
+        } finally { preparing.complete(Unit); h.close() }
+    }
+
+    private class Harness(preparing: CompletableDeferred<Unit>? = null, decorate: (ContinuousEditorPorts) -> ContinuousEditorPorts) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        class TestEngine : EnginePort {
+        class TestEngine(private val preparing: CompletableDeferred<Unit>?) : EnginePort {
             @Volatile var rejectVoice = false
             override suspend fun prepare(project: Project, patternId: String, revision: Long) = EngineProgram(revision = revision)
             override suspend fun prepare(project: Project, target: PlaybackTarget, revision: Long): EngineProgram {
+                preparing?.await()
                 check(!rejectVoice || project.takes.isEmpty())
                 return EngineProgram(revision = revision)
             }
             override suspend fun apply(command: EngineCommand) = true
             override fun snapshot() = TransportState(outputAttached = true)
         }
-        val engine = TestEngine()
-        val initial = Project(assets = frozenListOf(SOURCE, OTHER), source = Source(SOURCE.hash, FrameRange(0, SOURCE.frames)))
+        val engine = TestEngine(preparing)
+        val initial = Project(assets = frozenListOf(SOURCE, OTHER), source = Source(SOURCE.hash, FrameRange(0, SOURCE.frames)),
+            pads = (0..127).map { id ->
+                if (preparing != null && id == 0) Pad(id, SOURCE.hash, FrameRange(0, SOURCE.frames)) else Pad(id)
+            }.frozen())
         val studio = Studio(scope, Services(object : AssetStore {
             override suspend fun containsVerified(asset: Asset) = true
             override suspend fun write(asset: Asset, bytes: ByteArray) = Unit
@@ -152,7 +181,7 @@ class AudioRecoveryPresenterTest {
             override suspend fun open(location: Location) = initial
         }, object : ExportPort {
             override suspend fun export(project: Project, patternId: String, request: ExportRequest): ExportReceipt = error("Unused")
-        }, engine), initial)
+        }, engine), initial, restorePadAudio = preparing != null)
         val presenter = ContinuousEditorPresenter(studio, scope, decorate(object : ContinuousEditorPorts {
             override val voiceAvailable = true
             override suspend fun chooseAudio(): Location? = null

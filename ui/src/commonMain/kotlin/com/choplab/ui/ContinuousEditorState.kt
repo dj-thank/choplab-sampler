@@ -190,6 +190,7 @@ enum class ContinuousScratchSensitivity { FINE, NORMAL, WIDE }
     val autosaveFailed: Boolean = false,
     val pendingRecording: Boolean = false,
     val pendingRecordingApplied: Boolean = false,
+    val pendingRecordingBusy: Boolean = false,
     val pendingPadPass: Boolean = false,
     val pendingRecordingCanRecoverSource: Boolean = false,
     val assetWaveforms: Map<String, WaveformLoadState> = emptyMap(),

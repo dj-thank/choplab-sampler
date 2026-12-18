@@ -3101,7 +3101,8 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         else -> null
     }
     private suspend fun retryRecording(): Boolean {
-        if (studio.work.value.jobId != null || studio.work.value.preparationId != null) return false
+        val work = studio.work.value
+        if (work.jobId != null || work.preparationId != null) { refusal = ContinuousStatus.BUSY; return false }
         val pending = pendingRecording() ?: return false
         view.update { it.copy(pendingRecording = pending, status = ContinuousStatus.SAVING) }
         return when {
@@ -3525,7 +3526,8 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
             closing = v.closing, original = source,
             sourceRangeRejections = v.sourceRangeRejections,
             padAudioNeedsReload = input.document.padAudioPending && !busy,
-            pendingRecording = v.pendingRecording != null || hasPendingInput(), pendingRecordingApplied = pendingRecording()?.applied == true,
+            pendingRecording = pending, pendingRecordingApplied = pendingRecording()?.applied == true,
+            pendingRecordingBusy = pending && busy,
             pendingPadPass = v.pendingRecording?.pass != null,
             pendingRecordingCanRecoverSource = v.pendingRecording?.punch?.let { it.project != p || it.revision != input.document.revision } == true,
             assetWaveforms = v.assetWaveforms, assetWaveformNames = p.assets.associate { it.hash to it.name }, recordingPunch = v.punchRecording,
