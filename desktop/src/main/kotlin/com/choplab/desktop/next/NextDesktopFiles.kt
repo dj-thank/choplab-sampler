@@ -33,8 +33,11 @@ internal fun nextDroppedFile(values: List<*>): NextDroppedFile? {
     return NextDroppedFile(path, project = extension == "choplab")
 }
 
+internal val ContinuousEditorState.editingPanel: Boolean
+    get() = bankPadEditor.draft != null || mixer.draft != null || lyrics.open
+
 internal fun canUseNextFile(state: ContinuousEditorState, capability: ContinuousCapability): Boolean =
-    !state.confirmingProjectSwitch && state.permits(capability) && !state.recordingSource && !state.recordingVoice && !state.recordingHits &&
+    !state.confirmingProjectSwitch && !state.editingPanel && state.permits(capability) && !state.recordingSource && !state.recordingVoice && !state.recordingHits &&
         !state.startingSourceRecording && !state.startingVoiceRecording && !state.recordingSystemAudio && !state.liveChopping
 
 /** Only this editor window accepts files. Never opens URLs, enumerates folders or silently chooses a first file. */

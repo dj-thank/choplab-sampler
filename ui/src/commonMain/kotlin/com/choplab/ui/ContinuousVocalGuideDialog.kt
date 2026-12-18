@@ -6,8 +6,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.choplab.ui.ai.*
 import com.choplab.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -16,7 +14,7 @@ import org.jetbrains.compose.resources.stringResource
     val state by controller.state.collectAsState()
     val close = { onAction(ContinuousEditorAction.CloseVocalGuide) }
     val canClose = state.phase != VocalGuidePhase.APPLYING
-    Dialog({ if (canClose) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog({ if (canClose) close() }, protectsEdits = true) {
         Surface(Modifier.fillMaxWidth(.96f).widthIn(max = 860.dp).fillMaxHeight(.94f).testTag("ce-vocal-guide-dialog")) {
             Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

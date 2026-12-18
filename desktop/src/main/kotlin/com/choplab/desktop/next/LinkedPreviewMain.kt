@@ -76,12 +76,24 @@ fun main() {
     try {
         // Let Compose close the window, then release recording and document ownership before JVM exit.
         application(exitProcessOnExit = false) {
+            val dialogs = remember { EditorDialogs() }
             var closing by remember { mutableStateOf(false) }
             val requestClose: () -> Unit = {
                 if (!closing) {
                     closing = true
+                    val editing = dialogs.protectsEdits || presenter.state.value.editingPanel
                     scope.launch {
                         val closed = try {
+                            if (editing) {
+                                // Cancel an owned file picker before opening a native confirmation. The
+                                // song's autosave cannot include text still being edited in a panel.
+                                presenter.prepareToClose()
+                                if (!ports.confirmDiscardPanelEdits()) {
+                                    presenter.cancelClose()
+                                    closing = false
+                                    return@launch
+                                }
+                            }
                             inception.stop()
                             val readiness = presenter.prepareForQuit()
                             if (readiness == ContinuousEditorPresenter.QuitReadiness.WRITING_FILE) {
@@ -156,11 +168,12 @@ fun main() {
                 val vocalPunch by presenter.vocalPunch.collectAsState()
                 val currentState by rememberUpdatedState(state)
                 val guide by quickStart.state.collectAsState()
-                val dialogOpen = editorDialogOpen || guide.open || state.confirmingProjectSwitch
+                val dialogOpen = editorDialogOpen || dialogs.open || guide.open || state.confirmingProjectSwitch || state.editingPanel
                 val blocked = closing || dialogOpen
                 val currentBlocked by rememberUpdatedState(blocked)
                 // Read the controller too. A native command can arrive before recomposition.
-                fun canEdit() = !currentBlocked && !quickStart.state.value.open && !presenter.state.value.confirmingProjectSwitch &&
+                fun canEdit() = !currentBlocked && !dialogs.open && !quickStart.state.value.open &&
+                    !presenter.state.value.confirmingProjectSwitch && !presenter.state.value.editingPanel &&
                     window.ownedWindows.filterIsInstance<java.awt.Dialog>().none { it.isVisible }
                 val dropHelp = stringResource(Res.string.next_drop_help)
                 val dropTitle = stringResource(Res.string.ce_load_audio)
@@ -208,10 +221,12 @@ fun main() {
                         }
                     }
                 }
-                ContinuousEditor(state,
-                    ::editorAction, presenter::readout, refresh, diagnostics = presenter::diagnostics, mixerReadout = presenter::readMixer,
-                    lyricProposal = lyricProposal, stepPatterns = stepPatterns, vocalGuide = vocalGuide, fourStems = fourStems, inception = inception,
-                    autoChop = autoChop, onlineSource = onlineSource, sourceAnalysis = sourceAnalysis, vocalTakes = vocalTakes, vocalPunch = vocalPunch, vocalPractice = vocalPractice, vocalPitch = vocalPitch, vocalCoach = vocalCoach, beatStretch = beatStretch, quickStart = quickStart)
+                dialogs.Host {
+                    ContinuousEditor(state,
+                        ::editorAction, presenter::readout, refresh, diagnostics = presenter::diagnostics, mixerReadout = presenter::readMixer,
+                        lyricProposal = lyricProposal, stepPatterns = stepPatterns, vocalGuide = vocalGuide, fourStems = fourStems, inception = inception,
+                        autoChop = autoChop, onlineSource = onlineSource, sourceAnalysis = sourceAnalysis, vocalTakes = vocalTakes, vocalPunch = vocalPunch, vocalPractice = vocalPractice, vocalPitch = vocalPitch, vocalCoach = vocalCoach, beatStretch = beatStretch, quickStart = quickStart)
+                }
                 }
             }
         }

@@ -3,7 +3,6 @@ package com.choplab.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -21,7 +20,7 @@ import org.jetbrains.compose.resources.stringResource
     if (failed > 0) CEButton(stringResource(Res.string.ce_waveforms_failed, failed), { open = true },
         Modifier.fillMaxWidth(), tag = "ce-waveforms-failed")
     else if (loading > 0) Text(stringResource(Res.string.ce_waveforms_loading, loading), Modifier.testTag("ce-waveforms-loading"))
-    if (open) AlertDialog(onDismissRequest = { open = false }, modifier = Modifier.testTag("ce-waveforms-dialog"),
+    if (open) CEAlertDialog(onDismissRequest = { open = false }, modifier = Modifier.testTag("ce-waveforms-dialog"),
         title = { Text(stringResource(Res.string.ce_waveforms_title)) }, text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val pending = state.assetWaveforms.entries.filter { it.value != WaveformLoadState.READY }

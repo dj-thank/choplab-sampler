@@ -257,16 +257,22 @@ internal class DesktopEditorPorts(
             }
         }
     }
-    suspend fun confirmCloseWithoutAutosave(recordingPending: Boolean): Boolean {
-        val message = getString(if (recordingPending) Res.string.next_quit_recording else Res.string.next_quit_autosave)
+    suspend fun confirmDiscardPanelEdits(): Boolean =
+        confirmQuit(getString(Res.string.next_quit_panel))
+
+    suspend fun confirmCloseWithoutAutosave(recordingPending: Boolean): Boolean =
+        confirmQuit(getString(if (recordingPending) Res.string.next_quit_recording else Res.string.next_quit_autosave))
+
+    private suspend fun confirmQuit(message: String): Boolean {
         val title = getString(Res.string.next_quit_title)
+        val choices = arrayOf(getString(Res.string.ce_keep_editing), getString(Res.string.next_quit_discard))
         return suspendCancellableCoroutine { answer ->
             SwingUtilities.invokeLater {
                 if (!answer.isActive) return@invokeLater
                 var confirmed = false
                 try {
-                    confirmed = JOptionPane.showConfirmDialog(parent(), message, title, JOptionPane.YES_NO_OPTION,
-                        JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION
+                    confirmed = JOptionPane.showOptionDialog(parent(), message, title, JOptionPane.DEFAULT_OPTION,
+                        JOptionPane.WARNING_MESSAGE, null, choices, choices.first()) == 1
                 } finally { if (answer.isActive) answer.resume(confirmed) }
             }
         }

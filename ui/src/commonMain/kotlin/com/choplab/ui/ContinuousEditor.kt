@@ -16,8 +16,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -216,7 +214,7 @@ import kotlin.math.roundToLong
         fromBar == toBar -> stringResource(Res.string.ce_repeat_plan_one, count, fromBar)
         else -> stringResource(Res.string.ce_repeat_plan, count, fromBar, toBar)
     }
-    AlertDialog(onDismissRequest = close, modifier = Modifier.testTag("ce-repeat-panel"),
+    CEAlertDialog(protectsEdits = true, onDismissRequest = close, modifier = Modifier.testTag("ce-repeat-panel"),
         title = { Text(stringResource(Res.string.ce_repeat_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -261,7 +259,7 @@ import kotlin.math.roundToLong
                                          onAction: (ContinuousEditorAction) -> Unit, close: () -> Unit) {
     var spacing by remember { mutableStateOf(ContinuousGrid.BEAT) }
     var bars by remember { mutableIntStateOf(4) }
-    AlertDialog(onDismissRequest = close, modifier = Modifier.testTag("ce-pad-fill-panel"),
+    CEAlertDialog(protectsEdits = true, onDismissRequest = close, modifier = Modifier.testTag("ce-pad-fill-panel"),
         title = { Text(stringResource(Res.string.ce_pad_fill_title, cePadName(pad.id))) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -304,7 +302,7 @@ import kotlin.math.roundToLong
     val pad = state.selectedPad?.takeIf { state.padPlayOpen } ?: return
     val id = pad.id
     val close = { onAction(ContinuousEditorAction.ClosePadPlay) }
-    AlertDialog(onDismissRequest = close, modifier = Modifier.testTag("ce-pad-play-panel"),
+    CEAlertDialog(onDismissRequest = close, modifier = Modifier.testTag("ce-pad-play-panel"),
         title = { Text(stringResource(Res.string.ce_pad_play_title, cePadName(id))) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -376,7 +374,7 @@ import kotlin.math.roundToLong
 }
 
 @Composable private fun CEDrumKitDialogs(state: ContinuousEditorState, onAction: (ContinuousEditorAction) -> Unit) {
-    if (state.drumKitChooserOpen) AlertDialog(onDismissRequest = { onAction(ContinuousEditorAction.DismissDrumKit) },
+    if (state.drumKitChooserOpen) CEAlertDialog(onDismissRequest = { onAction(ContinuousEditorAction.DismissDrumKit) },
         modifier = Modifier.testTag("ce-kit-chooser"), title = { Text(stringResource(Res.string.ce_kit_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -396,7 +394,7 @@ import kotlin.math.roundToLong
         },
         confirmButton = { CEButton(stringResource(Res.string.ce_close), { onAction(ContinuousEditorAction.DismissDrumKit) }, tag = "ce-kit-close") })
     state.drumKitQuestion?.let { question ->
-        AlertDialog(onDismissRequest = { onAction(ContinuousEditorAction.DismissDrumKit) },
+        CEAlertDialog(onDismissRequest = { onAction(ContinuousEditorAction.DismissDrumKit) },
             modifier = Modifier.testTag("ce-kit-question"), title = { Text(stringResource(Res.string.ce_kit_replace_title)) },
             text = { Text(stringResource(Res.string.ce_kit_replace_body, question.replacedSounds), fontSize = 14.sp, lineHeight = 20.sp) },
             confirmButton = { CEButton(stringResource(Res.string.ce_kit_replace), { onAction(ContinuousEditorAction.ConfirmDrumKit) }, primary = true, tag = "ce-kit-replace") },
@@ -773,7 +771,7 @@ import kotlin.math.roundToLong
         onAction(if (opening) ContinuousEditorAction.ConfirmOpenProject(save, revision)
             else ContinuousEditorAction.ConfirmNewProject(save, revision))
     }
-    Dialog(onDismissRequest = { onAction(cancel) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog(onDismissRequest = { onAction(cancel) }) {
         Surface(Modifier.widthIn(max = 520.dp).fillMaxWidth(.94f).fillMaxHeight(.94f).wrapContentHeight(),
             shape = RoundedCornerShape(16.dp), color = CEColor.Cream, contentColor = CEColor.Ink) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -975,7 +973,7 @@ private val CE_SWINGS = listOf(500, 540, 580, 620, 660, 710)
         else stringResource(Res.string.ce_tempo_swing, ceTempoText(state.milliBpm), state.swingPermille / 10),
         { value = ceTempoText(state.milliBpm); swing = state.swingPermille; taps = emptyList(); open = true }, modifier,
         enabled = state.permits(ContinuousCapability.TEMPO), dark = true, reason = CEReason(state, ContinuousCapability.TEMPO), tag = "ce-tempo")
-    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text(stringResource(Res.string.ce_bpm)) },
+    if (open) CEAlertDialog(protectsEdits = true, onDismissRequest = { open = false }, title = { Text(stringResource(Res.string.ce_bpm)) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(Res.string.ce_tempo_hint))
             OutlinedTextField(value, { value = it }, Modifier.testTag("ce-tempo-value"), singleLine = true)

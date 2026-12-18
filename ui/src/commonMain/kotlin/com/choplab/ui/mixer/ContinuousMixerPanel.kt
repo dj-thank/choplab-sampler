@@ -19,8 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.choplab.ui.CEDialog
 import com.choplab.engine.MixFilterMode
 import com.choplab.engine.MixerProgram
 import com.choplab.engine.MixerSnapshot
@@ -48,7 +47,7 @@ import kotlin.math.roundToInt
 ) {
     val draft = state.draft ?: return
     val editable = !state.applying && state.problem != MixerProblem.STALE
-    Dialog({ if (!state.applying) onAction(MixerAction.Cancel) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog({ if (!state.applying) onAction(MixerAction.Cancel) }, protectsEdits = true) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
             val compactHeight = maxHeight < 480.dp
             Surface(Modifier.widthIn(max = 600.dp).fillMaxWidth().heightIn(max = maxHeight).testTag("ce-mixer-panel"),

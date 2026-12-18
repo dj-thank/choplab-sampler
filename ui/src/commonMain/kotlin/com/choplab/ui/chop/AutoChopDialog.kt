@@ -3,7 +3,7 @@ package com.choplab.ui.chop
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import com.choplab.ui.CEAlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -26,7 +26,7 @@ import org.jetbrains.compose.resources.stringResource
     val scope = rememberCoroutineScope()
     fun act(action: AutoChopAction) { scope.launch { controller.dispatch(action) } }
     val settings = state.settings
-    AlertDialog(onDismissRequest = close, modifier = Modifier.testTag("ce-auto-chop-panel"),
+    CEAlertDialog(protectsEdits = true, onDismissRequest = close, modifier = Modifier.testTag("ce-auto-chop-panel"),
         containerColor = CEColor.Cream, titleContentColor = CEColor.Ink, textContentColor = CEColor.Ink,
         title = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(Res.string.chop_auto_title), fontSize = 20.sp, fontWeight = FontWeight.Bold)

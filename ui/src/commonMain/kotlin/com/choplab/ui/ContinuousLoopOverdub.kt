@@ -3,7 +3,6 @@ package com.choplab.ui
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -16,7 +15,7 @@ import org.jetbrains.compose.resources.stringResource
 
 @Composable internal fun CELoopOverdubDialog(state: ContinuousEditorState, onAction: (ContinuousEditorAction) -> Unit, close: () -> Unit) {
     var bars by remember { mutableIntStateOf(1) }
-    AlertDialog(onDismissRequest = close, modifier = Modifier.testTag("ce-overdub-panel"),
+    CEAlertDialog(protectsEdits = true, onDismissRequest = close, modifier = Modifier.testTag("ce-overdub-panel"),
         title = { Text(stringResource(Res.string.ce_overdub)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {

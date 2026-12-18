@@ -17,8 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.choplab.ui.CEDialog
 import com.choplab.core.edit.StretchProblem
 import com.choplab.ui.*
 import com.choplab.ui.resources.*
@@ -29,7 +28,7 @@ import org.jetbrains.compose.resources.stringResource
     val state by controller.state.collectAsState()
     val scope = rememberCoroutineScope()
     val send: (StretchAction) -> Unit = { scope.launch { controller.dispatch(it) } }
-    Dialog({ onAction(ContinuousEditorAction.CloseBeatStretch) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog({ onAction(ContinuousEditorAction.CloseBeatStretch) }, protectsEdits = true) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
             Surface(Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = maxHeight).testTag("ce-stretch-panel"),
                 shape = RoundedCornerShape(12.dp), color = CEColor.Cream, border = BorderStroke(2.dp, CEColor.Ink)) {

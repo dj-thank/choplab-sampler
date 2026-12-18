@@ -74,13 +74,13 @@ import org.jetbrains.compose.resources.stringResource
         RecordingInterruption.PERMISSION -> Res.string.ce_input_permission_lost
         RecordingInterruption.UNKNOWN -> Res.string.ce_input_interrupted
     }), Modifier.testTag("ce-recording-interruption").semantics { liveRegion = LiveRegionMode.Polite }) }
-    if (recoverAsSource) AlertDialog(onDismissRequest = { recoverAsSource = false },
+    if (recoverAsSource) CEAlertDialog(onDismissRequest = { recoverAsSource = false },
         title = { Text(stringResource(Res.string.ce_recover_as_source)) }, text = { Text(stringResource(Res.string.ce_recover_as_source_hint)) },
         confirmButton = { CEButton(stringResource(Res.string.ce_recover_as_source), {
             recoverAsSource = false; onAction(ContinuousEditorAction.RecoverRecordingAsSource)
         }, tag = "ce-confirm-recover-as-source") },
         dismissButton = { CEButton(stringResource(Res.string.ce_cancel), { recoverAsSource = false }) })
-    discard?.let { action -> AlertDialog(onDismissRequest = { discard = null },
+    discard?.let { action -> CEAlertDialog(onDismissRequest = { discard = null },
         title = { Text(stringResource(Res.string.ce_discard_recording)) }, text = { Text(stringResource(Res.string.ce_discard_recording_hint)) },
         confirmButton = { CEButton(stringResource(Res.string.ce_discard_recording), { discard = null; onAction(action) }, tag = "ce-confirm-discard-recording") },
         dismissButton = { CEButton(stringResource(Res.string.ce_cancel), { discard = null }, tag = "ce-cancel-discard-recording") }) }

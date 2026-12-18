@@ -46,27 +46,36 @@ class ContinuousLyricsPanelTest {
         val state = mutableStateOf(ContinuousEditorState(lyrics = ContinuousLyricsState(open = true,
             lines = listOf(line, LyricLine("two", "next", 1920, 3840)), selectedId = "one"), capabilities = setOf(ContinuousCapability.LYRICS_EDIT)))
         val actions = mutableListOf<ContinuousEditorAction>()
+        val dialogs = EditorDialogs()
         val scene = ImageComposeScene(width = 1200, height = 1000, coroutineContext = coroutineContext) {
-            CETheme { CELyricsPanel(state.value, actions::add, { ContinuousEditorReadout() }, 0) }
+            dialogs.Host {
+                CETheme { CELyricsPanel(state.value, actions::add, { ContinuousEditorReadout() }, 0) }
+            }
         }
         fun click(tag: String) { scene.tag(tag)!!.config[SemanticsActions.OnClick].action!!.invoke() }
         try {
             scene.settle()
+            assertTrue(dialogs.open && dialogs.protectsEdits)
             scene.tag("ce-lyric-text")!!.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("draft")); scene.settle()
             click("ce-lyric-two"); scene.settle(); assertTrue(actions.isEmpty())
+            assertTrue(dialogs.open && dialogs.protectsEdits)
             click("ce-lyrics-keep-editing"); scene.settle()
+            assertTrue(dialogs.open && dialogs.protectsEdits, "Closing a nested prompt must not re-enable native commands")
             assertEquals("draft", scene.tag("ce-lyric-text")!!.config[SemanticsProperties.EditableText].text)
             click("ce-lyrics-close"); scene.settle(); assertTrue(actions.isEmpty())
             click("ce-lyrics-discard-draft"); assertEquals(ContinuousEditorAction.Lyrics(LyricAction.Close), actions.single())
             // Simulate a close/reopen and verify word drafts receive the same protection.
             state.value = state.value.copy(lyrics = state.value.lyrics.copy(open = false)); scene.settle()
+            assertFalse(dialogs.open || dialogs.protectsEdits)
             state.value = state.value.copy(lyrics = state.value.lyrics.copy(open = true)); scene.settle(); actions.clear()
             scene.tag("ce-lyric-word-0-start")!!.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("12")); scene.settle()
             click("ce-lyric-select-word-1"); scene.settle(); assertTrue(actions.isEmpty())
             assertNotNull(scene.tag("ce-lyrics-keep-editing"))
             click("ce-lyrics-keep-editing"); scene.settle()
             assertEquals("12", scene.tag("ce-lyric-word-0-start")!!.config[SemanticsProperties.EditableText].text)
+            assertTrue(dialogs.open && dialogs.protectsEdits)
         } finally { scene.close() }
+        assertFalse(dialogs.open || dialogs.protectsEdits)
     }
 
     @Test fun lyricDeleteConfirmationResetsWhenTheDisplayedRevisionChanges() = runSceneTest {

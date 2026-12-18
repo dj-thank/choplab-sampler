@@ -25,8 +25,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.choplab.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -83,8 +81,7 @@ import org.jetbrains.compose.resources.stringResource
 ) {
     val draft = state.draft ?: return
     val editable = !state.applying && state.problem != BankPadEditProblem.STALE
-    Dialog(onDismissRequest = { if (!state.applying) onAction(BankPadEditAction.Cancel) },
-        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog(onDismissRequest = { if (!state.applying) onAction(BankPadEditAction.Cancel) }, protectsEdits = true) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
             Surface(Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(max = maxHeight).testTag("ce-bank-pad-panel"),
                 shape = RoundedCornerShape(12.dp), color = CEColor.Cream, border = androidx.compose.foundation.BorderStroke(2.dp, CEColor.Ink)) {

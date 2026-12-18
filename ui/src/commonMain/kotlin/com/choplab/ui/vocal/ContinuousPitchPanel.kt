@@ -18,8 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.choplab.ui.CEDialog
 import com.choplab.engine.PitchCorrectionPhase
 import com.choplab.engine.PitchScale
 import com.choplab.ui.*
@@ -39,7 +38,7 @@ import org.jetbrains.compose.resources.stringResource
 
 /** One dialog in the existing VOCAL route. All editable content scrolls; Close and Stop stay outside it. */
 @Composable internal fun CEPitchPanel(state: PitchEditorState, send: (PitchAction) -> Unit, close: () -> Unit, stop: () -> Unit) {
-    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog(close, protectsEdits = true) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
             Surface(Modifier.widthIn(max = 600.dp).fillMaxWidth().heightIn(max = maxHeight).testTag("ce-pitch-panel"),
                 shape = RoundedCornerShape(12.dp), color = CEColor.Cream, border = BorderStroke(2.dp, CEColor.Ink)) {

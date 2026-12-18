@@ -10,6 +10,30 @@ import java.util.Locale
 import kotlin.test.*
 
 class ProjectTransitionUiTest {
+    @Test fun modalOwnershipIsPerWindowAndSurvivesOutOfOrderDismissal() = runSceneTest {
+        val first = EditorDialogs()
+        val second = EditorDialogs()
+        var editing by mutableStateOf(true)
+        var prompt by mutableStateOf(true)
+        val scene = ImageComposeScene(960, 640, coroutineContext = coroutineContext) {
+            first.Host {
+                if (editing) CEDialog({}, protectsEdits = true) {}
+                if (prompt) CEAlertDialog(onDismissRequest = {}, confirmButton = {})
+            }
+            second.Host {}
+        }
+        try {
+            scene.settle()
+            assertTrue(first.open && first.protectsEdits)
+            assertFalse(second.open || second.protectsEdits)
+            editing = false; scene.settle()
+            assertTrue(first.open)
+            assertFalse(first.protectsEdits)
+            prompt = false; scene.settle()
+            assertFalse(first.open || first.protectsEdits)
+        } finally { scene.close() }
+    }
+
     @Test fun openConfirmationCarriesRevisionAndClosingStatusDoesNotOwnAnotherModalWindow() = runSceneTest {
         var state by mutableStateOf(ContinuousEditorFixture.state().copy(openProjectRevision = 9, documentRevision = 9))
         val actions = mutableListOf<ContinuousEditorAction>()

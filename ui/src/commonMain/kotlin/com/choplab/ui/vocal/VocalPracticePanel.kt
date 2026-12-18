@@ -8,8 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.choplab.ui.CEDialog
 import com.choplab.core.vocal.PracticeProblem
 import com.choplab.ui.resources.*
 import kotlinx.coroutines.launch
@@ -23,7 +22,7 @@ import org.jetbrains.compose.resources.stringResource
     val scope = rememberCoroutineScope()
     val editable = state.phase == PracticePhase.EDITING && !state.closing
     DisposableEffect(controller) { onDispose { controller.close() } }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog(onDismissRequest = onClose, protectsEdits = true) {
         Surface(Modifier.widthIn(max = 700.dp).fillMaxWidth(.96f).fillMaxHeight(.94f).testTag("practice-dialog")) {
             Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("practice-fields"),

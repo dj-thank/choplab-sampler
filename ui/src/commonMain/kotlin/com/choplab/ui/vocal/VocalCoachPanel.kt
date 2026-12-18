@@ -11,8 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.choplab.ui.CEDialog
 import com.choplab.core.vocal.*
 import com.choplab.ui.*
 import com.choplab.ui.resources.*
@@ -25,7 +24,7 @@ import kotlin.math.abs
     val state by controller.state.collectAsState()
     val scope = rememberCoroutineScope()
     val send = { action: CoachAction -> scope.launch { controller.dispatch(action) }; Unit }
-    Dialog({ onAction(ContinuousEditorAction.CloseVocalCoach) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog({ onAction(ContinuousEditorAction.CloseVocalCoach) }, protectsEdits = true) {
         Surface(Modifier.widthIn(max = 680.dp).fillMaxWidth(.96f).fillMaxHeight(.94f).testTag("coach-dialog")) {
             Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(Res.string.coach_title), style = MaterialTheme.typography.titleLarge)

@@ -12,8 +12,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.choplab.engine.PcmReadStatus
 import com.choplab.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -61,7 +59,7 @@ import kotlinx.coroutines.delay
         tag = "ce-pcm-status") else normal()
     if (!open) return
     fun close() { acknowledgedFrames = pcm.underrunFrames; acknowledgedDrops = pcm.droppedRequests; open = false }
-    Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    CEDialog(onDismissRequest = ::close) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(16.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
             Surface(Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = maxHeight).testTag("ce-pcm-dialog"), color = CEColor.Cream) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
