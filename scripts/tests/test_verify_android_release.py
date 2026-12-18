@@ -142,6 +142,23 @@ class AndroidReleaseManifestPolicyTest(unittest.TestCase):
             expected_version_code=26,
         )
 
+    def test_rejects_private_onnx_telemetry_provider_by_name_or_authority(self) -> None:
+        for name, authorities in (
+            ("ai.onnxruntime.TelemetryInitializer", "com.choplab.sampler.renamed"),
+            ("a.b", "example;com.choplab.sampler.onnxruntime_telemetry_initializer"),
+        ):
+            provider = (f'<provider android:name="{name}" android:exported="false" '
+                        f'android:authorities="{authorities}" />')
+            xml = BASE_MANIFEST.replace("</application>", provider + "</application>")
+            with self.subTest(name=name), self.assertRaisesRegex(VerificationError, "telemetry provider"):
+                verify_manifest(parse_manifest(xml), expected_version="0.16.2", expected_version_code=26)
+
+    def test_accepts_unrelated_private_provider(self) -> None:
+        provider = ('<provider android:name="androidx.startup.InitializationProvider" '
+                    'android:authorities="com.choplab.sampler.androidx-startup" android:exported="false" />')
+        xml = BASE_MANIFEST.replace("</application>", provider + "</application>")
+        verify_manifest(parse_manifest(xml), expected_version="0.16.2", expected_version_code=26)
+
     def test_accepts_expected_aapt2_release_surface(self) -> None:
         verify_manifest(
             parse_aapt2_manifest(AAPT2_MANIFEST),

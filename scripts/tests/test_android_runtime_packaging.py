@@ -1,6 +1,7 @@
 from dataclasses import replace
 import json
 from pathlib import Path
+import tomllib
 import unittest
 
 from scripts.android_runtime_policy import load_pins, required_native_preservation_globs, validate_packaging_preservation
@@ -19,6 +20,21 @@ class AndroidRuntimePackagingTest(unittest.TestCase):
 
     def test_app_preserves_every_pinned_native_filename_without_broad_exemptions(self):
         validate_packaging_preservation((ROOT / 'app/build.gradle.kts').read_text(encoding='utf-8'), self.pins)
+
+    def test_catalog_onnx_aar_has_both_native_pins_for_each_android_abi(self):
+        with (ROOT / 'gradle/libs.versions.toml').open('rb') as stream:
+            catalog = tomllib.load(stream)
+        library = catalog['libraries']['onnxruntime-android']
+        version = catalog['versions'][library['version']['ref']]
+        coordinate = library['module'] + ':' + version
+        expected = {
+            f'lib/{abi}/{name}'
+            for abi in ('arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64')
+            for name in ('libonnxruntime.so', 'libonnxruntime4j_jni.so')
+        }
+        self.assertEqual(expected, {
+            pin.apk_path for pin in self.pins if pin.coordinate == coordinate and pin.kind == 'native_elf'
+        }, coordinate)
 
     def test_exact_eight_basename_preservation_passes(self):
         self.assertEqual(8, len(self.expected))
