@@ -1,14 +1,19 @@
+from dataclasses import replace
+import hashlib
+from io import BytesIO
 from pathlib import Path
 import struct
 import tempfile
 import unittest
+import zipfile
 import xml.etree.ElementTree as ET
 from unittest.mock import patch
 
+from scripts.android_runtime_policy import COORDINATES, load_pins
 from scripts.verify_android_next_probe import (
     ANDROID, PACKAGE, NEXT_ACTIVITY, RESOURCE_PREFIX, ZIP_EXTRA_FIELD_CLASSES, VerificationError,
-    verify_compose_resources, verify_dex_hierarchy, verify_mapping, verify_next_launcher, verify_test_mapping,
-    verify_zip_extra_fields,
+    verify_candidate_runtime, verify_compose_resources, verify_dex_hierarchy, verify_mapping, verify_next_launcher,
+    verify_test_mapping, verify_zip_extra_fields,
 )
 
 
@@ -76,6 +81,41 @@ def constructor_dex(descriptor, access=1, constructor_access=0x10001, *, argumen
 
 
 class NextProbeTest(unittest.TestCase):
+    def test_size_requires_the_complete_reviewed_audio_candidate_in_the_apk(self):
+        pins, payloads = [], {}
+        for p in load_pins():
+            if p.apk_path and not p.apk_path.startswith("lib/arm64-v8a/"):
+                continue
+            magic = {"native_elf": b"\x7fELF", "native_zip": b"PK\x03\x04", "raw_ytdlp": b"#!/usr/bin/env python"}
+            data = magic[p.kind] + p.identity.encode()
+            pins.append(replace(p, size=len(data), sha256=hashlib.sha256(data).hexdigest()))
+            payloads[p] = data
+        original = {p.apk_path or "res/Nc": data for p, data in payloads.items() if p.coordinate in COORDINATES}
+        replacements = {p.apk_path: data for p, data in payloads.items() if p.coordinate not in COORDINATES}
+        entries = original | replacements
+
+        def inspect(items):
+            stream = BytesIO()
+            with zipfile.ZipFile(stream, "w") as archive:
+                for path, data in items.items():
+                    archive.writestr(path, data)
+            with patch("scripts.verify_android_next_probe.load_pins", return_value=pins), zipfile.ZipFile(stream) as archive:
+                return verify_candidate_runtime(archive)
+
+        result = inspect(entries)
+        self.assertEqual(9, result["verifiedEntries"])
+        self.assertEqual(sum(map(len, entries.values())), result["compressedBytes"])
+        for path, data in entries.items():
+            with self.subTest(missing=path), self.assertRaisesRegex(VerificationError, "Missing"):
+                inspect({k: v for k, v in entries.items() if k != path})
+            with self.subTest(modified=path), self.assertRaisesRegex(VerificationError, "Incorrect"):
+                inspect(entries | {path: data[:-1] + b"\0"})
+        for path in replacements:
+            with self.subTest(mixed=path), self.assertRaisesRegex(VerificationError, "Incorrect"):
+                inspect(entries | {path: original[path]})
+        with self.assertRaisesRegex(VerificationError, "ambiguous"):
+            inspect(entries | {"res/other": entries["res/Nc"]})
+
     def test_all_zip_registrations_require_real_concrete_classes_and_public_noarg_code(self):
         with tempfile.TemporaryDirectory() as directory:
             mapping = Path(directory) / "mapping.txt"

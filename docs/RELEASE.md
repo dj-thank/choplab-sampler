@@ -46,6 +46,8 @@ python3 scripts/verify_android_next_probe.py \
 python3 scripts/check_public_surface.py --archive app/build/outputs/apk/preview/app-preview-unsigned.apk
 ```
 
+NEXTのサイズ検査では、最終APKに必要なarm64ライブラリ8点とyt-dlp本体をリポジトリのサイズ・SHA-256と照合し、各圧縮サイズを `candidateRuntime` に記録します。FFmpeg一式とPythonの計4点には、指定した音声専用候補の組み合わせが必要です。
+
 この検査はNEXT launcher/task、非debuggable、ja/enラベル・Compose資源、APK内のR8 IDとmapping、動的参照class名・runner共有Trace/LazyKt・codec入口、DEX継承先のpackage/publicアクセス、arm64と実bytes/hashを結びます。対応test APKを指定するとtarget package、DEX/mapping、AGPが適用した本体mappingと両APK間の継承アクセスも照合します。JSONは常にcandidateとし、runtime/device/providerを未実行と記録します。resource shrinkingの実行はbuild task出力も保持します。署名情報がなければPreviewは未署名のままで、検査が署名鍵を代用しません。runtimeの実行は[TESTING](TESTING.md)の対応するPreviewAndroidTestで確認します。
 
 `python scripts/measure_distribution.py --archive <APK> --kind android-release --output <JSON>` はABI・実bytes・hashと50MB条件を検査します。Windows ZIPは同じコマンドの `--kind windows` で初期200,000,000 bytes以下（最終目標150,000,000 bytes以下）を検査します。測定だけの `--measurement-only` でも未達はJSONに `FAIL` と残ります。Windowsの正式比較はCIの `Compress-Archive -CompressionLevel Optimal` で作成した最終ZIPに対して行います。展開サイズ、初回追加download、私有cacheは別に記録します。未署名APKの計測成功を正式配布へ昇格させず、最終署名後の同一bytesで既存の署名・version・native・公開面の検査を再実行します。
