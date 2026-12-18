@@ -4,6 +4,8 @@ import com.choplab.core.*
 import com.choplab.core.edit.Intent
 import com.choplab.core.lyrics.LrcFormat
 import com.choplab.core.model.*
+import com.choplab.ui.mixer.MixerAction
+import com.choplab.ui.mixer.MixerTarget
 import com.choplab.ui.pattern.PatternAction
 import com.choplab.engine.EngineCommand
 import com.choplab.engine.EngineProgram
@@ -13,6 +15,30 @@ import kotlinx.coroutines.flow.first
 import kotlin.test.*
 
 class ProjectTransitionTest {
+    @Test fun projectReplacementCannotDiscardOpenEditorDraftsEvenBeforeTheFirstEdit() = runBlocking<Unit> {
+        for ((start, close) in listOf(
+            ContinuousEditorAction.BankPadEdit(BankPadEditAction.OpenBank) to ContinuousEditorAction.BankPadEdit(BankPadEditAction.Cancel),
+            ContinuousEditorAction.Mixer(MixerAction.Open(MixerTarget.Master)) to ContinuousEditorAction.Mixer(MixerAction.Cancel),
+            ContinuousEditorAction.Lyrics(LyricAction.Open) to ContinuousEditorAction.Lyrics(LyricAction.Close),
+        )) {
+            val h = Harness(blank = true)
+            try {
+                assertTrue(h.presenter.dispatch(start), start.toString())
+                val before = h.studio.document.value
+                assertFalse(h.presenter.dispatch(ContinuousEditorAction.NewProject), start.toString())
+                assertFalse(h.presenter.dispatch(ContinuousEditorAction.OpenProject))
+                assertFalse(h.presenter.dispatch(ContinuousEditorAction.OpenProjectFile(Location("dropped"))))
+                assertTrue(h.presenter.dispatch(ContinuousEditorAction.StopAll))
+                assertEquals(before.project, h.studio.document.value.project)
+                assertEquals(0, h.opens)
+                assertTrue(h.presenter.dispatch(close))
+                assertTrue(h.presenter.dispatch(ContinuousEditorAction.OpenProject))
+                h.until { it.projectTitle == "Chosen project" }
+                assertEquals(1, h.opens)
+            } finally { h.close() }
+        }
+    }
+
     @Test fun untouchedStartupOpensDirectlyFromThePickerOrDrop() = runBlocking<Unit> {
         for (request in listOf(ContinuousEditorAction.OpenProject, ContinuousEditorAction.OpenProjectFile(Location("dropped")))) {
             val h = Harness(blank = true)

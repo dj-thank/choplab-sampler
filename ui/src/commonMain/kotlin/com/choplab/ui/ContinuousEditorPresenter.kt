@@ -594,6 +594,14 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
 
     // Native shortcuts, drops and queued commands can arrive before Compose has disabled the menus.
     private fun switchBlocks(action: ContinuousEditorAction): Boolean {
+        // A host can deliver an open/new command before the next frame hides the native menu.
+        // Read the controllers directly. The combined editor state can be one frame behind.
+        when (action) {
+            ContinuousEditorAction.OpenProject, is ContinuousEditorAction.OpenProjectFile, ContinuousEditorAction.NewProject,
+            is ContinuousEditorAction.ConfirmNewProject, is ContinuousEditorAction.ConfirmOpenProject ->
+                if (bankPadEditor.view.value.draft != null || mixerEditor.view.value.draft != null || lyricEditor.view.value.open) return true
+            else -> Unit
+        }
         val pending = view.value.projectSwitch ?: return false
         return when (action) {
             ContinuousEditorAction.OpenProject, ContinuousEditorAction.NewProject, is ContinuousEditorAction.OpenProjectFile ->
