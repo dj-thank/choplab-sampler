@@ -599,7 +599,8 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         when (action) {
             ContinuousEditorAction.OpenProject, is ContinuousEditorAction.OpenProjectFile, ContinuousEditorAction.NewProject,
             is ContinuousEditorAction.ConfirmNewProject, is ContinuousEditorAction.ConfirmOpenProject ->
-                if (bankPadEditor.view.value.draft != null || mixerEditor.view.value.draft != null || lyricEditor.view.value.open) return true
+                if (bankPadEditor.view.value.draft != null || mixerEditor.view.value.draft != null ||
+                    lyricEditor.view.value.open || takeEditor.value != null || view.value.liveTiming.open) return true
             else -> Unit
         }
         val pending = view.value.projectSwitch ?: return false
@@ -739,8 +740,10 @@ class ContinuousEditorPresenter(val studio: Studio, scope: CoroutineScope, priva
         if (closesAutoChop(action) && !closeAutoChop()) return false
         if (action != ContinuousEditorAction.OpenSourceAnalysis && (closesAutoChop(action) ||
             action == ContinuousEditorAction.AutoChop || action is ContinuousEditorAction.Mixer) && !closeSourceAnalysis()) return false
+        // Stop All is available inside the timing dialog. Keep the uncommitted correction
+        // mounted until the user confirms or cancels it, or the output route changes.
         if ((closesAutoChop(action) && action != ContinuousEditorAction.OpenLiveChopTiming) ||
-            action == ContinuousEditorAction.AutoChop || action == ContinuousEditorAction.StopAll)
+            action == ContinuousEditorAction.AutoChop)
             view.update { it.copy(liveTiming = it.liveTiming.copy(open = false)) }
         if (action == ContinuousEditorAction.StopAll) chops.value?.cancel()
 

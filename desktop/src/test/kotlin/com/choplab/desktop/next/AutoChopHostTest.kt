@@ -493,6 +493,11 @@ class AutoChopHostTest {
                     }
                     awaitTimingDialog(true)
                     assertEquals(true, withTimeoutOrNull(15_000) { setManualDraft(); true }, "Cancel draft: ${timingDiagnostics()}")
+                    assertTrue(presenter.dispatch(ContinuousEditorAction.StopAll))
+                    scene.settle()
+                    assertTrue(presenter.state.value.liveChopTiming.open, timingDiagnostics())
+                    assertEquals(37f, scene.tag("ce-live-timing-slider").config[SemanticsProperties.ProgressBarRangeInfo].current,
+                        "Stop All must leave the manual timing draft untouched")
                     // Delay the real queued cancel at its edit lock. An enabled background control is not
                     // evidence that the modal has closed, even when a fixed number of frames has elapsed.
                     val editLock = ContinuousEditorPresenter::class.java.getDeclaredField("serialized").run {

@@ -11,7 +11,7 @@ import com.choplab.ui.vocal.*
 @Composable internal fun CEVocalTakeDialog(controller: VocalTakeController, onAction: (ContinuousEditorAction) -> Unit) {
     val state by controller.state.collectAsState()
     val close = { onAction(ContinuousEditorAction.CloseVocalTakes) }
-    CEDialog({ if (state.phase != VocalPhase.APPLYING) close() }) {
+    CEDialog({ if (state.phase != VocalPhase.APPLYING) close() }, protectsEdits = state.draft != null) {
         Surface(Modifier.fillMaxWidth(.96f).widthIn(max = 860.dp).fillMaxHeight(.94f).testTag("ce-vocal-takes-dialog")) {
             VocalTakePanel(controller, close)
         }

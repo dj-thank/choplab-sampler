@@ -2299,6 +2299,22 @@ class ContinuousEditorPresenterTest {
         } finally { h.close() }
     }
 
+    @Test fun stopAllPreservesTheTimingPanelUntilItsCorrectionIsApplied() = runBlocking<Unit> {
+        val h = Harness()
+        try {
+            val before = h.studio.document.value
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.OpenLiveChopTiming))
+            h.until { it.liveChopTiming.open }
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.StopAll))
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.NewProject))
+            assertFalse(h.presenter.dispatch(ContinuousEditorAction.OpenProjectFile(Location("project"))))
+            val route = h.ports.timingRoute
+            val correction = LiveChopCorrection(LiveChopTimingMode.MANUAL, 29)
+            assertTrue(h.presenter.dispatch(ContinuousEditorAction.SetLiveChopCorrection(route, correction)))
+            h.until { !it.liveChopTiming.open && it.liveChopTiming.correction == correction }
+            assertEquals(before, h.studio.document.value)
+        } finally { h.close() }
+    }
     @Test fun liveChopManualCorrectionBelongsToOneRouteAndOldPressesCannotCrossPasses() = runBlocking<Unit> {
         val h = Harness()
         try {

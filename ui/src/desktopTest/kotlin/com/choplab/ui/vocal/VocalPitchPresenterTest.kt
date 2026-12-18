@@ -36,6 +36,21 @@ class VocalPitchPresenterTest {
             assertEquals(before, f.studio.document.value)
         } finally { f.close() }
     }
+    @Test fun aQueuedProjectSwitchCannotReplaceTheTakeEditor() = runBlocking {
+        val f = BoundaryFixture()
+        try {
+            assertTrue(f.presenter.dispatch(ContinuousEditorAction.OpenVocalTakes))
+            val controller = assertNotNull(f.presenter.vocalTakes.value)
+            assertFalse(f.presenter.dispatch(ContinuousEditorAction.NewProject))
+            assertFalse(f.presenter.dispatch(ContinuousEditorAction.OpenProjectFile(Location("project"))))
+            assertSame(controller, f.presenter.vocalTakes.value)
+            assertTrue(f.presenter.dispatch(ContinuousEditorAction.CloseVocalTakes))
+            assertTrue(f.presenter.dispatch(ContinuousEditorAction.NewProject))
+            assertTrue(f.presenter.dispatch(ContinuousEditorAction.CancelNewProject))
+            assertEquals(f.initial, f.studio.document.value.project)
+        } finally { f.close() }
+    }
+
     @Test fun pitchTransfersTheOneModalWithTakesPracticeAndOnlineWithoutEditing() = runBlocking {
         val f = BoundaryFixture()
         try {
