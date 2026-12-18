@@ -6,6 +6,7 @@ import com.choplab.core.model.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.*
 
 class LyricProposalControllerTest {
@@ -128,11 +129,31 @@ class LyricProposalControllerTest {
         }
     }
 
+    @Test fun delayedFirstTickStillClearsAnExpiredCountdownWithoutSendingAnotherRequest() = runBlocking<Unit> {
+        val provider = FakeProvider { LyricProviderResult.Failure(
+            LyricAiFailure(LyricAiProblem.RATE_LIMITED, 2, costUnknown = true)) }
+        // Simulate the host suspending immediately after the failure reaches the UI.
+        // When the timer first gets CPU time, the entire cooldown has already elapsed.
+        lateinit var fixture: Fixture
+        fixture = Fixture(provider, clock = {
+            if (fixture.controller.state.value.failure?.problem == LyricAiProblem.RATE_LIMITED) 2_000L else 0L
+        })
+        try {
+            assertTrue(fixture.generate())
+            await {
+                val state = fixture.controller.state.value
+                state.failure?.problem == LyricAiProblem.RATE_LIMITED && state.retryRemainingSeconds == 0L
+            }
+            assertEquals(1, provider.calls.get())
+            assertEquals(0, fixture.edits)
+        } finally { fixture.close() }
+    }
+
     @Test fun rateLimitCooldownDoesNotRenewTheAllowanceAndOnlyNewReviewCanRetry() = runBlocking<Unit> {
-        var clock = 0L
+        val clock = AtomicLong(0L)
         val provider = FakeProvider { attempt -> if (attempt == 1) LyricProviderResult.Failure(
             LyricAiFailure(LyricAiProblem.RATE_LIMITED, 2, costUnknown = true)) else success() }
-        val fixture = Fixture(provider, clock = { clock })
+        val fixture = Fixture(provider, clock = clock::get)
         val key = SessionApiKey("fake-key")
         try {
             fixture.review(key)
@@ -142,7 +163,7 @@ class LyricProposalControllerTest {
             assertFalse(fixture.controller.generate(request(), key, 0, 4, true, fixture.controller.admissionVersion))
             fixture.controller.cancel()
             assertFalse(fixture.controller.generate(request(), key, 0, 4, true, fixture.controller.admissionVersion), "Cancel cannot bypass cooldown")
-            clock = 2_000
+            clock.set(2_000)
             await { fixture.controller.state.value.retryRemainingSeconds == 0L }
             assertFalse(fixture.controller.generate(request(), key, 0, 4, true, fixture.controller.admissionVersion), "Elapsed cooldown cannot renew a used allowance")
             assertEquals(GoogleAdmissionProblem.ATTEMPT_USED, fixture.controller.state.value.failure?.admissionProblem)

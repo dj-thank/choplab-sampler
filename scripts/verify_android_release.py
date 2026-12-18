@@ -369,6 +369,15 @@ def verify_manifest(
             if read_manifest_boolean(element, "exported", default=False):
                 exported[normalized] = element.attrib.get(f"{ANDROID}permission")
 
+    # A private provider still runs on process start. Check both the AAR class
+    # and its authority in case a shrinker renames the provider.
+    telemetry_authority = f"{package_name}.onnxruntime_telemetry_initializer"
+    for provider in application.findall("provider"):
+        authorities = provider.attrib.get(f"{ANDROID}authorities", "").split(";")
+        if (provider.attrib.get(f"{ANDROID}name") == "ai.onnxruntime.TelemetryInitializer"
+                or telemetry_authority in authorities):
+            raise VerificationError("Published APK contains the ONNX Runtime telemetry provider")
+
     tooling_components = {
         component
         for component in all_components

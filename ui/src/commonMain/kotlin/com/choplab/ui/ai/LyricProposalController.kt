@@ -137,13 +137,21 @@ class LyricProposalController(
                         retryAt = clockMillis() + seconds * 1_000
                         publish(state.value.copy(phase = LyricProposalPhase.FAILED, failure = result.failure, retryRemainingSeconds = seconds))
                         cooldown?.cancel()
-                        if (seconds > 0) cooldown = jobs.launch {
-                            while (isActive && !closed && clockMillis() < retryAt) {
-                                delay(1_000)
-                                mutex.withLock {
-                                    if (!closed) publish(state.value.copy(retryRemainingSeconds =
-                                        ((retryAt - clockMillis()).coerceAtLeast(0) + 999) / 1_000))
+                        val deadline = retryAt
+                        if (seconds > 0) cooldown = jobs.launch timer@{
+                            // A delayed first tick or a suspended host may have missed the entire
+                            // interval. Publish zero before stopping so the button can be used again.
+                            while (isActive) {
+                                val millis = mutex.withLock {
+                                    if (closed || deadline != retryAt) return@timer
+                                    val remaining = (deadline - clockMillis()).coerceAtLeast(0)
+                                    val display = (remaining + 999) / 1_000
+                                    if (state.value.retryRemainingSeconds != display)
+                                        publish(state.value.copy(retryRemainingSeconds = display))
+                                    remaining
                                 }
+                                if (millis == 0L) break
+                                delay(minOf(millis, 1_000L))
                             }
                         }
                     }

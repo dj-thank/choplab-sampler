@@ -99,7 +99,7 @@ class AndroidRuntimeAdmissionTest(unittest.TestCase):
         upstream = [p for p in pins if not p.coordinate.startswith('choplab:')]
         derived = [p for p in pins if p.coordinate.startswith('choplab:')]
         self.assertEqual(33, len(upstream))
-        self.assertEqual(338673417, sum(pin.size for pin in upstream))
+        self.assertEqual(354191473, sum(pin.size for pin in upstream))
         self.assertEqual(4, len(derived))
         self.assertEqual(37, len({pin.identity for pin in pins}))
         self.assertEqual({'lib/arm64-v8a/' + name for name in (

@@ -54,6 +54,14 @@ class NextNativeWorkflowTest(unittest.TestCase):
         self.assertLess(body.index("check_public_surface.py"), body.index("uses: actions/upload-artifact"))
         self.assertIn("-SilentAudio", body)
 
+    def test_uncompressed_jdk_modules_are_scoped_to_the_opt_in_linked_windows_archive(self):
+        build = (ROOT / "desktop/build.gradle.kts").read_text()
+        self.assertIn('if (linked && windowsAudioRuntime.isPresent) "zip-0" else "2"', build)
+        self.assertIn('--compress=$moduleCompression', build)
+        packaging = job("windows-next")
+        self.assertIn(":desktop:packageWindowsLinkedPreview -PchoplabWindowsAudioRuntime=", packaging)
+        self.assertIn("-CompressionLevel Optimal", packaging)
+
     def test_every_candidate_contains_a_scanned_committed_notice_sidecar(self):
         for name in ("android-next", "windows-native", "windows-next"):
             with self.subTest(job=name):

@@ -140,7 +140,7 @@ def isolated_environment(profile):
     environment.update(LOCALAPPDATA=str(profile / 'Local'), APPDATA=str(profile / 'Roaming'),
                        USERPROFILE=str(profile), HOME=str(profile), TEMP=str(temporary), TMP=str(temporary),
                        PATH=str(Path(system_root) / 'System32'),
-                       POWERSHELL_TELEMETRY_OPTOUT='1', POWERSHELL_UPDATECHECK='Off')
+                       ORT_DISABLE_TELEMETRY='1', POWERSHELL_TELEMETRY_OPTOUT='1', POWERSHELL_UPDATECHECK='Off')
     return environment
 
 

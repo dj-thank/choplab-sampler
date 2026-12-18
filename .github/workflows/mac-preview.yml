@@ -31,6 +31,8 @@ on:
       - 'scripts/prepare_desktop_runtime.py'
       - 'scripts/tests/test_desktop_runtime.py'
       - 'scripts/release_metadata.py'
+      - 'scripts/verify_sbom.py'
+      - 'scripts/tests/test_verify_sbom.py'
       - 'scripts/check_public_surface.py'
   workflow_dispatch:
 
@@ -176,6 +178,7 @@ jobs:
               --tests 'com.choplab.ui.ContinuousEditorTest.recordingReadoutAndPending*' \
             :core:desktopTest --tests com.choplab.core.StudioTest --tests com.choplab.core.OutputLifecycleTest --tests com.choplab.core.vocal.RecordingAlignmentTest \
             :desktop:test --rerun --tests 'com.choplab.desktop.DesktopMacHostTest.prepared*' \
+              --tests com.choplab.desktop.DesktopOnnxRuntimeTest \
               --tests com.choplab.desktop.next.LongOriginalAudioDecoderTest \
               --tests 'com.choplab.desktop.next.NextLyricsTest.closingCancels*' \
               --tests 'com.choplab.desktop.next.NextBackendTest.autosaveRestores*' \
@@ -192,7 +195,7 @@ jobs:
               --tests com.choplab.desktop.next.NextProfileLeaseTest \
               --tests com.choplab.desktop.next.NextQuickStartHostTest \
               --tests com.choplab.desktop.next.NextDesktopFilesTest \
-            :desktop:prepareMacAudioTools :desktop:packageMacLinkedPreview
+            :desktop:prepareMacAudioTools :desktop:cyclonedxDirectBom :desktop:packageMacLinkedPreview
           python3 - <<'PYTHON'
           from xml.etree import ElementTree
           suite = ElementTree.parse("desktop/build/test-results/test/TEST-com.choplab.desktop.next.LongOriginalAudioDecoderTest.xml").getroot()
@@ -200,6 +203,15 @@ jobs:
               raise SystemExit("The 400-second FLAC fixture did not run successfully")
           print("Verified 400-second FLAC import, reverse, save and reopen")
           PYTHON
+
+      - name: Verify the original Mac distribution JARs against the desktop SBOM
+        run: |
+          python3 -m unittest scripts.tests.test_verify_sbom
+          version="$(python3 scripts/release_metadata.py | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+          python3 scripts/verify_sbom.py \
+            --sbom desktop/build/reports/cyclonedx-direct/bom.json \
+            --group com.choplab --name desktop --version "$version" \
+            --installed-libs desktop/build/install/desktop/lib
 
       - name: Archive and check the app, manifest and installer
         id: archive

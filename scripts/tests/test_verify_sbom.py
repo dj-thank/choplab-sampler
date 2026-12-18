@@ -19,20 +19,26 @@ class VerifySbomTest(unittest.TestCase):
         self.addCleanup(path.unlink)
         return path
 
-    def valid_payload(self) -> dict[str, object]:
-        return {
+    def add_components(self, payload: dict, *components: dict) -> None:
+        refs = [f"dep-{index}" for index in range(len(components))]
+        payload["components"] = [{**item, "bom-ref": ref} for item, ref in zip(components, refs)]
+        payload["dependencies"] = [{"ref": "root", "dependsOn": refs}, *({"ref": ref} for ref in refs)]
+
+    def valid_payload(self) -> dict:
+        payload = {
             "bomFormat": "CycloneDX",
             "specVersion": "1.6",
             "metadata": {
                 "component": {
                     "group": "com.choplab",
                     "name": "ChopLab",
+                    "bom-ref": "root",
                     "version": "0.17.0",
                 }
             },
-            "components": [{"name": "kotlin-stdlib", "version": "2.4.10"}],
-            "dependencies": [{"ref": "pkg:maven/com.choplab/ChopLab@0.17.0"}],
         }
+        self.add_components(payload, {"name": "kotlin-stdlib", "version": "2.4.10"})
+        return payload
 
     def test_accepts_release_bound_dependency_graph(self) -> None:
         result = verify_sbom(
@@ -43,7 +49,45 @@ class VerifySbomTest(unittest.TestCase):
         )
 
         self.assertEqual(1, result["component_count"])
-        self.assertEqual(1, result["dependency_count"])
+        self.assertEqual(2, result["dependency_count"])
+
+    def test_rejects_invalid_metadata(self) -> None:
+        for metadata in (None, [], {"component": "ChopLab"}):
+            payload = self.valid_payload()
+            payload["metadata"] = metadata
+            with self.subTest(metadata=metadata), self.assertRaisesRegex(ValueError, "metadata.component"):
+                verify_sbom(self.write_sbom(payload), expected_group="com.choplab",
+                            expected_name="ChopLab", expected_version="0.17.0")
+
+    def test_graph_rejects_incomplete_duplicate_and_orphaned_dependencies(self) -> None:
+        entry = {"ref": "root", "dependsOn": ["dep-0"]}
+        leaf = {"ref": "dep-0"}
+        for dependencies in (
+            [entry],
+            [entry, leaf, leaf],
+            [entry, {"ref": "unknown"}],
+            [dict(entry, dependsOn=["missing"]), leaf],
+            [dict(entry, dependsOn=["dep-0"] * 2), leaf],
+            [dict(entry, dependsOn="dep-0"), leaf],
+            [dict(entry, dependsOn=[{}]), leaf],
+            [{"ref": "root"}, leaf],
+        ):
+            with self.subTest(dependencies=dependencies), self.assertRaises(ValueError):
+                payload = self.valid_payload()
+                payload["dependencies"] = dependencies
+                verify_sbom(self.write_sbom(payload), expected_group="com.choplab",
+                            expected_name="ChopLab", expected_version="0.17.0")
+
+    def test_graph_requires_unique_nonempty_component_refs_and_allows_cycles(self) -> None:
+        payload = self.valid_payload()
+        payload["dependencies"][1]["dependsOn"] = ["root"]
+        verify_sbom(self.write_sbom(payload), expected_group="com.choplab",
+                    expected_name="ChopLab", expected_version="0.17.0")
+        for ref in (None, " ", [], "root"):
+            payload["components"][0]["bom-ref"] = ref
+            with self.subTest(ref=ref), self.assertRaisesRegex(ValueError, "bom-ref"):
+                verify_sbom(self.write_sbom(payload), expected_group="com.choplab",
+                            expected_name="ChopLab", expected_version="0.17.0")
 
     def windows_component(self) -> dict:
         return {
@@ -81,7 +125,7 @@ class VerifySbomTest(unittest.TestCase):
             native.write_bytes(b"graphics")
 
             def check(*components):
-                payload["components"] = [win, linux, *components]
+                self.add_components(payload, win, linux, *components)
                 return verify_sbom(self.write_sbom(payload), expected_group="com.choplab",
                                    expected_name="desktop", expected_version="0.17.0", installed_libs=libs)
 
@@ -124,7 +168,7 @@ class VerifySbomTest(unittest.TestCase):
         target = f"ChopLab/app/{name}"
         win = self.windows_component()
         payload = self.valid_payload()
-        payload["components"] = [dict(win, name="skiko-awt-runtime-linux-x64"), win]
+        self.add_components(payload, dict(win, name="skiko-awt-runtime-linux-x64"), win)
         sbom = self.write_sbom(payload)
         with tempfile.TemporaryDirectory() as temporary:
             package = Path(temporary) / "app.zip"

@@ -8,6 +8,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 
 /** Android's stream import composition, with a synthetic native codec and no device/provider operation. */
@@ -19,10 +20,14 @@ class OnlineLibraryStreamTest {
         val info = WavInfo(48_000, 2, 4_096, 32, true)
         var input = encoded
         val outputs = mutableMapOf<String, ByteArray>()
-        var decoded = 0
-        fun decoder() = object : OriginalAudioDecoder {
+        // Autosave and reopening the archive also validate the already stored FLAC.
+        // Keep the stream-import decoder separate to count only the actual incoming bytes.
+        val streamInspections = AtomicInteger()
+        fun decoder(importing: Boolean = false) = object : OriginalAudioDecoder {
             override fun inspect(path: Path, hash: String, cancelled: () -> Boolean): WavInfo {
-                assertContentEquals(encoded, Files.readAllBytes(path)); decoded++; return info
+                if (importing) streamInspections.incrementAndGet()
+                assertContentEquals(encoded, Files.readAllBytes(path))
+                return info
             }
             override fun decode(path: Path, hash: String, cancelled: () -> Boolean) = WavAudio(info, FloatArray(8192) { if (it % 2 == 0) .1234567f else -.00000017f })
             override fun openPcm(path: Path, hash: String, cancelled: () -> Boolean) = object : PcmFrameSource {
@@ -39,9 +44,8 @@ class OnlineLibraryStreamTest {
             override fun displayName(location: Location) = if (location.handle == "library") "Title.wav.flac" else "Project.choplab"
         }
         fun backend(): EditorBackend {
-            val codec = decoder()
             return EditorBackend.create(root.resolve("profile"), { StreamingEnginePort(it, { error("No native output") }) },
-                StreamFileServices(documents, root.resolve("scratch"), originalDecoder = codec)::create, codec)
+                StreamFileServices(documents, root.resolve("scratch"), originalDecoder = decoder(importing = true))::create, decoder())
         }
         suspend fun ready(studio: Studio) {
             withTimeout(5_000) { studio.work.first { it.jobId == null && it.preparationId == null } }
@@ -68,11 +72,18 @@ class OnlineLibraryStreamTest {
                 assertEquals(imported, ArchiveCodec().read(ByteArrayInputStream(outputs.getValue("archive")), fresh))
                 assertContentEquals(encoded, fresh.read(asset))
                 val current = editor.studio.document.value
-                val calls = decoded
+                assertEquals(1, streamInspections.get())
+                // Force the background validation between the two import checks, without a timing dependency.
+                editor.flushAutosave()
                 input = encoded.copyOf().also { it[it.lastIndex] = 0 }
-                assertTrue(editor.studio.dispatch(Action.Import(Location("library"), current.revision)).accepted); ready(editor.studio)
+                val terminal = async(start = CoroutineStart.UNDISPATCHED) {
+                    editor.studio.notices.first { it is Notice.Completed || it is Notice.Failed }
+                }
+                assertTrue(editor.studio.dispatch(Action.Import(Location("library"), current.revision)).accepted)
+                assertEquals(Notice.Failed(Operation.IMPORT), withTimeout(5_000) { terminal.await() })
+                ready(editor.studio)
                 assertEquals(current, editor.studio.document.value)
-                assertEquals(calls, decoded, "Changed bytes are rejected before any codec/asset adoption")
+                assertEquals(1, streamInspections.get(), "The changed input must never reach the import codec")
                 assertContentEquals(encoded, editor.assets.read(asset))
                 assertEquals(0L, Files.list(root.resolve("scratch")).use { it.count() })
                 saved = imported

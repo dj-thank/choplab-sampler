@@ -76,6 +76,7 @@ val windowsInventory = configurations.resolvable("windowsSbomRuntimeClasspath") 
 // Only the application runtime and the Windows release runtime describe the desktop images.
 // Compose hot reload has its own development JVM and a different native Skiko version.
 tasks.withType<org.cyclonedx.gradle.CyclonedxDirectTask>().configureEach {
+    failOnUnresolvedDependencies.set(true)
     includeConfigs.set(listOf("^runtimeClasspath$", "^${windowsInventory.name}$"))
 }
 
@@ -331,11 +332,14 @@ fun registerWindowsImage(taskName: String, imageName: String, outputFolder: org.
             check(destinationDir.deleteRecursively()) { "Windows app image is in use." }
             check(destinationDir.mkdirs() || destinationDir.isDirectory) { "Cannot create package directory" }
         }
+        // The opt-in audio candidate ships as a ZIP. Deflate the JDK module data once in
+        // that archive, trading a larger extracted runtime for a smaller download.
+        val moduleCompression = if (linked && windowsAudioRuntime.isPresent) "zip-0" else "2"
         commandLine(
             "jpackage", "--type", "app-image",
             // jdeps plus reflective desktop/HTTPS locale providers; omit compiler tools and ct.sym.
             "--add-modules", "java.base,java.desktop,java.instrument,java.logging,java.management,java.net.http,java.naming,jdk.httpserver,jdk.unsupported,jdk.crypto.ec,jdk.localedata,jdk.charsets",
-            "--jlink-options", "--strip-debug --no-header-files --no-man-pages --compress=2",
+            "--jlink-options", "--strip-debug --no-header-files --no-man-pages --compress=$moduleCompression",
             "--name", imageName,
             "--input", inputDir.absolutePath,
             "--main-jar", tasks.jar.get().archiveFileName.get(),

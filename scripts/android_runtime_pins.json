@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "verified_at": "2026-09-26",
+  "verified_at": "2026-12-18",
   "sources": [
     {
       "coordinate": "io.github.junkfood02.youtubedl-android:library:0.18.1",
@@ -27,12 +27,12 @@
       "checksum": "0a87ffa6cf912b0fe76c1a99b9107f543ee2f247935fae2c71f0822eb7bc5f49"
     },
     {
-      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.30.0",
-      "url": "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.30.0/onnxruntime-android-1.30.0.aar",
-      "sha256": "e7fb945e402205f6db858d65bb78d2bdb0812317b383976c9e3bceb4862c73f1",
-      "checksum_url": "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.30.0/onnxruntime-android-1.30.0.aar.sha1",
+      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.32.0",
+      "url": "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.32.0/onnxruntime-android-1.32.0.aar",
+      "sha256": "8e8dbb412ed4939675a157702f0c1e3621b436a645af7f7244536ac20bfad628",
+      "checksum_url": "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.32.0/onnxruntime-android-1.32.0.aar.sha1",
       "checksum_algorithm": "sha1",
-      "checksum": "656d941369b97c730c4dc963799b159667893a45",
+      "checksum": "e66a7eab2d1ce3118eb0cfb75ef190c2f4a83024",
       "sha256_verified_by": "fresh full HTTPS AAR download"
     }
   ],
@@ -238,68 +238,68 @@
       "sha256": "5ca32e9d8514ed21a63510a3cba268db1e2c43ad13fb39e895a32e23127734f2"
     },
     {
-      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.30.0",
+      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.32.0",
       "aar_member": "jni/arm64-v8a/libonnxruntime.so",
       "apk_path": "lib/arm64-v8a/libonnxruntime.so",
       "kind": "native_elf",
-      "size": 32990480,
-      "sha256": "df5d25c72a868dca773597c71e2000756d43fe4d70ade516d3693c54e12e0ada"
+      "size": 36307784,
+      "sha256": "cdb41e8b7d0e3cb5e000c705e9904979c3b11de6e4614d2e4398e04ae8dcb1bb"
     },
     {
-      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.30.0",
+      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.32.0",
       "aar_member": "jni/arm64-v8a/libonnxruntime4j_jni.so",
       "apk_path": "lib/arm64-v8a/libonnxruntime4j_jni.so",
       "kind": "native_elf",
-      "size": 111648,
-      "sha256": "0695257178815f8c58c1719ba07d6d5d91a2b339634328cca2a0a98aa7ff2952"
+      "size": 122192,
+      "sha256": "9fcb6da1a9f6e76949a3a4e5902010d67c3db359b6b3e319b7c3b92c5db2e86e"
     },
     {
-      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.30.0",
+      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.32.0",
       "aar_member": "jni/armeabi-v7a/libonnxruntime.so",
       "apk_path": "lib/armeabi-v7a/libonnxruntime.so",
       "kind": "native_elf",
-      "size": 23311344,
-      "sha256": "d8c6e57af1848c4b9b2571a8864ac53592e57105dc67fb1e7b9e49828e555279"
+      "size": 25791836,
+      "sha256": "082422326f55cf41b97818a319175489cff44aadbc745d629ad30098079c8b55"
     },
     {
-      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.30.0",
+      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.32.0",
       "aar_member": "jni/armeabi-v7a/libonnxruntime4j_jni.so",
       "apk_path": "lib/armeabi-v7a/libonnxruntime4j_jni.so",
       "kind": "native_elf",
-      "size": 81584,
-      "sha256": "05c34d683a148da634af1997ee31aa4383307cf1daba0c890f15f2cfff2c3171"
+      "size": 89588,
+      "sha256": "62d0904ed2d3f8e3875542a71ead1018c3f82471ac3ae60eaf5d14162bde61f1"
     },
     {
-      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.30.0",
+      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.32.0",
       "aar_member": "jni/x86/libonnxruntime.so",
       "apk_path": "lib/x86/libonnxruntime.so",
       "kind": "native_elf",
-      "size": 39266604,
-      "sha256": "2c140256e58dd8b2a8b93020ee973f8c67500f945053da671239d7ae7425ef7f"
+      "size": 43328156,
+      "sha256": "ace22f5a3294db59a74ef684444af208159dc154a3cb922c1ca8d25fb62709dd"
     },
     {
-      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.30.0",
+      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.32.0",
       "aar_member": "jni/x86/libonnxruntime4j_jni.so",
       "apk_path": "lib/x86/libonnxruntime4j_jni.so",
       "kind": "native_elf",
-      "size": 93620,
-      "sha256": "21576db11fec50c1698bd6f14c9eaac894c5e1024ee3d162c15aa61a4885d501"
+      "size": 102684,
+      "sha256": "14a6771f45228b0830d16361f481144e03ce086e625e5c1df3dbe57ea0f72c92"
     },
     {
-      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.30.0",
+      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.32.0",
       "aar_member": "jni/x86_64/libonnxruntime.so",
       "apk_path": "lib/x86_64/libonnxruntime.so",
       "kind": "native_elf",
-      "size": 39348488,
-      "sha256": "f59d4d59d4c71532028d56ab6ca1dae62c3838c7982adfdad7f2560048b89ed9"
+      "size": 44970184,
+      "sha256": "d2f52d67e8c27c999d13ada4f2edd9b7d8aab5e8cf0afe59c825f01b990ea767"
     },
     {
-      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.30.0",
+      "coordinate": "com.microsoft.onnxruntime:onnxruntime-android:1.32.0",
       "aar_member": "jni/x86_64/libonnxruntime4j_jni.so",
       "apk_path": "lib/x86_64/libonnxruntime4j_jni.so",
       "kind": "native_elf",
-      "size": 100032,
-      "sha256": "fba30194109597cca36512e86c8f30d18951a0bdaa177ea680b562f9d8ea77a2"
+      "size": 109432,
+      "sha256": "24c31eeee2d8dc5abb470f032e53ea3c53fc2657dfc2fdfd5f5984a35ea61028"
     }
   ]
 }

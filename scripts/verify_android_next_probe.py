@@ -9,9 +9,11 @@ import struct
 import zipfile
 
 try:
+    from .android_runtime_policy import COORDINATES, RAW_PATH, load_pins, verify_runtime_content
     from .measure_distribution import measure
     from .verify_android_release import ANDROID, VerificationError, find_android_tool, read_manifest, run, verify_alignment, verify_manifest
 except ImportError:
+    from android_runtime_policy import COORDINATES, RAW_PATH, load_pins, verify_runtime_content
     from measure_distribution import measure
     from verify_android_release import ANDROID, VerificationError, find_android_tool, read_manifest, run, verify_alignment, verify_manifest
 
@@ -221,6 +223,35 @@ def verify_compose_resources(names):
     return {"locales": ["en", "ja"], "families": sorted(families["values"])}
 
 
+def verify_candidate_runtime(archive):
+    """Bind the size measurement to the complete ARM64 audio candidate in the final APK."""
+    pins = load_pins()
+    native = {p.apk_path: p for p in pins if p.apk_path and p.apk_path.startswith("lib/arm64-v8a/")
+              and p.coordinate in COORDINATES}
+    # The public scanner accepts either reviewed variant when present. This specific
+    # candidate needs the three FFmpeg replacements and the Python linkage fix together.
+    replacements = {p.apk_path: p for p in pins if p.coordinate not in COORDINATES}
+    raw = [p for p in pins if p.kind == "raw_ytdlp"]
+    if len(native) != 8 or len(replacements) != 4 or not replacements.keys() <= native.keys() or len(raw) != 1:
+        raise VerificationError("Incomplete ARM64 candidate policy")
+    expected = native | replacements
+    # R8 can shorten the resource name. Its size and hash must still identify it.
+    resources = [i.filename for i in archive.infolist() if i.file_size == raw[0].size and RAW_PATH.fullmatch(i.filename)]
+    if len(resources) != 1:
+        raise VerificationError("Missing or ambiguous candidate yt-dlp resource")
+    expected[resources[0]] = raw[0]
+    sizes = {}
+    for path, pin in sorted(expected.items()):
+        try:
+            entry = archive.getinfo(path)
+        except KeyError as error:
+            raise VerificationError(f"Missing candidate runtime entry: {path}") from error
+        if entry.file_size != pin.size or not verify_runtime_content(pin, archive.read(entry)):
+            raise VerificationError(f"Incorrect candidate runtime entry: {path}")
+        sizes[path] = entry.compress_size
+    return {"verifiedEntries": len(expected), "compressedBytes": sum(sizes.values()), "compressedByPath": sizes}
+
+
 def inspect(apk, mapping, version, version_code):
     report = measure(apk, "android-next-size-probe")
     manifest, manifest_tool = read_manifest(apk)
@@ -229,6 +260,7 @@ def inspect(apk, mapping, version, version_code):
     verify_alignment(apk)
     with zipfile.ZipFile(apk) as archive:
         dex_files = dex_contents(archive)
+        report["candidateRuntime"] = verify_candidate_runtime(archive)
         report["r8"] = verify_mapping(mapping, dex_files)
         report["dexHierarchy"] = verify_dex_hierarchy(dex_files)
         report["zipExtraFields"] = verify_zip_extra_fields(mapping, dex_files)

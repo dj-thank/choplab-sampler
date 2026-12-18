@@ -381,9 +381,7 @@ class DesktopLongPressUiTest {
             try {
                 fixture.holdAssignedPadForTrim()
                 fixture.mousePress("ループを回す", 40)
-                val dial = fixture.nodeWithDescription("E 終わり")
-                requireNotNull(dial.config.getOrNull(SemanticsActions.ScrollBy)?.action).invoke(0f, -60f)
-                fixture.settle(600)
+                fixture.rollDial("E 終わり", -60f, padIndex = 1)
                 val after = fixture.controller.state.value.pads[1]
                 assertTrue(after.endFrame > 32000)
                 assertEquals(16000, after.startFrame)
@@ -496,11 +494,9 @@ class DesktopLongPressUiTest {
                     }
                 }
                 assertEquals(1, fixture.controller.state.value.selectedPad)
-                val dial = fixture.nodeWithDescription("S 始まり")
-                requireNotNull(dial.config.getOrNull(SemanticsActions.ScrollBy)?.action).invoke(0f, -30f)
-                fixture.settle(600)
+                fixture.rollDial("S 始まり", -30f, padIndex = 1)
                 assertTrue(fixture.controller.state.value.pads[1].startFrame > 16000,
-                    "Selected PAD ${fixture.controller.state.value.selectedPad}, dial ${dial.stateDescription()}")
+                    "Selected PAD ${fixture.controller.state.value.selectedPad}, dial ${fixture.nodeWithDescription("S 始まり").stateDescription()}")
                 assertEquals(drum, fixture.controller.state.value.pads[32])
                 assertEquals(1, fixture.controller.state.value.loopingPadIndex)
                 assertTrue(fixture.controller.state.value.transportPlaying)
@@ -893,6 +889,30 @@ private class DeckFixture private constructor(
             scrollDown(80f)
         }
         error("Could not scroll $description into view")
+    }
+
+    suspend fun rollDial(description: String, deltaY: Float, padIndex: Int) {
+        val before = controller.state.value.pads[padIndex]
+        val dial = nodeWithDescription(description)
+        val scroll = requireNotNull(dial.config.getOrNull(SemanticsActions.ScrollBy)?.action)
+        assertTrue(scroll(0f, deltaY))
+        // The animated scroll can update the controller on the last rendered frame.
+        // Wait for the waveform to catch up and remain at the new range.
+        var last = before
+        var stableFrames = 0
+        var waveform = ""
+        repeat(100) {
+            settle(20)
+            val pad = controller.state.value.pads[padIndex]
+            waveform = nodeWithDescription("選択範囲の波形").stateDescription()
+            val changed = pad.startFrame != before.startFrame || pad.endFrame != before.endFrame
+            val stable = pad.startFrame == last.startFrame && pad.endFrame == last.endFrame
+            val visible = waveform.contains("${pad.startFrame}から${pad.endFrame}フレーム")
+            stableFrames = if (changed && stable && visible) stableFrames + 1 else 0
+            if (stableFrames >= 4) return
+            last = pad
+        }
+        error("$description did not settle. PAD $padIndex = ${last.startFrame}..${last.endFrame}, waveform = $waveform")
     }
 
     suspend fun scrollDown(distance: Float = 1000f) {

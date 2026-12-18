@@ -1,4 +1,4 @@
-# JNI resolves Java classes, methods and fields by their original names. The 1.30.0
+# JNI resolves Java classes, methods and fields by their original names. The 1.32.0
 # AAR consumer rules cover telemetry only; the inference Java API must also survive R8.
 -keep class ai.onnxruntime.** { *; }
 

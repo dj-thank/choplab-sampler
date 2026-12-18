@@ -126,13 +126,17 @@ jobs:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
           RELEASE_BUILD_NUMBER: ${{ steps.release.outputs.build_number }}
         run: |
-          release_apk="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' | head -n 1)"
-          test -n "${release_apk}"
+          mapfile -t apks < <(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print)
+          [[ ${#apks[@]} -eq 1 ]] || { echo "Expected exactly one release APK" >&2; exit 1; }
+          release_apk="${apks[0]}"
           python3 scripts/verify_android_release.py \
             --apk "${release_apk}" \
             --version "${RELEASE_VERSION}" \
             --version-code "${RELEASE_BUILD_NUMBER}"
           python3 scripts/check_public_surface.py --archive "${release_apk}"
+          python3 scripts/measure_distribution.py --archive "${release_apk}" --kind android-release \
+            --output app/build/reports/android-release-size.json --measurement-only
+          cat app/build/reports/android-release-size.json
 
       - name: Instrumentation, accessibility, and XML result verification on API 36 emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -283,6 +287,10 @@ jobs:
           python scripts/verify_sbom.py --sbom desktop/build/reports/cyclonedx-direct/bom.json `
             --group com.choplab --name desktop --version $env:RELEASE_VERSION --windows-zip $zip --installed-libs desktop/build/install/desktop/lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/measure_distribution.py --archive $zip --kind windows `
+            --output desktop/build/reports/windows-size.json --measurement-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content desktop/build/reports/windows-size.json
           (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + (Split-Path -Leaf $zip) |
             Set-Content -Encoding utf8 "$zip.sha256"
 
